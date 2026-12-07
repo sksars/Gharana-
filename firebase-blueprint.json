@@ -1,0 +1,472 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private user account, contact details, verification status, and friendly theme preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Seeker", "Owner", "Broker"]
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "avatarBase64": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["unverified", "pending", "verified", "rejected"]
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["light", "dark"]
+        },
+        "themeAccent": {
+          "type": "string",
+          "enum": ["sage", "ocean", "amber", "plum"]
+        },
+        "fontScale": {
+          "type": "string",
+          "enum": ["standard", "large"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "phone",
+        "city",
+        "role",
+        "bio",
+        "avatarBase64",
+        "verificationStatus",
+        "themeMode",
+        "themeAccent",
+        "fontScale",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicProfile": {
+      "title": "Public Host Profile",
+      "description": "Non-PII public profile card (name, avatar, role, city, bio, trust badge) readable when viewing property posters.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Seeker", "Owner", "Broker"]
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "avatarBase64": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["unverified", "pending", "verified", "rejected"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "city",
+        "role",
+        "bio",
+        "avatarBase64",
+        "verificationStatus",
+        "updatedAt"
+      ]
+    },
+    "VerificationRequest": {
+      "title": "Trust Verification Request",
+      "description": "Private identity or property ownership document submitted by a user for trust verification.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "docType": {
+          "type": "string",
+          "enum": ["Aadhaar Card", "PAN Card", "Passport", "Driving License", "Property Deed"]
+        },
+        "docNumberMasked": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "docImageBase64": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 180000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "verified", "rejected"]
+        },
+        "reviewNote": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "docType",
+        "docNumberMasked",
+        "docImageBase64",
+        "status",
+        "reviewNote",
+        "submittedAt",
+        "updatedAt"
+      ]
+    },
+    "PropertyListing": {
+      "title": "Property Listing",
+      "description": "Real-time housing property listing with up to 5 compressed base64 photos.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "ownerVerified": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "listingType": {
+          "type": "string",
+          "enum": ["Rent", "Sale", "PG"]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Apartment", "Villa", "House", "Studio"]
+        },
+        "price": {
+          "type": "number"
+        },
+        "city": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "locality": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "bedrooms": {
+          "type": "number"
+        },
+        "bathrooms": {
+          "type": "number"
+        },
+        "areaSqFt": {
+          "type": "number"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 1500
+        },
+        "amenities": {
+          "type": "array"
+        },
+        "photos": {
+          "type": "array"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Available", "Booked", "Sold"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "ownerName",
+        "ownerVerified",
+        "title",
+        "listingType",
+        "category",
+        "price",
+        "city",
+        "locality",
+        "bedrooms",
+        "bathrooms",
+        "areaSqFt",
+        "description",
+        "amenities",
+        "photos",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedProperty": {
+      "title": "Saved Property Bookmark",
+      "description": "User's bookmarked property reference stored under their private saved subcollection.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "propertyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "listingType": {
+          "type": "string",
+          "enum": ["Rent", "Sale", "PG"]
+        },
+        "price": {
+          "type": "number"
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "coverPhoto": {
+          "type": "string",
+          "maxLength": 180000
+        },
+        "savedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "propertyId",
+        "title",
+        "listingType",
+        "price",
+        "city",
+        "coverPhoto",
+        "savedAt"
+      ]
+    },
+    "PropertyRequest": {
+      "title": "Property Visit / Contact Request",
+      "description": "Incoming and outgoing property visit or inquiry requests between seekers and property owners.",
+      "type": "object",
+      "properties": {
+        "propertyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "propertyTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "propertyCity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "propertyPhoto": {
+          "type": "string",
+          "maxLength": 180000
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "requesterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requesterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "requesterContact": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "visitDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "message": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Accepted", "Declined", "Completed"]
+        },
+        "ownerNote": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "propertyId",
+        "propertyTitle",
+        "propertyCity",
+        "propertyPhoto",
+        "ownerId",
+        "ownerName",
+        "requesterId",
+        "requesterName",
+        "requesterContact",
+        "visitDate",
+        "message",
+        "status",
+        "ownerNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles, preferences, and verification state."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public non-PII host profile information displayed on property pages and owner profiles."
+    },
+    "/verificationRequests/{userId}": {
+      "schema": { "$ref": "#/entities/VerificationRequest" },
+      "description": "Trust verification document submissions isolated to owner and admin."
+    },
+    "/properties/{propertyId}": {
+      "schema": { "$ref": "#/entities/PropertyListing" },
+      "description": "Public real-time housing property listings with up to 5 base64 photos."
+    },
+    "/users/{userId}/saved/{propertyId}": {
+      "schema": { "$ref": "#/entities/SavedProperty" },
+      "description": "Saved property bookmarks scoped to each authenticated user."
+    },
+    "/requests/{requestId}": {
+      "schema": { "$ref": "#/entities/PropertyRequest" },
+      "description": "Incoming and outgoing property visit requests scoped to requester and property owner."
+    }
+  }
+}

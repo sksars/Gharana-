@@ -1,0 +1,6 @@
+{
+  "name": "Aangan — Verified Housing & Property Listings",
+  "description": "Real-time housing marketplace with Firebase authentication, verified trust documents, saved homes, my listings, up to 5 base64 property photos, and friendly theme settings.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

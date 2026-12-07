@@ -1,0 +1,442 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connection health check endpoint (read-only)
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedEmail() && (
+        request.auth.token.email == 'sumitatariya2580@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Validation Blueprint: UserProfile
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'phone', 'city', 'role', 'bio',
+          'avatarBase64', 'verificationStatus', 'themeMode', 'themeAccent',
+          'fontScale', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'phone', 'city', 'role', 'bio',
+          'avatarBase64', 'verificationStatus', 'themeMode', 'themeAccent',
+          'fontScale', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == uid && isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
+        data.email is string && data.email.size() <= 160 &&
+        data.phone is string && data.phone.size() <= 24 &&
+        data.city is string && data.city.size() <= 60 &&
+        data.role in ['Seeker', 'Owner', 'Broker'] &&
+        data.bio is string && data.bio.size() <= 400 &&
+        data.avatarBase64 is string && data.avatarBase64.size() <= 120000 &&
+        data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected'] &&
+        data.themeMode in ['light', 'dark'] &&
+        data.themeAccent in ['sage', 'ocean', 'amber', 'plum'] &&
+        data.fontScale in ['standard', 'large'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: PublicProfile (No PII)
+    function isValidPublicProfile(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'city', 'role', 'bio',
+          'avatarBase64', 'verificationStatus', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'city', 'role', 'bio',
+          'avatarBase64', 'verificationStatus', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == uid && isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
+        data.city is string && data.city.size() <= 60 &&
+        data.role in ['Seeker', 'Owner', 'Broker'] &&
+        data.bio is string && data.bio.size() <= 400 &&
+        data.avatarBase64 is string && data.avatarBase64.size() <= 120000 &&
+        data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected'] &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: VerificationRequest
+    function isValidVerificationRequest(data, uid) {
+      return data.keys().hasAll([
+          'userId', 'displayName', 'docType', 'docNumberMasked',
+          'docImageBase64', 'status', 'reviewNote', 'submittedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'displayName', 'docType', 'docNumberMasked',
+          'docImageBase64', 'status', 'reviewNote', 'submittedAt', 'updatedAt'
+        ]) &&
+        data.userId is string && data.userId == uid && isValidId(data.userId) &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
+        data.docType in ['Aadhaar Card', 'PAN Card', 'Passport', 'Driving License', 'Property Deed'] &&
+        data.docNumberMasked is string && data.docNumberMasked.size() >= 4 && data.docNumberMasked.size() <= 32 &&
+        data.docImageBase64 is string && data.docImageBase64.size() >= 20 && data.docImageBase64.size() <= 180000 &&
+        data.status in ['pending', 'verified', 'rejected'] &&
+        data.reviewNote is string && data.reviewNote.size() <= 250 &&
+        data.submittedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: PropertyListing
+    function isValidPropertyListing(data) {
+      return data.keys().hasAll([
+          'ownerId', 'ownerName', 'ownerVerified', 'title', 'listingType',
+          'category', 'price', 'city', 'locality', 'bedrooms', 'bathrooms',
+          'areaSqFt', 'description', 'amenities', 'photos', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'ownerName', 'ownerVerified', 'title', 'listingType',
+          'category', 'price', 'city', 'locality', 'bedrooms', 'bathrooms',
+          'areaSqFt', 'description', 'amenities', 'photos', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 80 &&
+        data.ownerVerified is bool &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 120 &&
+        data.listingType in ['Rent', 'Sale', 'PG'] &&
+        data.category in ['Apartment', 'Villa', 'House', 'Studio'] &&
+        (data.price is int || data.price is float) && data.price > 0 && data.price <= 1000000000 &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 60 &&
+        data.locality is string && data.locality.size() >= 2 && data.locality.size() <= 100 &&
+        (data.bedrooms is int || data.bedrooms is float) && data.bedrooms >= 0 && data.bedrooms <= 20 &&
+        (data.bathrooms is int || data.bathrooms is float) && data.bathrooms >= 1 && data.bathrooms <= 20 &&
+        (data.areaSqFt is int || data.areaSqFt is float) && data.areaSqFt >= 50 && data.areaSqFt <= 100000 &&
+        data.description is string && data.description.size() >= 10 && data.description.size() <= 1500 &&
+        data.amenities is list && data.amenities.size() <= 8 &&
+        (data.amenities.size() == 0 || (data.amenities[0] is string && data.amenities[0].size() <= 40)) &&
+        data.photos is list && data.photos.size() >= 1 && data.photos.size() <= 5 &&
+        data.photos[0] is string && data.photos[0].size() >= 10 && data.photos[0].size() <= 180000 &&
+        data.status in ['Available', 'Booked', 'Sold'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: SavedProperty
+    function isValidSavedProperty(data, userId, propertyId) {
+      return data.keys().hasAll([
+          'userId', 'propertyId', 'title', 'listingType', 'price', 'city', 'coverPhoto', 'savedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'propertyId', 'title', 'listingType', 'price', 'city', 'coverPhoto', 'savedAt'
+        ]) &&
+        data.userId is string && data.userId == userId && isValidId(data.userId) &&
+        data.propertyId is string && data.propertyId == propertyId && isValidId(data.propertyId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.listingType in ['Rent', 'Sale', 'PG'] &&
+        (data.price is int || data.price is float) && data.price >= 0 &&
+        data.city is string && data.city.size() >= 1 && data.city.size() <= 60 &&
+        data.coverPhoto is string && data.coverPhoto.size() <= 180000 &&
+        data.savedAt is timestamp;
+    }
+
+    // Validation Blueprint: PropertyRequest
+    function isValidPropertyRequest(data) {
+      return data.keys().hasAll([
+          'propertyId', 'propertyTitle', 'propertyCity', 'propertyPhoto',
+          'ownerId', 'ownerName', 'requesterId', 'requesterName',
+          'requesterContact', 'visitDate', 'message', 'status',
+          'ownerNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'propertyId', 'propertyTitle', 'propertyCity', 'propertyPhoto',
+          'ownerId', 'ownerName', 'requesterId', 'requesterName',
+          'requesterContact', 'visitDate', 'message', 'status',
+          'ownerNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.propertyId is string && isValidId(data.propertyId) &&
+        data.propertyTitle is string && data.propertyTitle.size() >= 1 && data.propertyTitle.size() <= 120 &&
+        data.propertyCity is string && data.propertyCity.size() >= 1 && data.propertyCity.size() <= 60 &&
+        data.propertyPhoto is string && data.propertyPhoto.size() <= 180000 &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
+        data.requesterId is string && isValidId(data.requesterId) &&
+        data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 80 &&
+        data.requesterContact is string && data.requesterContact.size() <= 60 &&
+        data.visitDate is string && data.visitDate.size() <= 32 &&
+        data.message is string && data.message.size() >= 3 && data.message.size() <= 500 &&
+        data.status in ['Pending', 'Accepted', 'Declined', 'Completed'] &&
+        data.ownerNote is string && data.ownerNote.size() <= 250 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Admins collection (read own record only)
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    // Users Collection (PII isolated to owner & admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+
+      allow create: if isVerifiedEmail() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().verificationStatus == 'unverified' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedEmail() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'phone', 'city', 'role', 'bio', 'avatarBase64',
+              'themeMode', 'themeAccent', 'fontScale', 'verificationStatus', 'updatedAt'
+            ]) &&
+            (
+              incoming().verificationStatus == existing().verificationStatus ||
+              (existing().verificationStatus in ['unverified', 'rejected'] && incoming().verificationStatus == 'pending')
+            )
+          ) ||
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+
+      // Saved Properties Subcollection
+      match /saved/{propertyId} {
+        allow get: if isValidId(userId) && isValidId(propertyId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+
+        allow create: if isVerifiedEmail() &&
+          isValidId(userId) &&
+          isValidId(propertyId) &&
+          isOwner(userId) &&
+          isValidSavedProperty(incoming(), userId, propertyId) &&
+          incoming().savedAt == request.time &&
+          exists(/databases/$(database)/documents/properties/$(propertyId));
+
+        allow update: if false;
+
+        allow delete: if isVerifiedEmail() &&
+          isValidId(userId) &&
+          isValidId(propertyId) &&
+          isOwner(userId);
+      }
+    }
+
+    // Public Non-PII Host Profiles
+    match /publicProfiles/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedEmail() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidPublicProfile(incoming(), userId) &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().verificationStatus == 'unverified' ||
+          (
+            exists(/databases/$(database)/documents/users/$(userId)) &&
+            get(/databases/$(database)/documents/users/$(userId)).data.verificationStatus == incoming().verificationStatus
+          )
+        );
+
+      allow update: if isVerifiedEmail() &&
+        isValidId(userId) &&
+        isValidPublicProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'city', 'role', 'bio', 'avatarBase64', 'verificationStatus', 'updatedAt'
+            ]) &&
+            (
+              incoming().verificationStatus == existing().verificationStatus ||
+              (existing().verificationStatus in ['unverified', 'rejected'] && incoming().verificationStatus == 'pending') ||
+              (
+                exists(/databases/$(database)/documents/users/$(userId)) &&
+                get(/databases/$(database)/documents/users/$(userId)).data.verificationStatus == incoming().verificationStatus
+              )
+            )
+          ) ||
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // Trust Document Verification Requests (PII isolated to owner & admin)
+    match /verificationRequests/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedEmail() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidVerificationRequest(incoming(), userId) &&
+        incoming().status == 'pending' &&
+        incoming().submittedAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedEmail() &&
+        isValidId(userId) &&
+        isValidVerificationRequest(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().submittedAt == existing().submittedAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) &&
+            existing().status != 'verified' &&
+            incoming().status == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'docType', 'docNumberMasked', 'docImageBase64', 'status', 'reviewNote', 'updatedAt'
+            ])
+          ) ||
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewNote', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedEmail() && isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // Public Property Listings
+    match /properties/{propertyId} {
+      allow get: if isValidId(propertyId) && (existing().status in ['Available', 'Booked', 'Sold'] || isOwner(existing().ownerId) || isAdmin());
+      allow list: if existing().status in ['Available', 'Booked', 'Sold'] || (isSignedIn() && existing().ownerId == request.auth.uid) || isAdmin();
+
+      allow create: if isVerifiedEmail() &&
+        isValidId(propertyId) &&
+        isValidPropertyListing(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().ownerVerified == false ||
+          (
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.verificationStatus == 'verified'
+          )
+        );
+
+      allow update: if isVerifiedEmail() &&
+        isValidId(propertyId) &&
+        isValidPropertyListing(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(existing().ownerId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerName', 'title', 'listingType', 'category', 'price',
+              'city', 'locality', 'bedrooms', 'bathrooms', 'areaSqFt',
+              'description', 'amenities', 'photos', 'status', 'updatedAt'
+            ])
+          ) ||
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['ownerVerified', 'status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedEmail() &&
+        isValidId(propertyId) &&
+        (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Incoming & Outgoing Property Visit Requests
+    match /requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (
+        existing().requesterId == request.auth.uid ||
+        existing().ownerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().requesterId == request.auth.uid ||
+        existing().ownerId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isVerifiedEmail() &&
+        isValidId(requestId) &&
+        isValidPropertyRequest(incoming()) &&
+        incoming().requesterId == request.auth.uid &&
+        incoming().status == 'Pending' &&
+        incoming().ownerNote == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/properties/$(incoming().propertyId)) &&
+        get(/databases/$(database)/documents/properties/$(incoming().propertyId)).data.ownerId == incoming().ownerId;
+
+      allow update: if isVerifiedEmail() &&
+        isValidId(requestId) &&
+        isValidPropertyRequest(incoming()) &&
+        incoming().propertyId == existing().propertyId &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().requesterId == existing().requesterId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(existing().ownerId) &&
+            existing().status != 'Completed' &&
+            incoming().status in ['Accepted', 'Declined', 'Completed'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ownerNote', 'updatedAt'])
+          ) ||
+          (isOwner(existing().requesterId) &&
+            existing().status == 'Pending' &&
+            incoming().status == 'Pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['visitDate', 'message', 'requesterContact', 'updatedAt'])
+          ) ||
+          isAdmin()
+        );
+
+      allow delete: if isVerifiedEmail() &&
+        isValidId(requestId) &&
+        (isOwner(existing().requesterId) || isOwner(existing().ownerId) || isAdmin());
+    }
+  }
+}

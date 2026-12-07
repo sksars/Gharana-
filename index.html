@@ -1,0 +1,896 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Aangan — Verified Housing & Property Listings</title>
+    <meta
+      name="description"
+      content="Real-time housing marketplace with Firebase authentication, verified trust documents, saved homes, my listings, up to 5 base64 property photos, and friendly theme settings."
+    />
+    <meta property="og:title" content="Aangan — Verified Housing & Property Listings" />
+    <meta
+      property="og:description"
+      content="Real-time housing marketplace with Firebase authentication, verified trust documents, saved homes, and friendly theme settings."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('aangan_theme_mode') || 'light';
+          var accent = localStorage.getItem('aangan_theme_accent') || 'sage';
+          var scale = localStorage.getItem('aangan_font_scale') || 'standard';
+          if (mode === 'dark') document.documentElement.classList.add('dark');
+          document.documentElement.setAttribute('data-accent', accent);
+          document.documentElement.setAttribute('data-font-scale', scale);
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="min-h-screen flex flex-col">
+    <!-- Flash / Splash Screen -->
+    <div id="splash-screen" class="splash-screen" role="dialog" aria-label="Welcome to Aangan">
+      <div class="max-w-md w-full px-8 text-center">
+        <div class="mx-auto mb-6 w-16 h-16 rounded-2xl overflow-hidden border border-hairline shadow-sm">
+          <img
+            src="/src/assets/images/aangan_logo_1796661624610.jpg"
+            alt="Aangan logo"
+            referrerPolicy="no-referrer"
+            class="w-full h-full object-cover"
+          />
+        </div>
+        <h1 class="font-display text-4xl font-semibold tracking-tight text-primary-theme mb-2">Aangan</h1>
+        <p class="text-sm text-secondary-theme mb-8">Verified homes, transparent owners, and real-time property listings.</p>
+        <div class="w-48 h-1 rounded-full overflow-hidden mx-auto surface-subtle mb-6">
+          <div class="h-full splash-progress-bar"></div>
+        </div>
+        <button id="skip-splash-btn" type="button" class="text-xs font-medium text-muted-theme hover:text-primary-theme transition-colors cursor-pointer">
+          Enter Marketplace
+        </button>
+      </div>
+    </div>
+
+    <!-- Top Navigation Bar (Strict 3-Zone Contract) -->
+    <header class="sticky top-0 z-40 border-b border-hairline bg-[var(--bg-canvas)]/95 backdrop-blur-md">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
+        <!-- Zone 1: Brand Logo & Wordmark -->
+        <a href="#explore" data-nav="explore" class="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0">
+          <img
+            src="/src/assets/images/aangan_logo_1796661624610.jpg"
+            alt="Aangan logo"
+            referrerPolicy="no-referrer"
+            class="w-9 h-9 rounded-xl object-cover border border-hairline shrink-0"
+          />
+          <span class="font-display text-2xl font-semibold tracking-tight text-primary-theme">Aangan</span>
+        </a>
+
+        <!-- Zone 2: Concise Single-Line Nav Links -->
+        <nav class="hidden md:flex items-center gap-4 lg:gap-6 text-sm font-medium" aria-label="Primary Navigation">
+          <button type="button" data-nav="explore" class="nav-link active whitespace-nowrap shrink-0 cursor-pointer">Explore</button>
+          <button type="button" data-nav="search" class="nav-link whitespace-nowrap shrink-0 cursor-pointer">Search Property</button>
+          <button type="button" data-nav="property-editor" class="nav-link whitespace-nowrap shrink-0 cursor-pointer">Upload</button>
+          <button type="button" data-nav="requests" class="nav-link whitespace-nowrap shrink-0 cursor-pointer">Requests (<span id="nav-requests-count" class="tabular-nums">0</span>)</button>
+          <button type="button" data-nav="profile" class="nav-link whitespace-nowrap shrink-0 cursor-pointer">Profile</button>
+        </nav>
+
+        <!-- Zone 3: Rounded Settings Button -->
+        <div class="flex items-center shrink-0">
+          <button
+            id="header-primary-btn"
+            type="button"
+            data-nav="settings"
+            aria-label="Settings"
+            title="Settings"
+            class="btn-outline w-10 h-10 rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main id="main-app" class="flex-1 pb-24 md:pb-16">
+      <!-- VIEW 1: CLEAN INFINITE SCROLL EXPLORE (NO SEARCH) -->
+      <section id="view-explore" class="view-section">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div class="flex items-end justify-between gap-4 pb-5 border-b border-hairline">
+            <div>
+              <h2 class="font-display text-3xl font-semibold text-primary-theme">Explore</h2>
+              <p id="live-stats-summary" class="text-xs text-muted-theme mt-1 tabular-nums">Loading homes...</p>
+            </div>
+
+            <div class="flex items-center gap-2.5 shrink-0">
+              <button type="button" id="shuffle-listings-btn" class="btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer" title="Shuffle order">
+                Shuffle
+              </button>
+            </div>
+          </div>
+
+          <!-- Optional Seed Helper Banner (only visible when Firestore has 0 listings) -->
+          <div id="demo-seed-banner" class="hidden mt-5 surface-subtle rounded-2xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p class="text-xs text-secondary-theme">Showing curated preview homes. Sign in to publish sample listings to your live database.</p>
+            <button id="seed-demo-btn" type="button" class="btn-outline px-4 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+              Publish Sample Homes
+            </button>
+          </div>
+
+          <!-- Clean Infinite Feed Container -->
+          <div id="explore-listings-container" class="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            <!-- Populated dynamically by main.js -->
+          </div>
+
+          <!-- Pure Infinite Scroll Sentinel -->
+          <div id="explore-load-sentinel" class="mt-10 py-6 text-center text-xs text-muted-theme">
+            <span id="explore-feed-progress" class="tabular-nums">Scroll down to discover more homes</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 1B: DEDICATED SEARCH PROPERTY PAGE (Opened from top-right header) -->
+      <section id="view-search" class="view-section hidden">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
+            <div>
+              <p class="text-xs font-semibold text-muted-theme mb-1">Property Finder</p>
+              <h2 class="font-display text-3xl font-semibold text-primary-theme">Search Properties</h2>
+              <p id="search-results-summary" class="text-xs text-secondary-theme mt-1 tabular-nums">Filter by city, locality, type, or bedrooms</p>
+            </div>
+            <button type="button" data-nav="explore" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+              ← Back to Explore
+            </button>
+          </div>
+
+          <!-- Search & Filter Card -->
+          <div class="mt-6 surface-card rounded-2xl p-5 space-y-4">
+            <div class="flex flex-col sm:flex-row gap-3">
+              <div class="flex-1">
+                <label for="search-input" class="sr-only">Search city, locality, or title</label>
+                <input
+                  id="search-input"
+                  type="search"
+                  placeholder="Search city, neighborhood, title, or host..."
+                  class="input-field w-full rounded-xl px-4 py-2.5 text-sm"
+                />
+              </div>
+              <button type="button" id="search-reset-btn" class="btn-outline px-4 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+                Reset Filters
+              </button>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-hairline">
+              <div class="inline-flex items-center p-1 rounded-xl surface-subtle" role="group" aria-label="Filter by listing type">
+                <button type="button" data-filter-type="All" class="type-filter-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer btn-accent">All</button>
+                <button type="button" data-filter-type="Rent" class="type-filter-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer text-secondary-theme">Rent</button>
+                <button type="button" data-filter-type="Sale" class="type-filter-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer text-secondary-theme">Sale</button>
+                <button type="button" data-filter-type="PG" class="type-filter-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer text-secondary-theme">PG</button>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2.5">
+                <select id="filter-category" aria-label="Property Category" class="input-field rounded-xl px-3 py-2 text-xs font-medium">
+                  <option value="All">All Categories</option>
+                  <option value="Apartment">Apartment</option>
+                  <option value="Villa">Villa</option>
+                  <option value="House">House</option>
+                  <option value="Studio">Studio</option>
+                </select>
+
+                <select id="filter-bedrooms" aria-label="Bedrooms" class="input-field rounded-xl px-3 py-2 text-xs font-medium">
+                  <option value="All">Any BHK</option>
+                  <option value="1">1+ BHK</option>
+                  <option value="2">2+ BHK</option>
+                  <option value="3">3+ BHK</option>
+                  <option value="4">4+ BHK</option>
+                </select>
+
+                <select id="sort-listings" aria-label="Sort search results" class="input-field rounded-xl px-3 py-2 text-xs font-medium">
+                  <option value="newest">Newest First</option>
+                  <option value="price-asc">Price: Low to High</option>
+                  <option value="price-desc">Price: High to Low</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div id="search-listings-container" class="mt-7 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: CLEAN SAVED PROPERTIES -->
+      <section id="view-saved" class="view-section hidden">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
+            <div>
+              <p class="text-xs font-semibold text-muted-theme mb-1">Shortlist</p>
+              <h2 class="font-display text-3xl font-semibold text-primary-theme">Saved Properties</h2>
+              <p id="saved-subtitle" class="text-xs text-secondary-theme mt-1 tabular-nums">Your bookmarked homes</p>
+            </div>
+            <button type="button" data-nav="explore" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+              Explore Homes
+            </button>
+          </div>
+          <div id="saved-listings-container" class="mt-7">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: CLEAN MY LISTINGS (MINI GRID ITEMS) -->
+      <section id="view-my-listings" class="view-section hidden">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
+            <div>
+              <p class="text-xs font-semibold text-muted-theme mb-1">Owner Inventory</p>
+              <h2 class="font-display text-3xl font-semibold text-primary-theme">My Listings</h2>
+              <p id="my-listings-subtitle" class="text-xs text-secondary-theme mt-1 tabular-nums">Manage your published properties</p>
+            </div>
+            <button id="my-listings-post-btn" type="button" class="btn-accent px-4 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+              + Upload Property
+            </button>
+          </div>
+          <div id="my-listings-container" class="mt-7">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: DEDICATED PROPERTY POST / EDIT PAGE (MAX 5 BASE64 PHOTOS) -->
+      <section id="view-property-editor" class="view-section hidden">
+        <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
+            <div>
+              <p class="text-xs font-semibold text-muted-theme mb-1">Listing Studio</p>
+              <h2 id="property-editor-heading" class="font-display text-3xl font-semibold text-primary-theme">Post a Property</h2>
+              <p class="text-xs text-secondary-theme mt-1">Fill in property details and upload up to 5 compressed Base64 photos.</p>
+            </div>
+            <button type="button" id="editor-back-btn" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+              ← Back to My Listings
+            </button>
+          </div>
+
+          <div id="property-editor-auth-gate" class="hidden mt-8 surface-card rounded-2xl p-10 text-center max-w-xl mx-auto">
+            <h3 class="font-display text-2xl font-semibold text-primary-theme mb-2">Sign in to post or edit listings</h3>
+            <p class="text-sm text-secondary-theme mb-6">Connect your Google account to publish and edit property listings in real time.</p>
+            <button type="button" id="editor-signin-btn" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
+              Sign In with Google
+            </button>
+          </div>
+
+          <form id="property-form" class="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-8">
+            <input type="hidden" id="prop-edit-id" value="" />
+
+            <!-- Left Column: Property Details -->
+            <div class="lg:col-span-7 surface-card rounded-2xl p-6 sm:p-7 space-y-5">
+              <div>
+                <label for="prop-title" class="block text-xs font-semibold text-secondary-theme mb-1.5">Property Title</label>
+                <input id="prop-title" type="text" required minlength="3" maxlength="120" placeholder="e.g., Sunlit 3 BHK Apartment in Indiranagar" class="input-field w-full rounded-xl px-4 py-2.5 text-sm" />
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label for="prop-type" class="block text-xs font-semibold text-secondary-theme mb-1.5">Listing Type</label>
+                  <select id="prop-type" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm">
+                    <option value="Rent">Rent</option>
+                    <option value="Sale">Sale</option>
+                    <option value="PG">PG</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="prop-category" class="block text-xs font-semibold text-secondary-theme mb-1.5">Category</label>
+                  <select id="prop-category" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm">
+                    <option value="Apartment">Apartment</option>
+                    <option value="Villa">Villa</option>
+                    <option value="House">House</option>
+                    <option value="Studio">Studio</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="prop-price" class="block text-xs font-semibold text-secondary-theme mb-1.5">Price (₹ INR)</label>
+                  <input id="prop-price" type="number" required min="500" max="1000000000" placeholder="32000" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums" />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label for="prop-city" class="block text-xs font-semibold text-secondary-theme mb-1.5">City</label>
+                  <input id="prop-city" type="text" required minlength="2" maxlength="60" placeholder="e.g., Bengaluru" class="input-field w-full rounded-xl px-4 py-2.5 text-sm" />
+                </div>
+                <div>
+                  <label for="prop-locality" class="block text-xs font-semibold text-secondary-theme mb-1.5">Locality / Area</label>
+                  <input id="prop-locality" type="text" required minlength="2" maxlength="100" placeholder="e.g., 100 Feet Road, Indiranagar" class="input-field w-full rounded-xl px-4 py-2.5 text-sm" />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                <div>
+                  <label for="prop-beds" class="block text-xs font-semibold text-secondary-theme mb-1.5">Bedrooms</label>
+                  <input id="prop-beds" type="number" required min="0" max="20" value="2" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums" />
+                </div>
+                <div>
+                  <label for="prop-baths" class="block text-xs font-semibold text-secondary-theme mb-1.5">Bathrooms</label>
+                  <input id="prop-baths" type="number" required min="1" max="20" value="2" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums" />
+                </div>
+                <div>
+                  <label for="prop-area" class="block text-xs font-semibold text-secondary-theme mb-1.5">Area (sq.ft)</label>
+                  <input id="prop-area" type="number" required min="50" max="100000" value="1250" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums" />
+                </div>
+                <div>
+                  <label for="prop-status" class="block text-xs font-semibold text-secondary-theme mb-1.5">Status</label>
+                  <select id="prop-status" class="input-field w-full rounded-xl px-3 py-2.5 text-sm">
+                    <option value="Available">Available</option>
+                    <option value="Booked">Booked</option>
+                    <option value="Sold">Sold</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label for="prop-description" class="block text-xs font-semibold text-secondary-theme mb-1.5">Description</label>
+                <textarea id="prop-description" rows="4" required minlength="10" maxlength="1500" placeholder="Describe natural light, neighborhood connectivity, furnishing, and lease terms..." class="input-field w-full rounded-xl px-4 py-2.5 text-sm"></textarea>
+              </div>
+
+              <!-- Amenities (max 8) -->
+              <div>
+                <span class="block text-xs font-semibold text-secondary-theme mb-2">Amenities (Select up to 8)</span>
+                <div id="prop-amenities-grid" class="flex flex-wrap gap-2">
+                  <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg surface-subtle text-xs cursor-pointer"><input type="checkbox" value="Covered Parking" class="amenity-checkbox" /> Covered Parking</label>
+                  <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg surface-subtle text-xs cursor-pointer"><input type="checkbox" value="24/7 Security" class="amenity-checkbox" /> 24/7 Security</label>
+                  <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg surface-subtle text-xs cursor-pointer"><input type="checkbox" value="Power Backup" class="amenity-checkbox" /> Power Backup</label>
+                  <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg surface-subtle text-xs cursor-pointer"><input type="checkbox" value="Modular Kitchen" class="amenity-checkbox" /> Modular Kitchen</label>
+                  <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg surface-subtle text-xs cursor-pointer"><input type="checkbox" value="Balcony" class="amenity-checkbox" /> Balcony</label>
+                  <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg surface-subtle text-xs cursor-pointer"><input type="checkbox" value="Elevator" class="amenity-checkbox" /> Elevator</label>
+                  <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg surface-subtle text-xs cursor-pointer"><input type="checkbox" value="Pet Friendly" class="amenity-checkbox" /> Pet Friendly</label>
+                  <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg surface-subtle text-xs cursor-pointer"><input type="checkbox" value="Furnished" class="amenity-checkbox" /> Furnished</label>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Column: Max 5 Base64 Photo Upload & Publish -->
+            <div class="lg:col-span-5 space-y-6">
+              <div class="surface-card rounded-2xl p-6 sm:p-7">
+                <div class="flex items-center justify-between mb-3">
+                  <div>
+                    <h3 class="font-display text-lg font-semibold text-primary-theme">Property Photos</h3>
+                    <p class="text-xs text-muted-theme">Max 5 photos · Auto-compressed Base64 JPEG</p>
+                  </div>
+                  <span id="prop-photo-counter" class="text-xs font-semibold accent-text tabular-nums">0 / 5 photos</span>
+                </div>
+
+                <div id="prop-photo-dropzone" class="border border-dashed border-[var(--border-strong)] rounded-2xl p-6 text-center surface-subtle cursor-pointer">
+                  <input id="prop-photos-input" type="file" accept="image/*" multiple class="hidden" />
+                  <p class="text-sm font-medium text-primary-theme">Click or drag photos here</p>
+                  <p class="text-xs text-muted-theme mt-1">Select up to 5 images · First photo is cover</p>
+                </div>
+
+                <div id="prop-photo-previews" class="mt-4 grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
+              </div>
+
+              <div class="surface-card rounded-2xl p-6 flex flex-col gap-3">
+                <button type="submit" id="submit-property-btn" class="btn-accent w-full py-3 rounded-xl text-sm font-semibold cursor-pointer">
+                  Publish Property
+                </button>
+                <button type="button" id="cancel-property-form-btn" class="btn-outline w-full py-2.5 rounded-xl text-sm font-medium cursor-pointer">
+                  Cancel & Go Back
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- VIEW 4B: CLEAN INCOMING & OUTGOING REQUESTS PAGE -->
+      <section id="view-requests" class="view-section hidden">
+        <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
+            <div>
+              <p class="text-xs font-semibold text-muted-theme mb-1">Visit Activity</p>
+              <h2 class="font-display text-3xl font-semibold text-primary-theme">Requests</h2>
+              <p class="text-xs text-secondary-theme mt-1">Manage incoming inquiries and track your outgoing property visits.</p>
+            </div>
+            <div class="inline-flex items-center p-1 rounded-xl surface-subtle shrink-0" role="group" aria-label="Request direction">
+              <button type="button" data-request-tab="incoming" class="request-tab-btn px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer btn-accent">
+                Incoming (<span id="incoming-count-badge" class="tabular-nums">0</span>)
+              </button>
+              <button type="button" data-request-tab="outgoing" class="request-tab-btn px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer text-secondary-theme">
+                Outgoing (<span id="outgoing-count-badge" class="tabular-nums">0</span>)
+              </button>
+            </div>
+          </div>
+
+          <div id="requests-content" class="mt-7">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: DEDICATED DOCUMENT VERIFICATION PAGE (Opened from Settings) -->
+      <section id="view-verify" class="view-section hidden">
+        <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
+            <div>
+              <p class="text-xs font-semibold text-muted-theme mb-1">Trust & Safety</p>
+              <h2 class="font-display text-3xl font-semibold text-primary-theme">Document Verification</h2>
+            </div>
+            <button type="button" data-nav="settings" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+              ← Back to Settings
+            </button>
+          </div>
+          <div id="verify-content" class="mt-8">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 6: INSTAGRAM-STYLE PROFILE PAGE -->
+      <section id="view-profile" class="view-section hidden">
+        <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div class="pb-6 border-b border-hairline">
+            <p class="text-xs font-semibold text-muted-theme mb-1">Account &amp; Preferences</p>
+            <h2 class="font-display text-3xl font-semibold text-primary-theme">My Profile</h2>
+          </div>
+
+          <div id="profile-content" class="mt-8">
+            <!-- Populated dynamically based on auth state -->
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 6B: DEDICATED PROFILE EDIT PAGE -->
+      <section id="view-profile-edit" class="view-section hidden">
+        <div class="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div class="flex items-start sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
+            <div>
+              <p class="text-xs font-semibold text-muted-theme mb-1">Profile Studio</p>
+              <h2 class="font-display text-3xl font-semibold text-primary-theme">Edit Profile</h2>
+              <p class="text-xs text-secondary-theme mt-1">Update your photo, name, phone number, city, role, and bio.</p>
+            </div>
+            <button type="button" data-nav="profile" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+              ← Back to Profile
+            </button>
+          </div>
+
+          <div id="profile-edit-content" class="mt-8">
+            <!-- Populated dynamically based on auth state -->
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 7: CLEAN GROUPED SETTINGS PAGE (Includes Trust Document Verification Entry) -->
+      <section id="view-settings" class="view-section hidden">
+        <div class="max-w-2xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div class="flex items-center justify-between gap-4 pb-5 border-b border-hairline">
+            <div>
+              <h2 class="font-display text-3xl font-semibold text-primary-theme">Settings</h2>
+              <p class="text-xs text-secondary-theme mt-1">Theme, trust verification, and account preferences</p>
+            </div>
+            <button id="settings-back-btn" type="button" class="btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+              ← Back
+            </button>
+          </div>
+
+          <div class="mt-6 space-y-6">
+            <!-- Group 1: Account & Verification -->
+            <div>
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-muted-theme px-1 mb-2">Account &amp; Trust</p>
+              <div class="surface-card rounded-2xl overflow-hidden divide-y divide-[var(--border-hairline)]">
+                <!-- Account Row -->
+                <div id="settings-account-row" class="p-4 sm:px-5 flex items-center justify-between gap-3">
+                  <!-- Populated dynamically by renderSettingsView() -->
+                </div>
+
+                <!-- Edit Profile Row -->
+                <button type="button" data-nav="profile-edit" class="w-full p-4 sm:px-5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer">
+                  <div class="flex items-center gap-3.5 min-w-0">
+                    <span class="w-9 h-9 rounded-xl surface-subtle flex items-center justify-center shrink-0 text-secondary-theme">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                        <circle cx="12" cy="8" r="4" />
+                        <path d="M4 20c1.5-4 5-6 8-6s6.5 2 8 6" />
+                      </svg>
+                    </span>
+                    <div class="min-w-0">
+                      <span class="block text-sm font-semibold text-primary-theme">Edit Profile</span>
+                      <span class="block text-xs text-muted-theme truncate">Photo, name, phone, city, role &amp; bio</span>
+                    </div>
+                  </div>
+                  <svg class="w-4 h-4 text-muted-theme shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                </button>
+
+                <!-- Document Verification Row -->
+                <button type="button" data-nav="verify" class="w-full p-4 sm:px-5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer">
+                  <div class="flex items-center gap-3.5 min-w-0">
+                    <span class="w-9 h-9 rounded-xl accent-soft-bg flex items-center justify-center shrink-0">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                        <path d="M12 2 4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3Z" />
+                        <path d="m9 12 2 2 4-4" />
+                      </svg>
+                    </span>
+                    <div class="min-w-0">
+                      <span class="block text-sm font-semibold text-primary-theme">Document Verification</span>
+                      <span id="settings-verify-status-text" class="block text-xs text-muted-theme truncate">
+                        Verify ID or property deed for trust badge
+                      </span>
+                    </div>
+                  </div>
+                  <svg class="w-4 h-4 text-muted-theme shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Group 2: Appearance -->
+            <div>
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-muted-theme px-1 mb-2">Appearance</p>
+              <div class="surface-card rounded-2xl overflow-hidden divide-y divide-[var(--border-hairline)]">
+                <!-- Display Mode -->
+                <div class="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <span class="block text-sm font-semibold text-primary-theme">Display Mode</span>
+                    <span class="block text-xs text-muted-theme">Switch between light and dark canvas</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl surface-subtle shrink-0" role="group" aria-label="Display mode">
+                    <button type="button" data-theme-mode="light" class="theme-mode-btn px-3.5 py-2 rounded-lg border border-transparent text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <circle cx="12" cy="12" r="4" />
+                        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                      </svg>
+                      Light
+                    </button>
+                    <button type="button" data-theme-mode="dark" class="theme-mode-btn px-3.5 py-2 rounded-lg border border-transparent text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+                      </svg>
+                      Dark
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Color Mood -->
+                <div class="p-4 sm:px-5 space-y-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <div>
+                      <span class="block text-sm font-semibold text-primary-theme">Color Theme</span>
+                      <span class="block text-xs text-muted-theme">Accent color for buttons and highlights</span>
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <button type="button" data-theme-accent="sage" class="theme-accent-btn px-3 py-2.5 rounded-xl border border-hairline flex items-center gap-2.5 cursor-pointer">
+                      <span class="w-4 h-4 rounded-full bg-[#1f5c48] shrink-0"></span>
+                      <span class="text-xs font-semibold text-primary-theme truncate">Sage</span>
+                    </button>
+                    <button type="button" data-theme-accent="ocean" class="theme-accent-btn px-3 py-2.5 rounded-xl border border-hairline flex items-center gap-2.5 cursor-pointer">
+                      <span class="w-4 h-4 rounded-full bg-[#1d4ed8] shrink-0"></span>
+                      <span class="text-xs font-semibold text-primary-theme truncate">Ocean</span>
+                    </button>
+                    <button type="button" data-theme-accent="amber" class="theme-accent-btn px-3 py-2.5 rounded-xl border border-hairline flex items-center gap-2.5 cursor-pointer">
+                      <span class="w-4 h-4 rounded-full bg-[#b45309] shrink-0"></span>
+                      <span class="text-xs font-semibold text-primary-theme truncate">Amber</span>
+                    </button>
+                    <button type="button" data-theme-accent="plum" class="theme-accent-btn px-3 py-2.5 rounded-xl border border-hairline flex items-center gap-2.5 cursor-pointer">
+                      <span class="w-4 h-4 rounded-full bg-[#7e2249] shrink-0"></span>
+                      <span class="text-xs font-semibold text-primary-theme truncate">Rose</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Text Size -->
+                <div class="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <span class="block text-sm font-semibold text-primary-theme">Text Size</span>
+                    <span class="block text-xs text-muted-theme">Adjust readability across all pages</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl surface-subtle shrink-0" role="group" aria-label="Text size">
+                    <button type="button" data-font-scale="standard" class="font-scale-btn px-3.5 py-2 rounded-lg border border-transparent text-xs font-semibold cursor-pointer">
+                      Standard
+                    </button>
+                    <button type="button" data-font-scale="large" class="font-scale-btn px-3.5 py-2 rounded-lg border border-transparent text-xs font-semibold cursor-pointer">
+                      Large
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Group 3: Activity & Feed -->
+            <div>
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-muted-theme px-1 mb-2">Activity &amp; Feed</p>
+              <div class="surface-card rounded-2xl overflow-hidden divide-y divide-[var(--border-hairline)]">
+                <button type="button" data-nav="requests" class="w-full p-4 sm:px-5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer">
+                  <div class="flex items-center gap-3.5 min-w-0">
+                    <span class="w-9 h-9 rounded-xl surface-subtle flex items-center justify-center shrink-0 text-secondary-theme">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                      </svg>
+                    </span>
+                    <div class="min-w-0">
+                      <span class="block text-sm font-semibold text-primary-theme">Visit Requests</span>
+                      <span id="settings-requests-summary" class="block text-xs text-muted-theme truncate">Incoming &amp; outgoing property visits</span>
+                    </div>
+                  </div>
+                  <svg class="w-4 h-4 text-muted-theme shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                </button>
+
+                <button type="button" data-nav="my-listings" class="w-full p-4 sm:px-5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer">
+                  <div class="flex items-center gap-3.5 min-w-0">
+                    <span class="w-9 h-9 rounded-xl surface-subtle flex items-center justify-center shrink-0 text-secondary-theme">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                        <rect x="3" y="4" width="18" height="16" rx="2" />
+                        <path d="M7 8h10M7 12h10M7 16h6" />
+                      </svg>
+                    </span>
+                    <div class="min-w-0">
+                      <span class="block text-sm font-semibold text-primary-theme">My Listings</span>
+                      <span id="settings-listings-summary" class="block text-xs text-muted-theme truncate">Manage your uploaded properties</span>
+                    </div>
+                  </div>
+                  <svg class="w-4 h-4 text-muted-theme shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                </button>
+
+                <button type="button" data-nav="saved" class="w-full p-4 sm:px-5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer">
+                  <div class="flex items-center gap-3.5 min-w-0">
+                    <span class="w-9 h-9 rounded-xl surface-subtle flex items-center justify-center shrink-0 text-secondary-theme">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                        <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                      </svg>
+                    </span>
+                    <div class="min-w-0">
+                      <span class="block text-sm font-semibold text-primary-theme">Saved Homes</span>
+                      <span id="settings-saved-summary" class="block text-xs text-muted-theme truncate">Your bookmarked properties</span>
+                    </div>
+                  </div>
+                  <svg class="w-4 h-4 text-muted-theme shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                </button>
+
+                <div class="p-4 sm:px-5 flex items-center justify-between gap-3">
+                  <div class="flex items-center gap-3.5 min-w-0">
+                    <span class="w-9 h-9 rounded-xl surface-subtle flex items-center justify-center shrink-0 text-secondary-theme">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                        <path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
+                      </svg>
+                    </span>
+                    <div class="min-w-0">
+                      <span class="block text-sm font-semibold text-primary-theme">Explore Discovery Order</span>
+                      <span class="block text-xs text-muted-theme truncate">Randomize homes shown in Explore</span>
+                    </div>
+                  </div>
+                  <button type="button" id="settings-shuffle-btn" class="btn-outline px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+                    Shuffle
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Group 4: Legal & Policies -->
+            <div>
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-muted-theme px-1 mb-2">Legal &amp; Policies</p>
+              <div class="surface-card rounded-2xl overflow-hidden divide-y divide-[var(--border-hairline)]">
+                <button type="button" data-nav="privacy-policy" class="w-full p-4 sm:px-5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer">
+                  <div class="flex items-center gap-3.5 min-w-0">
+                    <span class="w-9 h-9 rounded-xl surface-subtle flex items-center justify-center shrink-0 text-secondary-theme">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                        <rect x="3" y="11" width="18" height="11" rx="2" />
+                        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                      </svg>
+                    </span>
+                    <div class="min-w-0">
+                      <span class="block text-sm font-semibold text-primary-theme">Privacy Policy</span>
+                      <span class="block text-xs text-muted-theme truncate">How your profile, ID documents, and data are protected</span>
+                    </div>
+                  </div>
+                  <svg class="w-4 h-4 text-muted-theme shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                </button>
+
+                <button type="button" data-nav="terms" class="w-full p-4 sm:px-5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer">
+                  <div class="flex items-center gap-3.5 min-w-0">
+                    <span class="w-9 h-9 rounded-xl surface-subtle flex items-center justify-center shrink-0 text-secondary-theme">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                        <path d="M14 2v6h6M16 13H8M16 17H8M10 9H8" />
+                      </svg>
+                    </span>
+                    <div class="min-w-0">
+                      <span class="block text-sm font-semibold text-primary-theme">Terms &amp; Conditions</span>
+                      <span class="block text-xs text-muted-theme truncate">Listing guidelines, trust verification, and visit rules</span>
+                    </div>
+                  </div>
+                  <svg class="w-4 h-4 text-muted-theme shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 8: FULL-PAGE PROPERTY DETAIL VIEW -->
+      <section id="view-property-detail" class="view-section hidden">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div class="flex items-center justify-between gap-4 pb-5 border-b border-hairline">
+            <button type="button" id="detail-back-btn" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+              ← Back
+            </button>
+            <p id="detail-header-meta" class="text-xs font-medium text-muted-theme truncate">Property Details</p>
+          </div>
+          <div id="property-detail-body" class="mt-6">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 9: FULL-PAGE POSTER / OWNER PROFILE & LISTINGS VIEW -->
+      <section id="view-owner-profile" class="view-section hidden">
+        <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div class="flex items-start sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
+            <div>
+              <p class="text-xs font-semibold text-muted-theme mb-1">Host Profile</p>
+              <h2 class="font-display text-3xl font-semibold text-primary-theme">Owner &amp; Listings</h2>
+            </div>
+            <button type="button" id="owner-profile-back-btn" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+              ← Back
+            </button>
+          </div>
+          <div id="owner-profile-content" class="mt-8">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 10: PRIVACY POLICY PAGE (Opened from Settings) -->
+      <section id="view-privacy-policy" class="view-section hidden">
+        <div class="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div class="flex items-center justify-between gap-4 pb-5 border-b border-hairline">
+            <div>
+              <p class="text-xs font-semibold text-muted-theme mb-1">Legal &amp; Data Protection</p>
+              <h2 class="font-display text-3xl font-semibold text-primary-theme">Privacy Policy</h2>
+            </div>
+            <button type="button" data-nav="settings" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+              ← Back to Settings
+            </button>
+          </div>
+
+          <div class="mt-6 surface-card rounded-2xl p-6 sm:p-8 space-y-6 text-sm text-secondary-theme leading-relaxed">
+            <div>
+              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">1. Account &amp; Sign-In Information</h3>
+              <p>
+                When you sign in with Google, Aangan stores your name, email address, and optional profile fields (phone number, city, role, bio, and profile photo) in your private account record. Your email address and phone number are isolated to your account and are never shown publicly on your host profile.
+              </p>
+            </div>
+
+            <div class="pt-4 border-t border-hairline">
+              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">2. Public Host Profile &amp; Property Listings</h3>
+              <p>
+                Published property listings (title, location, pricing, specifications, amenities, and up to 5 compressed photos) are publicly visible to help home seekers discover properties. Only non-sensitive host details—display name, role, city, bio, avatar, and verification badge—are shared on public host profile pages.
+              </p>
+            </div>
+
+            <div class="pt-4 border-t border-hairline">
+              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">3. Trust Verification Documents</h3>
+              <p>
+                Identity or property documents uploaded for verification (Aadhaar, PAN, Passport, Driving License, or Property Deed) are stored in a restricted verification collection accessible only to you and the Aangan Trust review desk. Once approved, only your verified status label is displayed publicly—never your document image or masked number.
+              </p>
+            </div>
+
+            <div class="pt-4 border-t border-hairline">
+              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">4. Saved Homes &amp; Visit Requests</h3>
+              <p>
+                Your saved property shortlist is private to your account. When you send a property visit request, your preferred visit date, message, and optional contact details are shared strictly with the owner of that specific property.
+              </p>
+            </div>
+
+            <div class="pt-4 border-t border-hairline">
+              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">5. Theme &amp; Local Preferences</h3>
+              <p>
+                Display mode, color theme, and text size choices are stored locally in your browser for fast startup and synced to your profile when signed in. You can update your profile, delete listings, or withdraw verification documents at any time.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 11: TERMS & CONDITIONS PAGE (Opened from Settings) -->
+      <section id="view-terms" class="view-section hidden">
+        <div class="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div class="flex items-center justify-between gap-4 pb-5 border-b border-hairline">
+            <div>
+              <p class="text-xs font-semibold text-muted-theme mb-1">Marketplace Guidelines</p>
+              <h2 class="font-display text-3xl font-semibold text-primary-theme">Terms &amp; Conditions</h2>
+            </div>
+            <button type="button" data-nav="settings" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+              ← Back to Settings
+            </button>
+          </div>
+
+          <div class="mt-6 surface-card rounded-2xl p-6 sm:p-8 space-y-6 text-sm text-secondary-theme leading-relaxed">
+            <div>
+              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">1. Accurate Property Listings</h3>
+              <p>
+                Property owners and brokers must provide accurate pricing, location, room counts, area measurements, and genuine photos (up to 5 photos per listing). Misleading, duplicate, or fraudulent listings may be removed without notice.
+              </p>
+            </div>
+
+            <div class="pt-4 border-t border-hairline">
+              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">2. Availability Status Responsibility</h3>
+              <p>
+                Hosts are responsible for keeping property availability status up to date (Available, Booked, or Sold) inside My Listings so seekers receive reliable real-time information.
+              </p>
+            </div>
+
+            <div class="pt-4 border-t border-hairline">
+              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">3. Document Verification Standards</h3>
+              <p>
+                Submitting forged or third-party identity documents for verification is strictly prohibited. The Document Verified badge confirms that submitted records were reviewed by Aangan, but seekers and hosts remain responsible for verifying final rental or sale agreements independently.
+              </p>
+            </div>
+
+            <div class="pt-4 border-t border-hairline">
+              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">4. Respectful Visit Requests</h3>
+              <p>
+                Visit requests and host notes must be used solely for genuine housing inquiries. Harassment, spam, or off-platform solicitation is prohibited and may result in account restriction.
+              </p>
+            </div>
+
+            <div class="pt-4 border-t border-hairline">
+              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">5. Platform Role</h3>
+              <p>
+                Aangan serves as a real-time housing discovery and inquiry platform connecting seekers and hosts. Aangan is not a party to rental leases, deposits, or property sale contracts agreed upon between users.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Mobile Bottom Tab Bar (<= 15% viewport height) -->
+    <nav id="mobile-nav" class="md:hidden fixed bottom-0 left-0 right-0 z-40 mobile-bottom-nav h-16 grid grid-cols-5 items-center px-1" aria-label="Mobile Navigation">
+      <button type="button" data-nav="explore" class="mobile-nav-btn flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium accent-text cursor-pointer">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+        <span class="mt-1">Explore</span>
+      </button>
+      <button type="button" data-nav="search" class="mobile-nav-btn flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium text-muted-theme cursor-pointer">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span class="mt-1">Search</span>
+      </button>
+      <button type="button" data-nav="property-editor" class="mobile-nav-btn flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium text-muted-theme cursor-pointer">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span class="mt-1">Upload</span>
+      </button>
+      <button type="button" data-nav="requests" class="mobile-nav-btn flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium text-muted-theme cursor-pointer">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span class="mt-1">Requests</span>
+      </button>
+      <button type="button" data-nav="profile" class="mobile-nav-btn flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium text-muted-theme cursor-pointer">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 5-6 8-6s6.5 2 8 6"/></svg>
+        <span class="mt-1">Profile</span>
+      </button>
+    </nav>
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-50 flex flex-col gap-2 max-w-sm pointer-events-none"></div>
+
+    <script type="module" src="/src/js/main.js"></script>
+  </body>
+</html>
