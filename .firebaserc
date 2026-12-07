@@ -1,0 +1,14 @@
+{
+  "projects": {
+    "default": "gen-lang-client-0127584836"
+  },
+  "targets": {
+    "gen-lang-client-0127584836": {
+      "hosting": {
+        "gharana": [
+          "gharana-sk"
+        ]
+      }
+    }
+  }
+}
