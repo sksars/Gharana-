@@ -1,5 +1,6 @@
 name: Deploy Gharana to Firebase Hosting
 
+# Re-trigger deployment after Firebase IAM permissions were updated.
 on:
   push:
     branches:
