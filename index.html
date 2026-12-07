@@ -752,6 +752,7 @@
                 </button>
               </div>
             </div>
+
           </div>
         </div>
       </section>
@@ -889,6 +890,37 @@
                 Gharana serves as a real-time housing discovery and inquiry platform connecting seekers and hosts. Gharana is not a party to rental leases, deposits, or property sale contracts agreed upon between users.
               </p>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 12: SECRET ADMIN DASHBOARD (Hidden from public navigation) -->
+      <section id="view-admin" class="view-section hidden">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-hairline">
+            <div>
+              <p class="text-xs font-semibold accent-text mb-1">Restricted Operations Console</p>
+              <h2 class="font-display text-3xl font-semibold text-primary-theme">Gharana Secret Admin Dashboard</h2>
+              <p class="text-xs text-secondary-theme mt-1">Verify user documents &amp; property sales, monitor live counts, and message users directly.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <button type="button" id="admin-change-pattern-btn" class="btn-outline px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer">
+                Change Pattern
+              </button>
+              <button type="button" id="admin-refresh-btn" class="btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer">
+                ↻ Refresh Stats
+              </button>
+              <button type="button" id="admin-lock-now-btn" class="btn-outline px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer">
+                Lock
+              </button>
+              <button type="button" id="admin-exit-btn" class="btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer">
+                ← Exit Console
+              </button>
+            </div>
+          </div>
+
+          <div id="admin-dashboard-content" class="mt-6">
+            <!-- Populated dynamically by renderAdminDashboardView() -->
           </div>
         </div>
       </section>
@@ -1072,86 +1104,374 @@
       </div>
     </div>
 
-    <!-- Property Sold Closing & Document Upload Modal -->
+    <!-- Two-Party Property Buy / Sale Closing Modal -->
     <div id="sold-docs-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="sold-docs-title">
-      <div class="surface-card rounded-2xl w-full max-w-xl max-h-[92vh] overflow-y-auto p-6 shadow-2xl space-y-5">
+      <div class="surface-card rounded-2xl w-full max-w-3xl max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-5">
         <div class="flex items-start justify-between gap-3 pb-3 border-b border-hairline">
-          <div>
-            <p class="text-xs font-semibold text-muted-theme">Sale Closure &amp; Proof</p>
-            <h3 id="sold-docs-title" class="font-display text-2xl font-semibold text-primary-theme">Mark Property as Sold</h3>
-            <p id="sold-docs-property-subtitle" class="text-xs text-secondary-theme mt-0.5 truncate">Upload property deed and payment receipt to complete sale.</p>
+          <div class="min-w-0">
+            <p class="text-xs font-semibold text-muted-theme">Two-Party Purchase &amp; Sale Closure</p>
+            <h3 id="sold-docs-title" class="font-display text-2xl font-semibold text-primary-theme">Complete Property Buy / Sale</h3>
+            <p id="sold-docs-property-subtitle" class="text-xs text-secondary-theme mt-0.5 truncate">Both buyer and seller must upload documents and payment proof to mark this property Sold.</p>
           </div>
-          <button type="button" id="sold-docs-close-btn" aria-label="Close sold documents modal" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs cursor-pointer">✕</button>
+          <button type="button" id="sold-docs-close-btn" aria-label="Close closing documents modal" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs shrink-0 cursor-pointer">✕</button>
+        </div>
+
+        <!-- Two-Step Progress Strip -->
+        <div class="surface-subtle rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+          <div class="flex flex-wrap items-center gap-2">
+            <span id="sold-seller-step-badge" class="px-2.5 py-1 rounded-lg surface-card border border-hairline font-semibold">1. Seller Docs: Pending</span>
+            <span id="sold-buyer-step-badge" class="px-2.5 py-1 rounded-lg surface-card border border-hairline font-semibold">2. Buyer Docs: Pending</span>
+          </div>
+          <span id="sold-overall-badge" class="font-semibold accent-text">Awaiting Uploads</span>
         </div>
 
         <form id="sold-docs-form" class="space-y-4">
           <input type="hidden" id="sold-property-id" value="" />
 
+          <!-- Linked Buyer Selector (Seller only) -->
+          <div id="sold-buyer-select-wrap" class="hidden surface-subtle rounded-xl p-3.5 space-y-2">
+            <label for="sold-buyer-select" class="block text-xs font-semibold text-primary-theme">Select Buyer from Property Requests</label>
+            <select id="sold-buyer-select" class="input-field w-full rounded-xl px-3 py-2 text-xs">
+              <option value="">-- Choose buyer request --</option>
+            </select>
+            <p id="sold-buyer-select-hint" class="text-[11px] text-muted-theme">
+              Selecting a buyer links them to this closing so they can upload their buyer document &amp; payment proof.
+            </p>
+          </div>
+
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div class="sm:col-span-1">
+            <div>
               <label for="sold-buyer-name" class="block text-xs font-semibold text-secondary-theme mb-1">Buyer Name</label>
-              <input id="sold-buyer-name" type="text" required minlength="2" maxlength="80" placeholder="Buyer full name" class="input-field w-full rounded-xl px-3 py-2 text-xs" />
+              <input id="sold-buyer-name" type="text" maxlength="80" placeholder="Buyer full name" class="input-field w-full rounded-xl px-3 py-2 text-xs" />
             </div>
             <div>
               <label for="sold-amount-input" class="block text-xs font-semibold text-secondary-theme mb-1">Final Amount (₹)</label>
               <input id="sold-amount-input" type="number" required min="1" max="1000000000" placeholder="8500000" class="input-field w-full rounded-xl px-3 py-2 text-xs tabular-nums" />
             </div>
             <div>
-              <label for="sold-date-input" class="block text-xs font-semibold text-secondary-theme mb-1">Sale Date</label>
+              <label for="sold-date-input" class="block text-xs font-semibold text-secondary-theme mb-1">Closing Date</label>
               <input id="sold-date-input" type="date" required class="input-field w-full rounded-xl px-3 py-2 text-xs" />
             </div>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div class="surface-subtle rounded-xl p-3.5 space-y-2">
-              <label for="sold-property-doc-input" class="block text-xs font-semibold text-primary-theme">1. Property / Sale Deed Document</label>
-              <input id="sold-property-doc-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-1.5 text-[11px]" />
-              <div id="sold-property-doc-preview" class="text-[11px] text-muted-theme">Upload registry, sale deed, or allotment copy</div>
+          <!-- Two Side-by-Side Upload Panels -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Seller Upload Panel -->
+            <div id="sold-seller-section" class="surface-subtle rounded-2xl p-4 space-y-3 border border-hairline">
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="font-display text-base font-semibold text-primary-theme">Seller Uploads</h4>
+                <span id="sold-seller-role-tag" class="text-[11px] font-semibold accent-text">Owner</span>
+              </div>
+
+              <div class="space-y-1.5">
+                <label for="sold-property-doc-input" class="block text-xs font-semibold text-primary-theme">1. Property / Sale Deed Document</label>
+                <input id="sold-property-doc-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-1.5 text-[11px]" />
+                <div id="sold-property-doc-preview" class="text-[11px] text-muted-theme">Upload registry, sale deed, or allotment copy</div>
+              </div>
+
+              <div class="space-y-1.5">
+                <label for="sold-payment-doc-input" class="block text-xs font-semibold text-primary-theme">2. Seller Payment Receipt</label>
+                <input id="sold-payment-doc-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-1.5 text-[11px]" />
+                <div id="sold-payment-doc-preview" class="text-[11px] text-muted-theme">Upload payment acknowledgment or bank credit proof</div>
+              </div>
+
+              <div>
+                <label for="sold-notes-input" class="block text-xs font-semibold text-secondary-theme mb-1">Seller Notes (Optional)</label>
+                <textarea id="sold-notes-input" rows="2" maxlength="300" placeholder="e.g., Registry signed, payment received." class="input-field w-full rounded-xl px-3 py-2 text-xs"></textarea>
+              </div>
             </div>
 
-            <div class="surface-subtle rounded-xl p-3.5 space-y-2">
-              <label for="sold-payment-doc-input" class="block text-xs font-semibold text-primary-theme">2. Payment Proof / Receipt</label>
-              <input id="sold-payment-doc-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-1.5 text-[11px]" />
-              <div id="sold-payment-doc-preview" class="text-[11px] text-muted-theme">Upload bank transfer, cheque, or receipt proof</div>
+            <!-- Buyer Upload Panel -->
+            <div id="sold-buyer-section" class="surface-subtle rounded-2xl p-4 space-y-3 border border-hairline">
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="font-display text-base font-semibold text-primary-theme">Buyer Uploads</h4>
+                <span id="sold-buyer-role-tag" class="text-[11px] font-semibold accent-text">Buyer</span>
+              </div>
+
+              <div class="space-y-1.5">
+                <label for="sold-buyer-doc-input" class="block text-xs font-semibold text-primary-theme">1. Buyer Document (ID / Signed Agreement)</label>
+                <input id="sold-buyer-doc-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-1.5 text-[11px]" />
+                <div id="sold-buyer-doc-preview" class="text-[11px] text-muted-theme">Upload buyer Aadhaar/PAN or signed sale agreement</div>
+              </div>
+
+              <div class="space-y-1.5">
+                <label for="sold-buyer-payment-input" class="block text-xs font-semibold text-primary-theme">2. Buyer Payment Proof (UTR / Receipt)</label>
+                <input id="sold-buyer-payment-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-1.5 text-[11px]" />
+                <div id="sold-buyer-payment-preview" class="text-[11px] text-muted-theme">Upload RTGS/NEFT/UPI/cheque payment proof</div>
+              </div>
+
+              <div>
+                <label for="sold-buyer-notes-input" class="block text-xs font-semibold text-secondary-theme mb-1">Buyer Notes (Optional)</label>
+                <textarea id="sold-buyer-notes-input" rows="2" maxlength="300" placeholder="e.g., UTR ref verified, agreement signed." class="input-field w-full rounded-xl px-3 py-2 text-xs"></textarea>
+              </div>
             </div>
           </div>
 
-          <div>
-            <label for="sold-notes-input" class="block text-xs font-semibold text-secondary-theme mb-1">Closing Notes (Optional)</label>
-            <textarea id="sold-notes-input" rows="2" maxlength="300" placeholder="e.g., Registry completed at sub-registrar office, full payment cleared." class="input-field w-full rounded-xl px-3 py-2 text-xs"></textarea>
-          </div>
-
-          <p class="text-[11px] text-muted-theme">
-            Both documents are stored privately in your property's protected closing records and are visible only to you and the trust admin.
+          <p id="sold-docs-info-note" class="text-[11px] text-muted-theme">
+            Both buyer and seller documents &amp; payment proofs are stored privately and shared only between the buyer, seller, and trust admin. Property marks Sold automatically once both sides complete their upload.
           </p>
 
           <div class="pt-2 flex items-center justify-end gap-2.5">
-            <button type="button" id="sold-docs-cancel-btn" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">Cancel</button>
+            <button type="button" id="sold-docs-cancel-btn" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">Close</button>
             <button type="submit" id="sold-docs-submit-btn" class="btn-accent px-5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
-              Upload Docs &amp; Mark Sold
+              Upload &amp; Save
             </button>
           </div>
         </form>
       </div>
     </div>
 
-    <!-- In-App Notifications Drawer / Modal -->
+    <!-- In-App Notifications & Admin Messages Drawer -->
     <div id="notifications-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex justify-end" role="dialog" aria-modal="true" aria-labelledby="notifications-modal-title">
       <div class="surface-card w-full max-w-md h-full flex flex-col shadow-2xl border-l border-hairline">
-        <div class="p-5 border-b border-hairline flex items-center justify-between gap-3">
-          <div>
-            <p class="text-xs font-semibold text-muted-theme">Live Activity</p>
-            <h3 id="notifications-modal-title" class="font-display text-xl font-semibold text-primary-theme">Notifications</h3>
+        <div class="p-5 pb-3 border-b border-hairline space-y-3">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <p class="text-xs font-semibold text-muted-theme">Live Activity</p>
+              <h3 id="notifications-modal-title" class="font-display text-xl font-semibold text-primary-theme">Notifications</h3>
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="button" id="notifications-mark-all-btn" class="btn-outline px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer">
+                Mark all read
+              </button>
+              <button type="button" id="notifications-close-btn" aria-label="Close notifications" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs cursor-pointer">✕</button>
+            </div>
           </div>
-          <div class="flex items-center gap-2">
-            <button type="button" id="notifications-mark-all-btn" class="btn-outline px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer">
-              Mark all read
+
+          <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl surface-subtle" role="tablist">
+            <button type="button" data-notif-tab="alerts" class="notif-drawer-tab-btn py-1.5 rounded-lg text-xs font-semibold cursor-pointer btn-accent">
+              Alerts (<span id="notif-alerts-count" class="tabular-nums">0</span>)
             </button>
-            <button type="button" id="notifications-close-btn" aria-label="Close notifications" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs cursor-pointer">✕</button>
+            <button type="button" data-notif-tab="messages" class="notif-drawer-tab-btn py-1.5 rounded-lg text-xs font-semibold cursor-pointer text-secondary-theme">
+              Admin Messages (<span id="notif-messages-count" class="tabular-nums">0</span>)
+            </button>
           </div>
         </div>
         <div id="notifications-list-container" class="flex-1 overflow-y-auto p-4 space-y-2.5">
           <!-- Populated dynamically -->
+        </div>
+      </div>
+    </div>
+
+    <!-- Admin Direct Message Modal -->
+    <div id="admin-message-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="admin-msg-modal-title">
+      <div class="surface-card rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
+        <div class="flex items-start justify-between gap-3 pb-3 border-b border-hairline">
+          <div class="min-w-0">
+            <p class="text-xs font-semibold accent-text">Admin Communication</p>
+            <h3 id="admin-msg-modal-title" class="font-display text-xl font-semibold text-primary-theme">Message User</h3>
+            <p id="admin-msg-recipient-subtitle" class="text-xs text-secondary-theme mt-0.5 truncate">Send an official direct message and live alert to any user.</p>
+          </div>
+          <button type="button" id="admin-msg-close-btn" aria-label="Close message composer" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs shrink-0 cursor-pointer">✕</button>
+        </div>
+
+        <form id="admin-message-form" class="space-y-3.5">
+          <div>
+            <label for="admin-msg-user-select" class="block text-xs font-semibold text-secondary-theme mb-1">Recipient User</label>
+            <select id="admin-msg-user-select" required class="input-field w-full rounded-xl px-3.5 py-2.5 text-xs font-medium">
+              <option value="">-- Select user --</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="admin-msg-property-select" class="block text-xs font-semibold text-secondary-theme mb-1">Related Property (Optional)</label>
+            <select id="admin-msg-property-select" class="input-field w-full rounded-xl px-3.5 py-2 text-xs">
+              <option value="">None (General Account Message)</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="admin-msg-subject-input" class="block text-xs font-semibold text-secondary-theme mb-1">Subject</label>
+            <input id="admin-msg-subject-input" type="text" required minlength="2" maxlength="120" placeholder="e.g., Document verification update / Property review" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm" />
+          </div>
+
+          <div>
+            <label for="admin-msg-body-input" class="block text-xs font-semibold text-secondary-theme mb-1">Message</label>
+            <textarea id="admin-msg-body-input" rows="4" required minlength="2" maxlength="1000" placeholder="Write clear instructions or updates for the user..." class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm"></textarea>
+          </div>
+
+          <div class="pt-2 flex items-center justify-end gap-2.5">
+            <button type="button" id="admin-msg-cancel-btn" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">Cancel</button>
+            <button type="submit" id="admin-msg-submit-btn" class="btn-accent px-5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+              Send Message &amp; Notify
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Admin Document Lightbox Modal -->
+    <div id="admin-doc-viewer-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="admin-doc-viewer-title">
+      <div class="surface-card rounded-2xl w-full max-w-3xl max-h-[92vh] overflow-y-auto p-5 shadow-2xl space-y-4">
+        <div class="flex items-start justify-between gap-3 pb-3 border-b border-hairline">
+          <div class="min-w-0">
+            <p id="admin-doc-viewer-subtitle" class="text-xs font-semibold text-muted-theme">Document Preview</p>
+            <h3 id="admin-doc-viewer-title" class="font-display text-xl font-semibold text-primary-theme truncate">Uploaded Document</h3>
+          </div>
+          <button type="button" id="admin-doc-viewer-close-btn" aria-label="Close document preview" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs shrink-0 cursor-pointer">✕</button>
+        </div>
+        <div class="surface-subtle rounded-xl p-3 flex items-center justify-center min-h-[260px]">
+          <img id="admin-doc-viewer-img" src="" alt="Document preview" class="max-w-full max-h-[70vh] rounded-lg object-contain" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Secret Admin Pattern & Password Gate Modal -->
+    <div id="admin-lock-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="admin-lock-title">
+      <div class="surface-card rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-5 relative">
+        <div class="flex items-start justify-between gap-3 pb-3 border-b border-hairline">
+          <div class="min-w-0">
+            <p id="admin-lock-eyebrow" class="text-xs font-semibold accent-text">Restricted Access</p>
+            <h3 id="admin-lock-title" class="font-display text-2xl font-semibold text-primary-theme">Draw Admin Pattern</h3>
+            <p id="admin-lock-subtitle" class="text-xs text-secondary-theme mt-0.5">Step 1 of 2: Draw your unlock pattern to continue.</p>
+          </div>
+          <button type="button" id="admin-lock-close-btn" aria-label="Close security gate" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs shrink-0 cursor-pointer">✕</button>
+        </div>
+
+        <!-- Step Progress Pills -->
+        <div id="admin-lock-steps-bar" class="grid grid-cols-2 gap-2">
+          <div id="admin-lock-step1-pill" class="px-3 py-1.5 rounded-xl text-xs font-semibold text-center btn-accent">
+            1. Draw Pattern
+          </div>
+          <div id="admin-lock-step2-pill" class="px-3 py-1.5 rounded-xl text-xs font-semibold text-center surface-subtle text-muted-theme">
+            2. Enter Password
+          </div>
+        </div>
+
+        <!-- Step 1: 3x3 Interactive Pattern Lock -->
+        <div id="admin-lock-pattern-step" class="space-y-4">
+          <div class="flex justify-center">
+            <div
+              id="admin-pattern-pad"
+              class="pattern-lock-pad relative w-[252px] h-[252px] rounded-2xl surface-subtle border border-hairline"
+              aria-label="3 by 3 admin unlock pattern grid"
+            >
+              <svg id="admin-pattern-svg" viewBox="0 0 252 252" class="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true">
+                <polyline id="admin-pattern-line" points="" fill="none" stroke="var(--accent-primary)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" opacity="0.88" />
+                <line id="admin-pattern-drag-line" x1="0" y1="0" x2="0" y2="0" stroke="var(--accent-primary)" stroke-width="4" stroke-linecap="round" opacity="0" />
+              </svg>
+
+              <div class="relative z-10 grid grid-cols-3 grid-rows-3 w-full h-full p-4">
+                <button type="button" data-pattern-dot="1" aria-label="Pattern dot 1" class="pattern-dot-cell flex items-center justify-center cursor-pointer focus:outline-none">
+                  <span class="pattern-dot-ring w-11 h-11 rounded-full flex items-center justify-center transition-transform duration-150">
+                    <span class="pattern-dot-core w-3.5 h-3.5 rounded-full bg-[var(--text-muted)] transition-all duration-150"></span>
+                  </span>
+                </button>
+                <button type="button" data-pattern-dot="2" aria-label="Pattern dot 2" class="pattern-dot-cell flex items-center justify-center cursor-pointer focus:outline-none">
+                  <span class="pattern-dot-ring w-11 h-11 rounded-full flex items-center justify-center transition-transform duration-150">
+                    <span class="pattern-dot-core w-3.5 h-3.5 rounded-full bg-[var(--text-muted)] transition-all duration-150"></span>
+                  </span>
+                </button>
+                <button type="button" data-pattern-dot="3" aria-label="Pattern dot 3" class="pattern-dot-cell flex items-center justify-center cursor-pointer focus:outline-none">
+                  <span class="pattern-dot-ring w-11 h-11 rounded-full flex items-center justify-center transition-transform duration-150">
+                    <span class="pattern-dot-core w-3.5 h-3.5 rounded-full bg-[var(--text-muted)] transition-all duration-150"></span>
+                  </span>
+                </button>
+                <button type="button" data-pattern-dot="4" aria-label="Pattern dot 4" class="pattern-dot-cell flex items-center justify-center cursor-pointer focus:outline-none">
+                  <span class="pattern-dot-ring w-11 h-11 rounded-full flex items-center justify-center transition-transform duration-150">
+                    <span class="pattern-dot-core w-3.5 h-3.5 rounded-full bg-[var(--text-muted)] transition-all duration-150"></span>
+                  </span>
+                </button>
+                <button type="button" data-pattern-dot="5" aria-label="Pattern dot 5" class="pattern-dot-cell flex items-center justify-center cursor-pointer focus:outline-none">
+                  <span class="pattern-dot-ring w-11 h-11 rounded-full flex items-center justify-center transition-transform duration-150">
+                    <span class="pattern-dot-core w-3.5 h-3.5 rounded-full bg-[var(--text-muted)] transition-all duration-150"></span>
+                  </span>
+                </button>
+                <button type="button" data-pattern-dot="6" aria-label="Pattern dot 6" class="pattern-dot-cell flex items-center justify-center cursor-pointer focus:outline-none">
+                  <span class="pattern-dot-ring w-11 h-11 rounded-full flex items-center justify-center transition-transform duration-150">
+                    <span class="pattern-dot-core w-3.5 h-3.5 rounded-full bg-[var(--text-muted)] transition-all duration-150"></span>
+                  </span>
+                </button>
+                <button type="button" data-pattern-dot="7" aria-label="Pattern dot 7" class="pattern-dot-cell flex items-center justify-center cursor-pointer focus:outline-none">
+                  <span class="pattern-dot-ring w-11 h-11 rounded-full flex items-center justify-center transition-transform duration-150">
+                    <span class="pattern-dot-core w-3.5 h-3.5 rounded-full bg-[var(--text-muted)] transition-all duration-150"></span>
+                  </span>
+                </button>
+                <button type="button" data-pattern-dot="8" aria-label="Pattern dot 8" class="pattern-dot-cell flex items-center justify-center cursor-pointer focus:outline-none">
+                  <span class="pattern-dot-ring w-11 h-11 rounded-full flex items-center justify-center transition-transform duration-150">
+                    <span class="pattern-dot-core w-3.5 h-3.5 rounded-full bg-[var(--text-muted)] transition-all duration-150"></span>
+                  </span>
+                </button>
+                <button type="button" data-pattern-dot="9" aria-label="Pattern dot 9" class="pattern-dot-cell flex items-center justify-center cursor-pointer focus:outline-none">
+                  <span class="pattern-dot-ring w-11 h-11 rounded-full flex items-center justify-center transition-transform duration-150">
+                    <span class="pattern-dot-core w-3.5 h-3.5 rounded-full bg-[var(--text-muted)] transition-all duration-150"></span>
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <p id="admin-pattern-status" class="text-center text-xs font-medium text-secondary-theme min-h-[1.25rem]">
+            Touch &amp; drag across at least 4 dots to draw pattern
+          </p>
+
+          <div id="admin-pattern-actions" class="hidden pt-1 flex items-center justify-between gap-2">
+            <button type="button" id="admin-pattern-reset-default-btn" class="btn-outline px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+              Reset Default Pattern
+            </button>
+            <button type="button" id="admin-pattern-cancel-setup-btn" class="btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+              Done / Close
+            </button>
+          </div>
+        </div>
+
+        <!-- Step 2: Admin Password (PIN) Entry -->
+        <div id="admin-lock-password-step" class="hidden space-y-4">
+          <div class="flex items-center justify-center gap-3 py-1" id="admin-pin-dots" aria-hidden="true">
+            <span class="admin-pin-dot w-3.5 h-3.5 rounded-full border border-[var(--border-strong)] surface-subtle transition-all"></span>
+            <span class="admin-pin-dot w-3.5 h-3.5 rounded-full border border-[var(--border-strong)] surface-subtle transition-all"></span>
+            <span class="admin-pin-dot w-3.5 h-3.5 rounded-full border border-[var(--border-strong)] surface-subtle transition-all"></span>
+            <span class="admin-pin-dot w-3.5 h-3.5 rounded-full border border-[var(--border-strong)] surface-subtle transition-all"></span>
+          </div>
+
+          <form id="admin-password-form" class="space-y-3.5">
+            <div class="relative">
+              <label for="admin-password-input" class="sr-only">Admin Password</label>
+              <input
+                id="admin-password-input"
+                type="password"
+                inputmode="numeric"
+                autocomplete="off"
+                maxlength="12"
+                placeholder="Enter 4-digit admin password"
+                class="input-field w-full rounded-xl px-4 py-2.5 pr-16 text-center text-base font-semibold tracking-[0.35em] tabular-nums"
+              />
+              <button
+                type="button"
+                id="admin-password-toggle-btn"
+                class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-semibold accent-text px-2 py-1 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
+              >
+                Show
+              </button>
+            </div>
+
+            <p id="admin-password-error" class="hidden text-center text-xs font-semibold" style="color: var(--status-danger);"></p>
+
+            <!-- Touch-Friendly Numeric Keypad -->
+            <div class="grid grid-cols-3 gap-2 max-w-[260px] mx-auto pt-1">
+              <button type="button" data-admin-key="1" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">1</button>
+              <button type="button" data-admin-key="2" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">2</button>
+              <button type="button" data-admin-key="3" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">3</button>
+              <button type="button" data-admin-key="4" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">4</button>
+              <button type="button" data-admin-key="5" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">5</button>
+              <button type="button" data-admin-key="6" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">6</button>
+              <button type="button" data-admin-key="7" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">7</button>
+              <button type="button" data-admin-key="8" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">8</button>
+              <button type="button" data-admin-key="9" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">9</button>
+              <button type="button" data-admin-key="clear" class="admin-keypad-btn btn-outline h-11 rounded-xl text-xs font-semibold text-muted-theme cursor-pointer">Clear</button>
+              <button type="button" data-admin-key="0" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">0</button>
+              <button type="button" data-admin-key="back" aria-label="Backspace" class="admin-keypad-btn btn-outline h-11 rounded-xl text-sm font-semibold cursor-pointer">⌫</button>
+            </div>
+
+            <div class="pt-2 flex items-center justify-between gap-2.5">
+              <button type="button" id="admin-password-back-btn" class="btn-outline px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer">
+                ← Redraw Pattern
+              </button>
+              <button type="submit" id="admin-password-submit-btn" class="btn-accent flex-1 py-2.5 rounded-xl text-xs font-semibold cursor-pointer">
+                Unlock Dashboard
+              </button>
+            </div>
+          </form>
         </div>
       </div>
     </div>

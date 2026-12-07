@@ -280,3 +280,23 @@ body {
   background-color: var(--bg-surface);
   border-top: 1px solid var(--border-hairline);
 }
+
+/* Secret Admin Pattern Lock & Passcode Shake */
+.pattern-lock-pad {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+@keyframes adminShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-7px); }
+  40% { transform: translateX(7px); }
+  60% { transform: translateX(-5px); }
+  80% { transform: translateX(5px); }
+}
+
+.animate-shake {
+  animation: adminShake 0.36s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+

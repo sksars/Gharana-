@@ -23,6 +23,7 @@ import {
   updateDoc,
   deleteDoc,
   collection,
+  collectionGroup,
   query,
   where,
   orderBy,
@@ -39,6 +40,11 @@ export const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
 
 export const ADMIN_EMAIL = 'sumitatariya2580@gmail.com';
+export const ADMIN_EMAILS = ['sumitatariya2580@gmail.com', 'niteshatariya2580@gmail.com'];
+
+export function isAdminEmail(email) {
+  return Boolean(email && ADMIN_EMAILS.includes(String(email).toLowerCase()));
+}
 
 export const OperationType = Object.freeze({
   CREATE: 'create',
@@ -133,6 +139,7 @@ export {
   updateDoc,
   deleteDoc,
   collection,
+  collectionGroup,
   query,
   where,
   orderBy,

@@ -6,6 +6,9 @@
 3. **Photo & Size Bounds**: Every property listing must contain 1 to 5 bounded photo strings (`<= 180,000` chars each) and bounded text lengths to prevent Denial-of-Wallet 1MB payload abuse.
 4. **Bookmark Integrity**: A `/users/{userId}/saved/{propertyId}` document can only be created or deleted by `userId` and must reference an existing `/properties/{propertyId}` document.
 5. **Immutable Ownership & Server Timestamps**: `ownerId`, `userId`, and `createdAt`/`submittedAt` cannot be changed after creation, and timestamps must equal `request.time`.
+6. **Two-Party Sale Closing Integrity**: A property can only transition to `status: "Sold"` atomically when `/properties/{propertyId}/soldRecords/closing` reaches `closingStatus: "completed"` with BOTH `sellerSubmitted == true` (seller deed + seller payment receipt) AND `buyerSubmitted == true` (buyer document + buyer payment proof) uploaded by the verified property owner and a verified linked buyer with an accepted/completed request. Once `completed`, closing records are locked against non-admin edits.
+7. **Property Comments Integrity**: Comments under `/properties/{propertyId}/comments/{commentId}` must reference an existing property, bind `authorId == request.auth.uid`, enforce server timestamps (`createdAt`/`updatedAt == request.time`), prevent `authorVerified` and `isOwnerReply` spoofing, restrict edits to the comment author (`text`, `authorName`, `authorAvatar`, `updatedAt`), and restrict deletes to the comment author, property owner, or admin.
+8. **Admin Sale Verification & Direct Messaging Integrity**: Only verified admins (`isAdmin()`) can set `saleVerified: true` on `/properties/{propertyId}`, set `adminVerificationStatus` to `'verified'` or `'rejected'` on `/properties/{propertyId}/soldRecords/closing`, list `/users` for analytics, or create `/adminMessages/{msgId}` documents. Users can read and mark `isRead: true` only on their own `/adminMessages/{msgId}` records.
 
 ## 2. Adversarial "Dirty Dozen" Payloads (Expected: PERMISSION_DENIED)
 1. Unauthenticated create on `/properties/prop1`.
@@ -16,7 +19,15 @@
 6. Unbounded photo array (6 photos) on `/properties/prop4`.
 7. Oversized string (`2MB` description or `500KB` photo) on `/properties/prop5`.
 8. Non-owner reading `/users/{otherUid}` or `/verificationRequests/{otherUid}` (PII leak).
-9. Unauthenticated or non-admin `list` query on `/verificationRequests`.
+9. Unauthenticated or non-admin `list` query on `/verificationRequests` or `/users`.
 10. Client-forged timestamp (`createdAt: "2020-01-01T00:00:00Z"`) on `/properties/prop6`.
 11. Orphaned bookmark write `/users/{uid}/saved/nonexistent_prop`.
 12. Poisoned document ID (`../../etc/passwd` or 300-char ID) on `/properties/{id}`.
+13. Seller marking a property `Sold` without both seller and buyer documents/payment proofs (`closingStatus: "completed"`).
+14. Unrelated third party writing to `/properties/{propertyId}/soldRecords/closing` without owning the property or holding an `Accepted`/`Completed` request.
+15. Buyer overwriting seller's deed/payment fields or seller overwriting buyer's document/payment fields during two-party closing update.
+16. Non-owner spoofing `isOwnerReply: true` or unverified user spoofing `authorVerified: true` on `/properties/{propertyId}/comments/{commentId}`.
+17. User editing or deleting another user's comment without owning the comment or parent property.
+18. Comment payload exceeding `600` characters or containing extra ghost fields on `/properties/{propertyId}/comments/{commentId}`.
+19. Non-admin setting `saleVerified: true` on `/properties/{propertyId}` or `adminVerificationStatus: "verified"` on `/properties/{propertyId}/soldRecords/closing`.
+20. Non-admin creating `/adminMessages/{msgId}` or reading another user's `/adminMessages/{otherMsgId}`.

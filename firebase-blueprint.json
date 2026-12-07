@@ -263,6 +263,9 @@
           "type": "string",
           "enum": ["Available", "Booked", "Sold"]
         },
+        "saleVerified": {
+          "type": "boolean"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -443,8 +446,8 @@
       ]
     },
     "SoldRecord": {
-      "title": "Property Sold Closing Record",
-      "description": "Private property deed and payment receipt documents uploaded by the owner when marking a property Sold.",
+      "title": "Property Buy/Sale Closing Record",
+      "description": "Two-party property closing record storing both seller and buyer documents and payment proofs before marking a property Sold.",
       "type": "object",
       "properties": {
         "propertyId": {
@@ -459,9 +462,21 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "buyerName": {
+        "buyerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "requestId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "sellerName": {
           "type": "string",
           "minLength": 2,
+          "maxLength": 80
+        },
+        "buyerName": {
+          "type": "string",
           "maxLength": 80
         },
         "saleAmount": {
@@ -472,29 +487,63 @@
           "minLength": 4,
           "maxLength": 32
         },
-        "propertyDocBase64": {
-          "type": "string",
-          "minLength": 20,
-          "maxLength": 180000
+        "sellerSubmitted": {
+          "type": "boolean"
         },
-        "propertyDocName": {
+        "sellerPropertyDocBase64": {
           "type": "string",
-          "minLength": 1,
+          "maxLength": 160000
+        },
+        "sellerPropertyDocName": {
+          "type": "string",
           "maxLength": 100
         },
-        "paymentDocBase64": {
+        "sellerPaymentDocBase64": {
           "type": "string",
-          "minLength": 20,
-          "maxLength": 180000
+          "maxLength": 160000
         },
-        "paymentDocName": {
+        "sellerPaymentDocName": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 100
         },
-        "notes": {
+        "sellerNotes": {
           "type": "string",
           "maxLength": 300
+        },
+        "buyerSubmitted": {
+          "type": "boolean"
+        },
+        "buyerDocBase64": {
+          "type": "string",
+          "maxLength": 160000
+        },
+        "buyerDocName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "buyerPaymentDocBase64": {
+          "type": "string",
+          "maxLength": 160000
+        },
+        "buyerPaymentDocName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "buyerNotes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "closingStatus": {
+          "type": "string",
+          "enum": ["awaiting_buyer", "awaiting_seller", "completed"]
+        },
+        "adminVerificationStatus": {
+          "type": "string",
+          "enum": ["pending", "verified", "rejected"]
+        },
+        "adminReviewNote": {
+          "type": "string",
+          "maxLength": 250
         },
         "createdAt": {
           "type": "string",
@@ -508,14 +557,25 @@
       "required": [
         "propertyId",
         "ownerId",
+        "buyerId",
+        "requestId",
+        "sellerName",
         "buyerName",
         "saleAmount",
         "soldDate",
-        "propertyDocBase64",
-        "propertyDocName",
-        "paymentDocBase64",
-        "paymentDocName",
-        "notes",
+        "sellerSubmitted",
+        "sellerPropertyDocBase64",
+        "sellerPropertyDocName",
+        "sellerPaymentDocBase64",
+        "sellerPaymentDocName",
+        "sellerNotes",
+        "buyerSubmitted",
+        "buyerDocBase64",
+        "buyerDocName",
+        "buyerPaymentDocBase64",
+        "buyerPaymentDocName",
+        "buyerNotes",
+        "closingStatus",
         "createdAt",
         "updatedAt"
       ]
@@ -544,7 +604,7 @@
         },
         "type": {
           "type": "string",
-          "enum": ["visit_request", "request_update", "property_sold", "verification_update"]
+          "enum": ["visit_request", "request_update", "property_sold", "verification_update", "property_comment", "admin_message"]
         },
         "title": {
           "type": "string",
@@ -584,6 +644,130 @@
         "isRead",
         "createdAt"
       ]
+    },
+    "PropertyComment": {
+      "title": "Property Comment",
+      "description": "Public comment or question posted by a verified user on a property listing.",
+      "type": "object",
+      "properties": {
+        "propertyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "authorAvatar": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "authorVerified": {
+          "type": "boolean"
+        },
+        "isOwnerReply": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "propertyId",
+        "authorId",
+        "authorName",
+        "authorAvatar",
+        "authorVerified",
+        "isOwnerReply",
+        "text",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminMessage": {
+      "title": "Admin Direct Message",
+      "description": "Direct message sent from a verified Gharana admin to a registered user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "userEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "adminId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "adminName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "message": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 1000
+        },
+        "relatedPropertyId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "isRead": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "userName",
+        "userEmail",
+        "adminId",
+        "adminName",
+        "subject",
+        "message",
+        "relatedPropertyId",
+        "isRead",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -603,6 +787,10 @@
       "schema": { "$ref": "#/entities/PropertyListing" },
       "description": "Public real-time housing property listings with up to 5 base64 photos."
     },
+    "/properties/{propertyId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PropertyComment" },
+      "description": "Public comments and owner replies on a property listing."
+    },
     "/properties/{propertyId}/soldRecords/{recordId}": {
       "schema": { "$ref": "#/entities/SoldRecord" },
       "description": "Private property sale deed and payment receipt documents uploaded when marking a property Sold."
@@ -618,6 +806,10 @@
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/AppNotification" },
       "description": "In-app real-time notifications scoped to the recipient user."
+    },
+    "/adminMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/AdminMessage" },
+      "description": "Direct messages from Gharana admin to users."
     }
   }
 }

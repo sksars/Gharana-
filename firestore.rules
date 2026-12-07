@@ -42,6 +42,7 @@ service cloud.firestore {
     function isAdmin() {
       return isVerifiedEmail() && (
         request.auth.token.email == 'sumitatariya2580@gmail.com' ||
+        request.auth.token.email == 'niteshatariya2580@gmail.com' ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -127,7 +128,7 @@ service cloud.firestore {
           'ownerId', 'ownerName', 'ownerVerified', 'title', 'listingType',
           'category', 'price', 'city', 'locality', 'bedrooms', 'bathrooms',
           'areaSqFt', 'description', 'amenities', 'photos', 'status',
-          'createdAt', 'updatedAt'
+          'saleVerified', 'createdAt', 'updatedAt'
         ]) &&
         data.ownerId is string && isValidId(data.ownerId) &&
         data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 80 &&
@@ -147,6 +148,7 @@ service cloud.firestore {
         data.photos is list && data.photos.size() >= 1 && data.photos.size() <= 5 &&
         data.photos[0] is string && data.photos[0].size() >= 10 && data.photos[0].size() <= 180000 &&
         data.status in ['Available', 'Booked', 'Sold'] &&
+        (!('saleVerified' in data) || data.saleVerified is bool) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -200,28 +202,105 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    // Validation Blueprint: SoldRecord (Private sale & payment documents)
+    // Validation Blueprint: SoldRecord (Two-Party Buyer + Seller Documents & Payment Proofs)
     function isValidSoldRecord(data, propertyId) {
       return data.keys().hasAll([
-          'propertyId', 'ownerId', 'buyerName', 'saleAmount', 'soldDate',
-          'propertyDocBase64', 'propertyDocName', 'paymentDocBase64',
-          'paymentDocName', 'notes', 'createdAt', 'updatedAt'
+          'propertyId', 'ownerId', 'buyerId', 'requestId', 'sellerName', 'buyerName',
+          'saleAmount', 'soldDate', 'sellerSubmitted', 'sellerPropertyDocBase64',
+          'sellerPropertyDocName', 'sellerPaymentDocBase64', 'sellerPaymentDocName',
+          'sellerNotes', 'buyerSubmitted', 'buyerDocBase64', 'buyerDocName',
+          'buyerPaymentDocBase64', 'buyerPaymentDocName', 'buyerNotes',
+          'closingStatus', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'propertyId', 'ownerId', 'buyerName', 'saleAmount', 'soldDate',
-          'propertyDocBase64', 'propertyDocName', 'paymentDocBase64',
-          'paymentDocName', 'notes', 'createdAt', 'updatedAt'
+          'propertyId', 'ownerId', 'buyerId', 'requestId', 'sellerName', 'buyerName',
+          'saleAmount', 'soldDate', 'sellerSubmitted', 'sellerPropertyDocBase64',
+          'sellerPropertyDocName', 'sellerPaymentDocBase64', 'sellerPaymentDocName',
+          'sellerNotes', 'buyerSubmitted', 'buyerDocBase64', 'buyerDocName',
+          'buyerPaymentDocBase64', 'buyerPaymentDocName', 'buyerNotes',
+          'closingStatus', 'adminVerificationStatus', 'adminReviewNote',
+          'createdAt', 'updatedAt'
         ]) &&
         data.propertyId is string && data.propertyId == propertyId && isValidId(data.propertyId) &&
         data.ownerId is string && isValidId(data.ownerId) &&
-        data.buyerName is string && data.buyerName.size() >= 2 && data.buyerName.size() <= 80 &&
+        data.buyerId is string && (data.buyerId == '' || isValidId(data.buyerId)) &&
+        data.requestId is string && (data.requestId == '' || isValidId(data.requestId)) &&
+        data.sellerName is string && data.sellerName.size() >= 2 && data.sellerName.size() <= 80 &&
+        data.buyerName is string && data.buyerName.size() <= 80 &&
         (data.saleAmount is int || data.saleAmount is float) && data.saleAmount > 0 && data.saleAmount <= 1000000000 &&
         data.soldDate is string && data.soldDate.size() >= 4 && data.soldDate.size() <= 32 &&
-        data.propertyDocBase64 is string && data.propertyDocBase64.size() >= 20 && data.propertyDocBase64.size() <= 180000 &&
-        data.propertyDocName is string && data.propertyDocName.size() >= 1 && data.propertyDocName.size() <= 100 &&
-        data.paymentDocBase64 is string && data.paymentDocBase64.size() >= 20 && data.paymentDocBase64.size() <= 180000 &&
-        data.paymentDocName is string && data.paymentDocName.size() >= 1 && data.paymentDocName.size() <= 100 &&
-        data.notes is string && data.notes.size() <= 300 &&
+        data.sellerSubmitted is bool &&
+        data.sellerPropertyDocBase64 is string && data.sellerPropertyDocBase64.size() <= 160000 &&
+        data.sellerPropertyDocName is string && data.sellerPropertyDocName.size() <= 100 &&
+        data.sellerPaymentDocBase64 is string && data.sellerPaymentDocBase64.size() <= 160000 &&
+        data.sellerPaymentDocName is string && data.sellerPaymentDocName.size() <= 100 &&
+        data.sellerNotes is string && data.sellerNotes.size() <= 300 &&
+        data.buyerSubmitted is bool &&
+        data.buyerDocBase64 is string && data.buyerDocBase64.size() <= 160000 &&
+        data.buyerDocName is string && data.buyerDocName.size() <= 100 &&
+        data.buyerPaymentDocBase64 is string && data.buyerPaymentDocBase64.size() <= 160000 &&
+        data.buyerPaymentDocName is string && data.buyerPaymentDocName.size() <= 100 &&
+        data.buyerNotes is string && data.buyerNotes.size() <= 300 &&
+        (data.sellerSubmitted == true || data.buyerSubmitted == true) &&
+        (
+          data.sellerSubmitted == false ||
+          (
+            data.sellerPropertyDocBase64.size() >= 20 &&
+            data.sellerPropertyDocName.size() >= 1 &&
+            data.sellerPaymentDocBase64.size() >= 20 &&
+            data.sellerPaymentDocName.size() >= 1
+          )
+        ) &&
+        (
+          data.buyerSubmitted == false ||
+          (
+            isValidId(data.buyerId) &&
+            data.buyerName.size() >= 2 &&
+            data.buyerDocBase64.size() >= 20 &&
+            data.buyerDocName.size() >= 1 &&
+            data.buyerPaymentDocBase64.size() >= 20 &&
+            data.buyerPaymentDocName.size() >= 1
+          )
+        ) &&
+        data.closingStatus in ['awaiting_buyer', 'awaiting_seller', 'completed'] &&
+        (!('adminVerificationStatus' in data) || data.adminVerificationStatus in ['pending', 'verified', 'rejected']) &&
+        (!('adminReviewNote' in data) || (data.adminReviewNote is string && data.adminReviewNote.size() <= 250)) &&
+        (
+          (data.sellerSubmitted == true && data.buyerSubmitted == true && data.closingStatus == 'completed') ||
+          (data.sellerSubmitted == true && data.buyerSubmitted == false && data.closingStatus == 'awaiting_buyer') ||
+          (data.sellerSubmitted == false && data.buyerSubmitted == true && data.closingStatus == 'awaiting_seller')
+        ) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Helper for accepted/completed buyer request linkage
+    function isAcceptedBuyerRequest(reqId, propertyId, buyerUid, ownerUid) {
+      return isValidId(reqId) &&
+        exists(/databases/$(database)/documents/requests/$(reqId)) &&
+        get(/databases/$(database)/documents/requests/$(reqId)).data.propertyId == propertyId &&
+        get(/databases/$(database)/documents/requests/$(reqId)).data.requesterId == buyerUid &&
+        get(/databases/$(database)/documents/requests/$(reqId)).data.ownerId == ownerUid &&
+        get(/databases/$(database)/documents/requests/$(reqId)).data.status in ['Accepted', 'Completed'];
+    }
+
+    // Validation Blueprint: PropertyComment
+    function isValidPropertyComment(data, propertyId) {
+      return data.keys().hasAll([
+          'propertyId', 'authorId', 'authorName', 'authorAvatar',
+          'authorVerified', 'isOwnerReply', 'text', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'propertyId', 'authorId', 'authorName', 'authorAvatar',
+          'authorVerified', 'isOwnerReply', 'text', 'createdAt', 'updatedAt'
+        ]) &&
+        data.propertyId is string && data.propertyId == propertyId && isValidId(data.propertyId) &&
+        data.authorId is string && isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        data.authorAvatar is string && data.authorAvatar.size() <= 120000 &&
+        data.authorVerified is bool &&
+        data.isOwnerReply is bool &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 600 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -239,11 +318,33 @@ service cloud.firestore {
         data.userId is string && isValidId(data.userId) &&
         data.actorId is string && isValidId(data.actorId) &&
         data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
-        data.type in ['visit_request', 'request_update', 'property_sold', 'verification_update'] &&
+        data.type in ['visit_request', 'request_update', 'property_sold', 'verification_update', 'property_comment', 'admin_message'] &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
         data.body is string && data.body.size() >= 2 && data.body.size() <= 300 &&
         data.relatedId is string && data.relatedId.size() <= 128 &&
         data.targetView in ['requests', 'my-listings', 'verify', 'property-detail', 'explore'] &&
+        data.isRead is bool &&
+        data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: AdminMessage
+    function isValidAdminMessage(data) {
+      return data.keys().hasAll([
+          'userId', 'userName', 'userEmail', 'adminId', 'adminName',
+          'subject', 'message', 'relatedPropertyId', 'isRead', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'userName', 'userEmail', 'adminId', 'adminName',
+          'subject', 'message', 'relatedPropertyId', 'isRead', 'createdAt'
+        ]) &&
+        data.userId is string && isValidId(data.userId) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
+        data.userEmail is string && data.userEmail.size() <= 160 &&
+        data.adminId is string && isValidId(data.adminId) &&
+        data.adminName is string && data.adminName.size() >= 1 && data.adminName.size() <= 80 &&
+        data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 120 &&
+        data.message is string && data.message.size() >= 2 && data.message.size() <= 1000 &&
+        data.relatedPropertyId is string && data.relatedPropertyId.size() <= 128 &&
         data.isRead is bool &&
         data.createdAt is timestamp;
     }
@@ -257,7 +358,7 @@ service cloud.firestore {
     // Users Collection (PII isolated to owner & admin)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if false;
+      allow list: if isAdmin();
 
       allow create: if isVerifiedEmail() &&
         isValidId(userId) &&
@@ -402,6 +503,8 @@ service cloud.firestore {
         isValidId(propertyId) &&
         isValidPropertyListing(incoming()) &&
         incoming().ownerId == request.auth.uid &&
+        incoming().status != 'Sold' &&
+        (!('saleVerified' in incoming()) || incoming().saleVerified == false) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
@@ -424,10 +527,28 @@ service cloud.firestore {
               'ownerName', 'title', 'listingType', 'category', 'price',
               'city', 'locality', 'bedrooms', 'bathrooms', 'areaSqFt',
               'description', 'amenities', 'photos', 'status', 'updatedAt'
-            ])
+            ]) &&
+            (
+              incoming().status != 'Sold' ||
+              existing().status == 'Sold' ||
+              (
+                existsAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing) &&
+                getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.closingStatus == 'completed'
+              )
+            )
+          ) ||
+          (
+            existing().status in ['Available', 'Booked'] &&
+            incoming().status == 'Sold' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            existsAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing) &&
+            getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.closingStatus == 'completed' &&
+            getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.buyerId == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.sellerSubmitted == true &&
+            getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.buyerSubmitted == true
           ) ||
           (isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['ownerVerified', 'status', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['ownerVerified', 'status', 'saleVerified', 'updatedAt'])
           )
         );
 
@@ -435,63 +556,218 @@ service cloud.firestore {
         isValidId(propertyId) &&
         (isOwner(existing().ownerId) || isAdmin());
 
-      // Private Property & Payment Documents for Sold Listings (Owner & Admin only)
+      // Two-Party Closing Records (Seller + Buyer Documents & Payment Proofs)
       match /soldRecords/{recordId} {
         allow get: if isSignedIn() &&
           isValidId(propertyId) &&
           isValidId(recordId) &&
+          recordId == 'closing' &&
           (
             isAdmin() ||
             (
               exists(/databases/$(database)/documents/properties/$(propertyId)) &&
               get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
-            )
+            ) ||
+            (resource != null && existing().buyerId == request.auth.uid) ||
+            (resource == null && isVerifiedEmail())
           );
+
         allow list: if isSignedIn() &&
           isValidId(propertyId) &&
-          (
-            isAdmin() ||
-            (
-              exists(/databases/$(database)/documents/properties/$(propertyId)) &&
-              get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
-            )
-          );
+          (isAdmin() || existing().ownerId == request.auth.uid || existing().buyerId == request.auth.uid);
 
         allow create: if isVerifiedEmail() &&
           isValidId(propertyId) &&
           isValidId(recordId) &&
+          recordId == 'closing' &&
           isValidSoldRecord(incoming(), propertyId) &&
-          incoming().ownerId == request.auth.uid &&
+          (!('adminVerificationStatus' in incoming()) || incoming().adminVerificationStatus == 'pending') &&
+          (!('adminReviewNote' in incoming()) || incoming().adminReviewNote == '') &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           exists(/databases/$(database)/documents/properties/$(propertyId)) &&
-          get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid;
+          get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == incoming().ownerId &&
+          (
+            (
+              incoming().ownerId == request.auth.uid &&
+              incoming().sellerSubmitted == true &&
+              incoming().buyerSubmitted == false &&
+              incoming().closingStatus == 'awaiting_buyer' &&
+              (
+                incoming().buyerId == '' ||
+                (
+                  isValidId(incoming().requestId) &&
+                  exists(/databases/$(database)/documents/requests/$(incoming().requestId)) &&
+                  get(/databases/$(database)/documents/requests/$(incoming().requestId)).data.propertyId == propertyId &&
+                  get(/databases/$(database)/documents/requests/$(incoming().requestId)).data.ownerId == request.auth.uid &&
+                  get(/databases/$(database)/documents/requests/$(incoming().requestId)).data.requesterId == incoming().buyerId
+                )
+              )
+            ) ||
+            (
+              incoming().buyerId == request.auth.uid &&
+              incoming().buyerSubmitted == true &&
+              incoming().sellerSubmitted == false &&
+              incoming().closingStatus == 'awaiting_seller' &&
+              get(/databases/$(database)/documents/properties/$(propertyId)).data.status in ['Available', 'Booked'] &&
+              isAcceptedBuyerRequest(incoming().requestId, propertyId, request.auth.uid, incoming().ownerId)
+            )
+          );
 
         allow update: if isVerifiedEmail() &&
           isValidId(propertyId) &&
           isValidId(recordId) &&
+          recordId == 'closing' &&
           isValidSoldRecord(incoming(), propertyId) &&
           incoming().propertyId == existing().propertyId &&
           incoming().ownerId == existing().ownerId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           (
+            existing().closingStatus != 'completed' ||
+            ('adminVerificationStatus' in existing() && existing().adminVerificationStatus == 'rejected') ||
+            isAdmin()
+          ) &&
+          (
             (
+              isOwner(existing().ownerId) &&
               exists(/databases/$(database)/documents/properties/$(propertyId)) &&
-              get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
+              get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid &&
+              incoming().sellerSubmitted == true &&
+              incoming().buyerSubmitted == existing().buyerSubmitted &&
+              incoming().buyerDocBase64 == existing().buyerDocBase64 &&
+              incoming().buyerDocName == existing().buyerDocName &&
+              incoming().buyerPaymentDocBase64 == existing().buyerPaymentDocBase64 &&
+              incoming().buyerPaymentDocName == existing().buyerPaymentDocName &&
+              incoming().buyerNotes == existing().buyerNotes &&
+              (!('adminVerificationStatus' in incoming()) || incoming().adminVerificationStatus == 'pending') &&
+              (!('adminReviewNote' in incoming()) || incoming().adminReviewNote == '') &&
+              (
+                existing().buyerSubmitted == false ||
+                (incoming().buyerId == existing().buyerId && incoming().requestId == existing().requestId)
+              ) &&
+              (
+                incoming().buyerId == '' ||
+                incoming().buyerId == existing().buyerId ||
+                (
+                  isValidId(incoming().requestId) &&
+                  exists(/databases/$(database)/documents/requests/$(incoming().requestId)) &&
+                  get(/databases/$(database)/documents/requests/$(incoming().requestId)).data.propertyId == propertyId &&
+                  get(/databases/$(database)/documents/requests/$(incoming().requestId)).data.ownerId == request.auth.uid &&
+                  get(/databases/$(database)/documents/requests/$(incoming().requestId)).data.requesterId == incoming().buyerId
+                )
+              ) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'buyerId', 'requestId', 'buyerName', 'sellerName', 'saleAmount', 'soldDate',
+                'sellerSubmitted', 'sellerPropertyDocBase64', 'sellerPropertyDocName',
+                'sellerPaymentDocBase64', 'sellerPaymentDocName', 'sellerNotes',
+                'closingStatus', 'adminVerificationStatus', 'adminReviewNote', 'updatedAt'
+              ])
+            ) ||
+            (
+              (
+                existing().buyerId == request.auth.uid ||
+                (
+                  existing().buyerId == '' &&
+                  incoming().buyerId == request.auth.uid &&
+                  isAcceptedBuyerRequest(incoming().requestId, propertyId, request.auth.uid, existing().ownerId)
+                )
+              ) &&
+              incoming().buyerSubmitted == true &&
+              incoming().sellerSubmitted == existing().sellerSubmitted &&
+              incoming().sellerName == existing().sellerName &&
+              incoming().saleAmount == existing().saleAmount &&
+              incoming().soldDate == existing().soldDate &&
+              incoming().sellerPropertyDocBase64 == existing().sellerPropertyDocBase64 &&
+              incoming().sellerPropertyDocName == existing().sellerPropertyDocName &&
+              incoming().sellerPaymentDocBase64 == existing().sellerPaymentDocBase64 &&
+              incoming().sellerPaymentDocName == existing().sellerPaymentDocName &&
+              incoming().sellerNotes == existing().sellerNotes &&
+              (!('adminVerificationStatus' in incoming()) || incoming().adminVerificationStatus == 'pending') &&
+              (!('adminReviewNote' in incoming()) || incoming().adminReviewNote == '') &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'buyerId', 'requestId', 'buyerName',
+                'buyerSubmitted', 'buyerDocBase64', 'buyerDocName',
+                'buyerPaymentDocBase64', 'buyerPaymentDocName', 'buyerNotes',
+                'closingStatus', 'adminVerificationStatus', 'adminReviewNote', 'updatedAt'
+              ])
+            ) ||
+            (
+              isAdmin() &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['adminVerificationStatus', 'adminReviewNote', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isVerifiedEmail() &&
+          isValidId(propertyId) &&
+          isValidId(recordId) &&
+          isAdmin();
+      }
+
+      // Public Property Comments & Owner Replies
+      match /comments/{commentId} {
+        allow get: if isValidId(propertyId) &&
+          isValidId(commentId) &&
+          exists(/databases/$(database)/documents/properties/$(propertyId)) &&
+          (
+            get(/databases/$(database)/documents/properties/$(propertyId)).data.status in ['Available', 'Booked', 'Sold'] ||
+            isOwner(get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId) ||
+            isAdmin()
+          );
+
+        allow list: if isValidId(propertyId) &&
+          existing().propertyId == propertyId &&
+          exists(/databases/$(database)/documents/properties/$(propertyId)) &&
+          (
+            get(/databases/$(database)/documents/properties/$(propertyId)).data.status in ['Available', 'Booked', 'Sold'] ||
+            (isSignedIn() && get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid) ||
+            isAdmin()
+          );
+
+        allow create: if isVerifiedEmail() &&
+          isValidId(propertyId) &&
+          isValidId(commentId) &&
+          isValidPropertyComment(incoming(), propertyId) &&
+          incoming().authorId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/properties/$(propertyId)) &&
+          incoming().isOwnerReply == (get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid) &&
+          (
+            incoming().authorVerified == false ||
+            (
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.verificationStatus == 'verified'
+            )
+          );
+
+        allow update: if isVerifiedEmail() &&
+          isValidId(propertyId) &&
+          isValidId(commentId) &&
+          isValidPropertyComment(incoming(), propertyId) &&
+          incoming().propertyId == existing().propertyId &&
+          incoming().authorId == existing().authorId &&
+          incoming().isOwnerReply == existing().isOwnerReply &&
+          incoming().authorVerified == existing().authorVerified &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (isOwner(existing().authorId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['text', 'authorName', 'authorAvatar', 'updatedAt'])
             ) ||
             isAdmin()
           );
 
         allow delete: if isVerifiedEmail() &&
           isValidId(propertyId) &&
-          isValidId(recordId) &&
+          isValidId(commentId) &&
           (
-            isAdmin() ||
+            isOwner(existing().authorId) ||
             (
               exists(/databases/$(database)/documents/properties/$(propertyId)) &&
               get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
-            )
+            ) ||
+            isAdmin()
           );
       }
     }
@@ -577,6 +853,27 @@ service cloud.firestore {
             exists(/databases/$(database)/documents/requests/$(incoming().relatedId)) &&
             get(/databases/$(database)/documents/requests/$(incoming().relatedId)).data.ownerId == request.auth.uid &&
             get(/databases/$(database)/documents/requests/$(incoming().relatedId)).data.requesterId == incoming().userId
+          ) ||
+          (
+            incoming().type == 'property_sold' &&
+            isValidId(incoming().relatedId) &&
+            exists(/databases/$(database)/documents/properties/$(incoming().relatedId)/soldRecords/closing) &&
+            (
+              (
+                get(/databases/$(database)/documents/properties/$(incoming().relatedId)/soldRecords/closing).data.ownerId == request.auth.uid &&
+                get(/databases/$(database)/documents/properties/$(incoming().relatedId)/soldRecords/closing).data.buyerId == incoming().userId
+              ) ||
+              (
+                get(/databases/$(database)/documents/properties/$(incoming().relatedId)/soldRecords/closing).data.buyerId == request.auth.uid &&
+                get(/databases/$(database)/documents/properties/$(incoming().relatedId)/soldRecords/closing).data.ownerId == incoming().userId
+              )
+            )
+          ) ||
+          (
+            incoming().type == 'property_comment' &&
+            isValidId(incoming().relatedId) &&
+            exists(/databases/$(database)/documents/properties/$(incoming().relatedId)) &&
+            get(/databases/$(database)/documents/properties/$(incoming().relatedId)).data.ownerId == incoming().userId
           )
         );
 
@@ -593,6 +890,46 @@ service cloud.firestore {
       allow delete: if isSignedIn() &&
         isValidId(notificationId) &&
         (isOwner(existing().userId) || isAdmin());
+    }
+
+    // Admin Direct Messages to Users
+    match /adminMessages/{messageId} {
+      allow get: if isSignedIn() &&
+        isValidId(messageId) &&
+        (isOwner(existing().userId) || isAdmin());
+
+      allow list: if isSignedIn() &&
+        (existing().userId == request.auth.uid || isAdmin());
+
+      allow create: if isAdmin() &&
+        isValidId(messageId) &&
+        isValidAdminMessage(incoming()) &&
+        incoming().adminId == request.auth.uid &&
+        incoming().isRead == false &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(incoming().userId));
+
+      allow update: if isSignedIn() &&
+        isValidId(messageId) &&
+        isValidAdminMessage(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().adminId == existing().adminId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (isOwner(existing().userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['isRead']) &&
+            incoming().isRead == true
+          ) ||
+          isAdmin()
+        );
+
+      allow delete: if isAdmin() && isValidId(messageId);
+    }
+
+    // Collection Group Query for Admin Sale Closing Verification
+    match /{path=**}/soldRecords/{recordId} {
+      allow get: if isAdmin() && isValidId(recordId);
+      allow list: if isAdmin();
     }
   }
 }
