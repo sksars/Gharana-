@@ -1,5 +1,17 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  updateProfile,
+  reload,
+  signOut,
+  onAuthStateChanged
+} from 'firebase/auth';
 import {
   getFirestore,
   doc,
@@ -71,6 +83,40 @@ export async function testConnection() {
 
 export async function signInWithGoogle() {
   return signInWithPopup(auth, googleProvider);
+}
+
+export async function signUpWithEmail(displayName, email, password) {
+  const cred = await createUserWithEmailAndPassword(auth, email, password);
+  if (displayName && cred.user) {
+    await updateProfile(cred.user, { displayName: displayName.trim().slice(0, 80) });
+  }
+  if (cred.user) {
+    try {
+      await sendEmailVerification(cred.user);
+    } catch (err) {
+      console.warn('Verification email could not be dispatched immediately:', err);
+    }
+  }
+  return cred;
+}
+
+export async function signInWithEmail(email, password) {
+  return signInWithEmailAndPassword(auth, email, password);
+}
+
+export async function resetPasswordEmail(email) {
+  return sendPasswordResetEmail(auth, email);
+}
+
+export async function resendVerificationEmail() {
+  if (!auth.currentUser) throw new Error('No signed-in user.');
+  return sendEmailVerification(auth.currentUser);
+}
+
+export async function refreshCurrentUser() {
+  if (!auth.currentUser) return null;
+  await reload(auth.currentUser);
+  return auth.currentUser;
 }
 
 export async function signOutUser() {

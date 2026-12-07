@@ -3,12 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Aangan — Verified Housing & Property Listings</title>
+    <title>Gharana — Verified Housing & Property Listings</title>
     <meta
       name="description"
       content="Real-time housing marketplace with Firebase authentication, verified trust documents, saved homes, my listings, up to 5 base64 property photos, and friendly theme settings."
     />
-    <meta property="og:title" content="Aangan — Verified Housing & Property Listings" />
+    <meta property="og:title" content="Gharana — Verified Housing & Property Listings" />
     <meta
       property="og:description"
       content="Real-time housing marketplace with Firebase authentication, verified trust documents, saved homes, and friendly theme settings."
@@ -25,9 +25,9 @@
     <script>
       (function () {
         try {
-          var mode = localStorage.getItem('aangan_theme_mode') || 'light';
-          var accent = localStorage.getItem('aangan_theme_accent') || 'sage';
-          var scale = localStorage.getItem('aangan_font_scale') || 'standard';
+          var mode = localStorage.getItem('gharana_theme_mode') || localStorage.getItem('aangan_theme_mode') || 'light';
+          var accent = localStorage.getItem('gharana_theme_accent') || localStorage.getItem('aangan_theme_accent') || 'sage';
+          var scale = localStorage.getItem('gharana_font_scale') || localStorage.getItem('aangan_font_scale') || 'standard';
           if (mode === 'dark') document.documentElement.classList.add('dark');
           document.documentElement.setAttribute('data-accent', accent);
           document.documentElement.setAttribute('data-font-scale', scale);
@@ -37,17 +37,17 @@
   </head>
   <body class="min-h-screen flex flex-col">
     <!-- Flash / Splash Screen -->
-    <div id="splash-screen" class="splash-screen" role="dialog" aria-label="Welcome to Aangan">
+    <div id="splash-screen" class="splash-screen" role="dialog" aria-label="Welcome to Gharana">
       <div class="max-w-md w-full px-8 text-center">
         <div class="mx-auto mb-6 w-16 h-16 rounded-2xl overflow-hidden border border-hairline shadow-sm">
           <img
             src="./src/assets/images/aangan_logo_1796661624610.jpg"
-            alt="Aangan logo"
+            alt="Gharana logo"
             referrerPolicy="no-referrer"
             class="w-full h-full object-cover"
           />
         </div>
-        <h1 class="font-display text-4xl font-semibold tracking-tight text-primary-theme mb-2">Aangan</h1>
+        <h1 class="font-display text-4xl font-semibold tracking-tight text-primary-theme mb-2">Gharana</h1>
         <p class="text-sm text-secondary-theme mb-8">Verified homes, transparent owners, and real-time property listings.</p>
         <div class="w-48 h-1 rounded-full overflow-hidden mx-auto surface-subtle mb-6">
           <div class="h-full splash-progress-bar"></div>
@@ -65,11 +65,11 @@
         <a href="#explore" data-nav="explore" class="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0">
           <img
             src="./src/assets/images/aangan_logo_1796661624610.jpg"
-            alt="Aangan logo"
+            alt="Gharana logo"
             referrerPolicy="no-referrer"
             class="w-9 h-9 rounded-xl object-cover border border-hairline shrink-0"
           />
-          <span class="font-display text-2xl font-semibold tracking-tight text-primary-theme">Aangan</span>
+          <span class="font-display text-2xl font-semibold tracking-tight text-primary-theme">Gharana</span>
         </a>
 
         <!-- Zone 2: Concise Single-Line Nav Links -->
@@ -81,8 +81,28 @@
           <button type="button" data-nav="profile" class="nav-link whitespace-nowrap shrink-0 cursor-pointer">Profile</button>
         </nav>
 
-        <!-- Zone 3: Rounded Settings Button -->
-        <div class="flex items-center shrink-0">
+        <!-- Zone 3: Notifications Bell & Rounded Settings Button -->
+        <div class="flex items-center gap-2.5 shrink-0">
+          <button
+            id="header-notifications-btn"
+            type="button"
+            aria-label="Notifications"
+            title="Notifications"
+            class="btn-outline relative w-10 h-10 rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+            </svg>
+            <span
+              id="header-notifications-badge"
+              class="hidden absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center tabular-nums"
+              style="background-color: var(--accent-primary); color: var(--accent-contrast);"
+            >
+              0
+            </span>
+          </button>
+
           <button
             id="header-primary-btn"
             type="button"
@@ -102,6 +122,24 @@
 
     <!-- Main Workspace -->
     <main id="main-app" class="flex-1 pb-24 md:pb-16">
+      <!-- Email Verification Reminder Banner (Only shown for unverified email/password sign-ins) -->
+      <div id="email-verify-banner" class="hidden border-b border-hairline" style="background-color: var(--accent-soft);">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="min-w-0">
+            <p class="text-xs font-semibold text-primary-theme">Verify your email address to publish homes, save listings, or send requests</p>
+            <p id="email-verify-banner-address" class="text-[11px] text-secondary-theme truncate">Check your inbox for the verification link.</p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" id="resend-verify-email-btn" class="btn-outline px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">
+              Resend Link
+            </button>
+            <button type="button" id="refresh-verify-email-btn" class="btn-accent px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">
+              I've Verified
+            </button>
+          </div>
+        </div>
+      </div>
+
       <!-- VIEW 1: CLEAN INFINITE SCROLL EXPLORE (NO SEARCH) -->
       <section id="view-explore" class="view-section">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -116,14 +154,6 @@
                 Shuffle
               </button>
             </div>
-          </div>
-
-          <!-- Optional Seed Helper Banner (only visible when Firestore has 0 listings) -->
-          <div id="demo-seed-banner" class="hidden mt-5 surface-subtle rounded-2xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <p class="text-xs text-secondary-theme">Showing curated preview homes. Sign in to publish sample listings to your live database.</p>
-            <button id="seed-demo-btn" type="button" class="btn-outline px-4 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
-              Publish Sample Homes
-            </button>
           </div>
 
           <!-- Clean Infinite Feed Container -->
@@ -776,7 +806,7 @@
             <div>
               <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">1. Account &amp; Sign-In Information</h3>
               <p>
-                When you sign in with Google, Aangan stores your name, email address, and optional profile fields (phone number, city, role, bio, and profile photo) in your private account record. Your email address and phone number are isolated to your account and are never shown publicly on your host profile.
+                When you sign in with Google or email, Gharana stores your name, email address, and optional profile fields (phone number, city, role, bio, and profile photo) in your private account record. Your email address and phone number are isolated to your account and are never shown publicly on your host profile.
               </p>
             </div>
 
@@ -790,7 +820,7 @@
             <div class="pt-4 border-t border-hairline">
               <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">3. Trust Verification Documents</h3>
               <p>
-                Identity or property documents uploaded for verification (Aadhaar, PAN, Passport, Driving License, or Property Deed) are stored in a restricted verification collection accessible only to you and the Aangan Trust review desk. Once approved, only your verified status label is displayed publicly—never your document image or masked number.
+                Identity or property documents uploaded for verification (Aadhaar, PAN, Passport, Driving License, or Property Deed) are stored in a restricted verification collection accessible only to you and the Gharana Trust review desk. Once approved, only your verified status label is displayed publicly—never your document image or masked number.
               </p>
             </div>
 
@@ -842,7 +872,7 @@
             <div class="pt-4 border-t border-hairline">
               <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">3. Document Verification Standards</h3>
               <p>
-                Submitting forged or third-party identity documents for verification is strictly prohibited. The Document Verified badge confirms that submitted records were reviewed by Aangan, but seekers and hosts remain responsible for verifying final rental or sale agreements independently.
+                Submitting forged or third-party identity documents for verification is strictly prohibited. The Document Verified badge confirms that submitted records were reviewed by Gharana, but seekers and hosts remain responsible for verifying final rental or sale agreements independently.
               </p>
             </div>
 
@@ -856,7 +886,7 @@
             <div class="pt-4 border-t border-hairline">
               <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">5. Platform Role</h3>
               <p>
-                Aangan serves as a real-time housing discovery and inquiry platform connecting seekers and hosts. Aangan is not a party to rental leases, deposits, or property sale contracts agreed upon between users.
+                Gharana serves as a real-time housing discovery and inquiry platform connecting seekers and hosts. Gharana is not a party to rental leases, deposits, or property sale contracts agreed upon between users.
               </p>
             </div>
           </div>
@@ -887,6 +917,244 @@
         <span class="mt-1">Profile</span>
       </button>
     </nav>
+
+    <!-- Auth Modal (Google + Email & Password Sign In / Sign Up) -->
+    <div id="auth-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+      <div class="surface-card rounded-2xl w-full max-w-md p-6 sm:p-7 shadow-2xl space-y-5 relative">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <p class="text-xs font-semibold text-muted-theme">Gharana Account</p>
+            <h3 id="auth-modal-title" class="font-display text-2xl font-semibold text-primary-theme">Sign In to Gharana</h3>
+          </div>
+          <button type="button" id="auth-modal-close-btn" aria-label="Close sign in" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs cursor-pointer">✕</button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl surface-subtle" role="tablist">
+          <button type="button" data-auth-tab="signin" class="auth-tab-btn py-2 rounded-lg text-xs font-semibold cursor-pointer btn-accent">Sign In</button>
+          <button type="button" data-auth-tab="signup" class="auth-tab-btn py-2 rounded-lg text-xs font-semibold cursor-pointer text-secondary-theme">Create Account</button>
+        </div>
+
+        <form id="email-auth-form" class="space-y-3.5">
+          <div id="auth-name-wrap" class="hidden">
+            <label for="auth-name-input" class="block text-xs font-semibold text-secondary-theme mb-1">Full Name</label>
+            <input id="auth-name-input" type="text" minlength="2" maxlength="80" placeholder="e.g., Aarav Sharma" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm" />
+          </div>
+
+          <div>
+            <label for="auth-email-input" class="block text-xs font-semibold text-secondary-theme mb-1">Email Address</label>
+            <input id="auth-email-input" type="email" required placeholder="you@example.com" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm" />
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label for="auth-password-input" class="block text-xs font-semibold text-secondary-theme">Password</label>
+              <button type="button" id="auth-forgot-password-btn" class="text-[11px] font-semibold accent-text hover:underline cursor-pointer">Forgot password?</button>
+            </div>
+            <input id="auth-password-input" type="password" required minlength="6" placeholder="At least 6 characters" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm" />
+          </div>
+
+          <p id="auth-modal-error" class="hidden text-xs font-medium" style="color: var(--status-danger);"></p>
+
+          <button type="submit" id="email-auth-submit-btn" class="btn-accent w-full py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
+            Sign In with Email
+          </button>
+        </form>
+
+        <div class="relative flex items-center justify-center">
+          <div class="w-full border-t border-hairline"></div>
+          <span class="px-3 text-[11px] text-muted-theme bg-[var(--bg-surface)] absolute">or</span>
+        </div>
+
+        <button type="button" id="auth-google-btn" class="btn-outline w-full py-2.5 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2.5 cursor-pointer">
+          <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"/>
+            <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"/>
+            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"/>
+          </svg>
+          <span>Continue with Google</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Photo Resize & Framing Modal -->
+    <div id="photo-resize-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="photo-resize-title">
+      <div class="surface-card rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4">
+        <div class="flex items-start justify-between gap-3 pb-3 border-b border-hairline">
+          <div>
+            <p class="text-xs font-semibold text-muted-theme">Listing Photo Studio</p>
+            <h3 id="photo-resize-title" class="font-display text-xl font-semibold text-primary-theme">Resize &amp; Frame Photo</h3>
+            <p id="photo-resize-queue-label" class="text-xs text-secondary-theme mt-0.5">Adjust framing so it displays cleanly in property cards.</p>
+          </div>
+          <button type="button" id="photo-resize-cancel-btn" aria-label="Close resize tool" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs cursor-pointer">✕</button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
+          <div class="md:col-span-7 space-y-2">
+            <div class="rounded-xl overflow-hidden surface-subtle border border-hairline flex items-center justify-center p-2 min-h-[220px]">
+              <canvas id="photo-resize-canvas" class="max-w-full max-h-[300px] rounded-lg shadow-sm"></canvas>
+            </div>
+            <div class="flex items-center justify-between text-[11px] text-muted-theme tabular-nums px-1">
+              <span id="photo-resize-dim-label">820 × 615 px</span>
+              <span id="photo-resize-size-label">Estimated: ~60 KB</span>
+            </div>
+          </div>
+
+          <div class="md:col-span-5 space-y-4">
+            <div>
+              <span class="block text-xs font-semibold text-secondary-theme mb-1.5">Card Aspect Ratio</span>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button type="button" data-resize-aspect="4:3" class="resize-aspect-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer btn-accent">4:3 Card</button>
+                <button type="button" data-resize-aspect="16:9" class="resize-aspect-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer btn-outline">16:9 Wide</button>
+                <button type="button" data-resize-aspect="1:1" class="resize-aspect-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer btn-outline">1:1 Square</button>
+                <button type="button" data-resize-aspect="original" class="resize-aspect-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer btn-outline">Original</button>
+              </div>
+            </div>
+
+            <div>
+              <span class="block text-xs font-semibold text-secondary-theme mb-1.5">Display Fit</span>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button type="button" data-resize-fit="cover" class="resize-fit-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer btn-accent">Fill Frame</button>
+                <button type="button" data-resize-fit="contain" class="resize-fit-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer btn-outline">Fit Full Photo</button>
+              </div>
+            </div>
+
+            <div>
+              <label for="resize-dimension-select" class="block text-xs font-semibold text-secondary-theme mb-1">Output Resolution</label>
+              <select id="resize-dimension-select" class="input-field w-full rounded-xl px-3 py-2 text-xs font-medium">
+                <option value="820">Standard (820px max)</option>
+                <option value="640">Compact (640px max)</option>
+                <option value="1024">High Detail (1024px max)</option>
+              </select>
+            </div>
+
+            <div class="space-y-2.5">
+              <div>
+                <div class="flex items-center justify-between text-xs mb-1">
+                  <span class="font-semibold text-secondary-theme">Zoom</span>
+                  <span id="resize-zoom-value" class="text-muted-theme tabular-nums">1.0x</span>
+                </div>
+                <input id="resize-zoom-slider" type="range" min="1" max="2.5" step="0.05" value="1" class="w-full accent-[var(--accent-primary)] cursor-pointer" />
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between text-xs mb-1">
+                  <span class="font-semibold text-secondary-theme">Horizontal Shift</span>
+                  <span id="resize-x-value" class="text-muted-theme tabular-nums">0%</span>
+                </div>
+                <input id="resize-x-slider" type="range" min="-100" max="100" step="2" value="0" class="w-full accent-[var(--accent-primary)] cursor-pointer" />
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between text-xs mb-1">
+                  <span class="font-semibold text-secondary-theme">Vertical Shift</span>
+                  <span id="resize-y-value" class="text-muted-theme tabular-nums">0%</span>
+                </div>
+                <input id="resize-y-slider" type="range" min="-100" max="100" step="2" value="0" class="w-full accent-[var(--accent-primary)] cursor-pointer" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="pt-3 border-t border-hairline flex flex-wrap items-center justify-between gap-2.5">
+          <button type="button" id="photo-resize-reset-btn" class="btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+            Reset Framing
+          </button>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="photo-resize-auto-remaining-btn" class="hidden btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+              Auto-Fit Remaining
+            </button>
+            <button type="button" id="photo-resize-apply-btn" class="btn-accent px-5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+              Save &amp; Apply Photo
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Property Sold Closing & Document Upload Modal -->
+    <div id="sold-docs-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="sold-docs-title">
+      <div class="surface-card rounded-2xl w-full max-w-xl max-h-[92vh] overflow-y-auto p-6 shadow-2xl space-y-5">
+        <div class="flex items-start justify-between gap-3 pb-3 border-b border-hairline">
+          <div>
+            <p class="text-xs font-semibold text-muted-theme">Sale Closure &amp; Proof</p>
+            <h3 id="sold-docs-title" class="font-display text-2xl font-semibold text-primary-theme">Mark Property as Sold</h3>
+            <p id="sold-docs-property-subtitle" class="text-xs text-secondary-theme mt-0.5 truncate">Upload property deed and payment receipt to complete sale.</p>
+          </div>
+          <button type="button" id="sold-docs-close-btn" aria-label="Close sold documents modal" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs cursor-pointer">✕</button>
+        </div>
+
+        <form id="sold-docs-form" class="space-y-4">
+          <input type="hidden" id="sold-property-id" value="" />
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="sm:col-span-1">
+              <label for="sold-buyer-name" class="block text-xs font-semibold text-secondary-theme mb-1">Buyer Name</label>
+              <input id="sold-buyer-name" type="text" required minlength="2" maxlength="80" placeholder="Buyer full name" class="input-field w-full rounded-xl px-3 py-2 text-xs" />
+            </div>
+            <div>
+              <label for="sold-amount-input" class="block text-xs font-semibold text-secondary-theme mb-1">Final Amount (₹)</label>
+              <input id="sold-amount-input" type="number" required min="1" max="1000000000" placeholder="8500000" class="input-field w-full rounded-xl px-3 py-2 text-xs tabular-nums" />
+            </div>
+            <div>
+              <label for="sold-date-input" class="block text-xs font-semibold text-secondary-theme mb-1">Sale Date</label>
+              <input id="sold-date-input" type="date" required class="input-field w-full rounded-xl px-3 py-2 text-xs" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div class="surface-subtle rounded-xl p-3.5 space-y-2">
+              <label for="sold-property-doc-input" class="block text-xs font-semibold text-primary-theme">1. Property / Sale Deed Document</label>
+              <input id="sold-property-doc-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-1.5 text-[11px]" />
+              <div id="sold-property-doc-preview" class="text-[11px] text-muted-theme">Upload registry, sale deed, or allotment copy</div>
+            </div>
+
+            <div class="surface-subtle rounded-xl p-3.5 space-y-2">
+              <label for="sold-payment-doc-input" class="block text-xs font-semibold text-primary-theme">2. Payment Proof / Receipt</label>
+              <input id="sold-payment-doc-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-1.5 text-[11px]" />
+              <div id="sold-payment-doc-preview" class="text-[11px] text-muted-theme">Upload bank transfer, cheque, or receipt proof</div>
+            </div>
+          </div>
+
+          <div>
+            <label for="sold-notes-input" class="block text-xs font-semibold text-secondary-theme mb-1">Closing Notes (Optional)</label>
+            <textarea id="sold-notes-input" rows="2" maxlength="300" placeholder="e.g., Registry completed at sub-registrar office, full payment cleared." class="input-field w-full rounded-xl px-3 py-2 text-xs"></textarea>
+          </div>
+
+          <p class="text-[11px] text-muted-theme">
+            Both documents are stored privately in your property's protected closing records and are visible only to you and the trust admin.
+          </p>
+
+          <div class="pt-2 flex items-center justify-end gap-2.5">
+            <button type="button" id="sold-docs-cancel-btn" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">Cancel</button>
+            <button type="submit" id="sold-docs-submit-btn" class="btn-accent px-5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+              Upload Docs &amp; Mark Sold
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- In-App Notifications Drawer / Modal -->
+    <div id="notifications-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex justify-end" role="dialog" aria-modal="true" aria-labelledby="notifications-modal-title">
+      <div class="surface-card w-full max-w-md h-full flex flex-col shadow-2xl border-l border-hairline">
+        <div class="p-5 border-b border-hairline flex items-center justify-between gap-3">
+          <div>
+            <p class="text-xs font-semibold text-muted-theme">Live Activity</p>
+            <h3 id="notifications-modal-title" class="font-display text-xl font-semibold text-primary-theme">Notifications</h3>
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" id="notifications-mark-all-btn" class="btn-outline px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer">
+              Mark all read
+            </button>
+            <button type="button" id="notifications-close-btn" aria-label="Close notifications" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs cursor-pointer">✕</button>
+          </div>
+        </div>
+        <div id="notifications-list-container" class="flex-1 overflow-y-auto p-4 space-y-2.5">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+    </div>
 
     <!-- Toast Notification Container -->
     <div id="toast-container" class="fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-50 flex flex-col gap-2 max-w-sm pointer-events-none"></div>

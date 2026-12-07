@@ -70,6 +70,130 @@ export function compressImageToBase64(file, options = {}) {
   });
 }
 
+export function loadImageElement(source) {
+  return new Promise((resolve, reject) => {
+    const startLoad = (srcUrl) => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Failed to decode the selected image.'));
+      img.onload = () => resolve(img);
+      img.src = srcUrl;
+    };
+
+    if (typeof source === 'string') {
+      startLoad(source);
+      return;
+    }
+
+    if (!source || !source.type || !source.type.startsWith('image/')) {
+      reject(new Error('Please select a valid image file (JPG, PNG, or WebP).'));
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the selected image file.'));
+    reader.onload = () => startLoad(String(reader.result));
+    reader.readAsDataURL(source);
+  });
+}
+
+export function getTargetCanvasDimensions(naturalW, naturalH, aspectRatio = '4:3', maxLongSide = 820) {
+  const safeW = Math.max(1, naturalW || 800);
+  const safeH = Math.max(1, naturalH || 600);
+  let targetRatio = safeW / safeH;
+
+  if (aspectRatio === '16:9') targetRatio = 16 / 9;
+  else if (aspectRatio === '4:3') targetRatio = 4 / 3;
+  else if (aspectRatio === '1:1') targetRatio = 1;
+
+  let outW;
+  let outH;
+  if (targetRatio >= 1) {
+    outW = maxLongSide;
+    outH = Math.max(120, Math.round(maxLongSide / targetRatio));
+  } else {
+    outH = maxLongSide;
+    outW = Math.max(120, Math.round(maxLongSide * targetRatio));
+  }
+
+  // Never upscale tiny original images unnecessarily when using original aspect
+  if (aspectRatio === 'original' && safeW <= maxLongSide && safeH <= maxLongSide) {
+    outW = safeW;
+    outH = safeH;
+  }
+
+  return { width: outW, height: outH };
+}
+
+export function drawResizedImageToCanvas(canvas, img, options = {}) {
+  const {
+    aspectRatio = '4:3',
+    fitMode = 'cover',
+    zoom = 1,
+    offsetX = 0,
+    offsetY = 0,
+    maxLongSide = 820,
+    backgroundColor = '#f1efe9'
+  } = options;
+
+  const naturalW = img.naturalWidth || img.width || 800;
+  const naturalH = img.naturalHeight || img.height || 600;
+  const { width, height } = getTargetCanvasDimensions(naturalW, naturalH, aspectRatio, maxLongSide);
+
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas context unavailable for image resize.');
+  }
+
+  ctx.fillStyle = fitMode === 'contain' ? backgroundColor : '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+
+  const scaleX = width / naturalW;
+  const scaleY = height / naturalH;
+  const baseScale = fitMode === 'contain' ? Math.min(scaleX, scaleY) : Math.max(scaleX, scaleY);
+  const effectiveScale = baseScale * Math.max(1, Math.min(3, Number(zoom) || 1));
+
+  const drawW = naturalW * effectiveScale;
+  const drawH = naturalH * effectiveScale;
+
+  const extraX = Math.max(0, (drawW - width) / 2);
+  const extraY = Math.max(0, (drawH - height) / 2);
+  const clampedOffsetX = Math.max(-100, Math.min(100, Number(offsetX) || 0)) / 100;
+  const clampedOffsetY = Math.max(-100, Math.min(100, Number(offsetY) || 0)) / 100;
+
+  const dx = (width - drawW) / 2 + clampedOffsetX * extraX;
+  const dy = (height - drawH) / 2 + clampedOffsetY * extraY;
+
+  ctx.drawImage(img, dx, dy, drawW, drawH);
+  return { width, height };
+}
+
+export function exportResizedImageToBase64(img, options = {}) {
+  const maxChars = options.maxChars || 135000;
+  const initialQuality = options.quality || 0.76;
+  let maxLongSide = options.maxLongSide || 820;
+
+  const canvas = document.createElement('canvas');
+  let quality = initialQuality;
+  let result = '';
+
+  for (let attempt = 0; attempt < 6; attempt++) {
+    drawResizedImageToCanvas(canvas, img, { ...options, maxLongSide });
+    result = canvas.toDataURL('image/jpeg', quality);
+    if (result.length <= maxChars) {
+      return result;
+    }
+    quality = Math.max(0.38, quality - 0.12);
+    maxLongSide = Math.max(360, Math.round(maxLongSide * 0.82));
+  }
+
+  if (result.length > maxChars) {
+    throw new Error('Resized image is still too large. Choose a smaller size or lower zoom.');
+  }
+  return result;
+}
+
 export function estimateBase64KB(dataUrl) {
   if (!dataUrl || typeof dataUrl !== 'string') return 0;
   if (!dataUrl.startsWith('data:')) return 0;

@@ -200,6 +200,54 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    // Validation Blueprint: SoldRecord (Private sale & payment documents)
+    function isValidSoldRecord(data, propertyId) {
+      return data.keys().hasAll([
+          'propertyId', 'ownerId', 'buyerName', 'saleAmount', 'soldDate',
+          'propertyDocBase64', 'propertyDocName', 'paymentDocBase64',
+          'paymentDocName', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'propertyId', 'ownerId', 'buyerName', 'saleAmount', 'soldDate',
+          'propertyDocBase64', 'propertyDocName', 'paymentDocBase64',
+          'paymentDocName', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.propertyId is string && data.propertyId == propertyId && isValidId(data.propertyId) &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.buyerName is string && data.buyerName.size() >= 2 && data.buyerName.size() <= 80 &&
+        (data.saleAmount is int || data.saleAmount is float) && data.saleAmount > 0 && data.saleAmount <= 1000000000 &&
+        data.soldDate is string && data.soldDate.size() >= 4 && data.soldDate.size() <= 32 &&
+        data.propertyDocBase64 is string && data.propertyDocBase64.size() >= 20 && data.propertyDocBase64.size() <= 180000 &&
+        data.propertyDocName is string && data.propertyDocName.size() >= 1 && data.propertyDocName.size() <= 100 &&
+        data.paymentDocBase64 is string && data.paymentDocBase64.size() >= 20 && data.paymentDocBase64.size() <= 180000 &&
+        data.paymentDocName is string && data.paymentDocName.size() >= 1 && data.paymentDocName.size() <= 100 &&
+        data.notes is string && data.notes.size() <= 300 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: AppNotification
+    function isValidAppNotification(data) {
+      return data.keys().hasAll([
+          'userId', 'actorId', 'actorName', 'type', 'title',
+          'body', 'relatedId', 'targetView', 'isRead', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'actorId', 'actorName', 'type', 'title',
+          'body', 'relatedId', 'targetView', 'isRead', 'createdAt'
+        ]) &&
+        data.userId is string && isValidId(data.userId) &&
+        data.actorId is string && isValidId(data.actorId) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+        data.type in ['visit_request', 'request_update', 'property_sold', 'verification_update'] &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.body is string && data.body.size() >= 2 && data.body.size() <= 300 &&
+        data.relatedId is string && data.relatedId.size() <= 128 &&
+        data.targetView in ['requests', 'my-listings', 'verify', 'property-detail', 'explore'] &&
+        data.isRead is bool &&
+        data.createdAt is timestamp;
+    }
+
     // Admins collection (read own record only)
     match /admins/{adminId} {
       allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
@@ -386,6 +434,66 @@ service cloud.firestore {
       allow delete: if isVerifiedEmail() &&
         isValidId(propertyId) &&
         (isOwner(existing().ownerId) || isAdmin());
+
+      // Private Property & Payment Documents for Sold Listings (Owner & Admin only)
+      match /soldRecords/{recordId} {
+        allow get: if isSignedIn() &&
+          isValidId(propertyId) &&
+          isValidId(recordId) &&
+          (
+            isAdmin() ||
+            (
+              exists(/databases/$(database)/documents/properties/$(propertyId)) &&
+              get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
+            )
+          );
+        allow list: if isSignedIn() &&
+          isValidId(propertyId) &&
+          (
+            isAdmin() ||
+            (
+              exists(/databases/$(database)/documents/properties/$(propertyId)) &&
+              get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
+            )
+          );
+
+        allow create: if isVerifiedEmail() &&
+          isValidId(propertyId) &&
+          isValidId(recordId) &&
+          isValidSoldRecord(incoming(), propertyId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/properties/$(propertyId)) &&
+          get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid;
+
+        allow update: if isVerifiedEmail() &&
+          isValidId(propertyId) &&
+          isValidId(recordId) &&
+          isValidSoldRecord(incoming(), propertyId) &&
+          incoming().propertyId == existing().propertyId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (
+              exists(/databases/$(database)/documents/properties/$(propertyId)) &&
+              get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
+            ) ||
+            isAdmin()
+          );
+
+        allow delete: if isVerifiedEmail() &&
+          isValidId(propertyId) &&
+          isValidId(recordId) &&
+          (
+            isAdmin() ||
+            (
+              exists(/databases/$(database)/documents/properties/$(propertyId)) &&
+              get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
+            )
+          );
+      }
     }
 
     // Incoming & Outgoing Property Visit Requests
@@ -437,6 +545,54 @@ service cloud.firestore {
       allow delete: if isVerifiedEmail() &&
         isValidId(requestId) &&
         (isOwner(existing().requesterId) || isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // In-App Notifications (Scoped to recipient user)
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() &&
+        isValidId(notificationId) &&
+        (isOwner(existing().userId) || isAdmin());
+
+      allow list: if isSignedIn() &&
+        (existing().userId == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedEmail() &&
+        isValidId(notificationId) &&
+        isValidAppNotification(incoming()) &&
+        incoming().actorId == request.auth.uid &&
+        incoming().isRead == false &&
+        incoming().createdAt == request.time &&
+        (
+          incoming().userId == request.auth.uid ||
+          isAdmin() ||
+          (
+            incoming().type == 'visit_request' &&
+            isValidId(incoming().relatedId) &&
+            exists(/databases/$(database)/documents/properties/$(incoming().relatedId)) &&
+            get(/databases/$(database)/documents/properties/$(incoming().relatedId)).data.ownerId == incoming().userId
+          ) ||
+          (
+            incoming().type == 'request_update' &&
+            isValidId(incoming().relatedId) &&
+            exists(/databases/$(database)/documents/requests/$(incoming().relatedId)) &&
+            get(/databases/$(database)/documents/requests/$(incoming().relatedId)).data.ownerId == request.auth.uid &&
+            get(/databases/$(database)/documents/requests/$(incoming().relatedId)).data.requesterId == incoming().userId
+          )
+        );
+
+      allow update: if isSignedIn() &&
+        isValidId(notificationId) &&
+        isValidAppNotification(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().actorId == existing().actorId &&
+        incoming().createdAt == existing().createdAt &&
+        isOwner(existing().userId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isRead']) &&
+        incoming().isRead == true;
+
+      allow delete: if isSignedIn() &&
+        isValidId(notificationId) &&
+        (isOwner(existing().userId) || isAdmin());
     }
   }
 }

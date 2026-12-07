@@ -6,6 +6,11 @@ import {
   handleFirestoreError,
   testConnection,
   signInWithGoogle,
+  signUpWithEmail,
+  signInWithEmail,
+  resetPasswordEmail,
+  resendVerificationEmail,
+  refreshCurrentUser,
   signOutUser,
   onAuthStateChanged,
   doc,
@@ -22,8 +27,14 @@ import {
   serverTimestamp,
   writeBatch
 } from './firebase.js';
-import { compressImageToBase64, estimateBase64KB, escapeHtml } from './imageUtils.js';
-import { CURATED_PREVIEW_LISTINGS } from './demoData.js';
+import {
+  compressImageToBase64,
+  estimateBase64KB,
+  escapeHtml,
+  loadImageElement,
+  drawResizedImageToCanvas,
+  exportResizedImageToBase64
+} from './imageUtils.js';
 
 const MAX_PROPERTY_PHOTOS = 5;
 const EXPLORE_PAGE_STEP = 6;
@@ -40,6 +51,10 @@ const state = {
   myListings: [],
   incomingRequests: [],
   outgoingRequests: [],
+  notifications: [],
+  notificationsLoaded: false,
+  initialNotificationsLoaded: false,
+  knownNotificationIds: new Set(),
   activeRequestTab: 'incoming',
   savedMap: new Map(),
   activeView: 'explore',
@@ -51,6 +66,22 @@ const state = {
   viewedOwner: null,
   publicProfileSyncedUid: null,
   profileTab: 'listings',
+  authModalMode: 'signin',
+  authCooldowns: {
+    verifyEmailUntil: 0,
+    resetPasswordUntil: 0
+  },
+  photoResizeSession: null,
+  soldModalState: {
+    propertyId: '',
+    propertyTitle: '',
+    propertyDocBase64: '',
+    propertyDocName: '',
+    paymentDocBase64: '',
+    paymentDocName: '',
+    existingCreatedAt: null,
+    returnViewAfterSold: null
+  },
   filters: {
     search: '',
     listingType: 'All',
@@ -79,9 +110,9 @@ const state = {
   isLoadingMore: false,
   loadingMoreViews: new Set(),
   theme: {
-    mode: localStorage.getItem('aangan_theme_mode') || 'light',
-    accent: localStorage.getItem('aangan_theme_accent') || 'sage',
-    fontScale: localStorage.getItem('aangan_font_scale') || 'standard'
+    mode: localStorage.getItem('gharana_theme_mode') || localStorage.getItem('aangan_theme_mode') || 'light',
+    accent: localStorage.getItem('gharana_theme_accent') || localStorage.getItem('aangan_theme_accent') || 'sage',
+    fontScale: localStorage.getItem('gharana_font_scale') || localStorage.getItem('aangan_font_scale') || 'standard'
   },
   formPhotos: [],
   pendingDeleteId: null,
@@ -93,7 +124,8 @@ const state = {
     incomingRequests: null,
     outgoingRequests: null,
     verification: null,
-    adminVerifications: null
+    adminVerifications: null,
+    notifications: null
   }
 };
 
@@ -145,10 +177,43 @@ function isUserAdmin() {
   return Boolean(state.user && state.user.emailVerified && state.user.email === ADMIN_EMAIL);
 }
 
+function requireVerifiedUser(actionText = 'continue') {
+  if (!state.user) {
+    showToast(`Please sign in to ${actionText}.`);
+    openAuthModal('signin');
+    return false;
+  }
+  if (!state.user.emailVerified) {
+    showToast('Verify your email via the link in your inbox, then click "I\'ve Verified — Refresh".', 'error');
+    updateEmailVerifyBanner();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return false;
+  }
+  return true;
+}
+
+function updateEmailVerifyBanner() {
+  const banner = document.getElementById('email-verify-banner');
+  if (!banner) return;
+  const shouldShow = Boolean(state.user && !state.user.emailVerified);
+  banner.classList.toggle('hidden', !shouldShow);
+}
+
+function updateNotificationsBadge() {
+  const badge = document.getElementById('header-notifications-badge');
+  if (!badge) return;
+  const unreadCount = state.notifications.filter((n) => !n.isRead).length;
+  if (!state.user || unreadCount === 0) {
+    badge.classList.add('hidden');
+    badge.textContent = '0';
+  } else {
+    badge.classList.remove('hidden');
+    badge.textContent = unreadCount > 9 ? '9+' : String(unreadCount);
+  }
+}
+
 function getActiveExploreListings() {
-  const live = state.listings;
-  if (live.length > 0) return live;
-  return CURATED_PREVIEW_LISTINGS;
+  return state.listings;
 }
 
 function ensureRandomRanks(items) {
@@ -245,13 +310,13 @@ function applyTheme(nextTheme, persistToFirestore = false) {
   root.setAttribute('data-accent', state.theme.accent);
   root.setAttribute('data-font-scale', state.theme.fontScale);
 
-  localStorage.setItem('aangan_theme_mode', state.theme.mode);
-  localStorage.setItem('aangan_theme_accent', state.theme.accent);
-  localStorage.setItem('aangan_font_scale', state.theme.fontScale);
+  localStorage.setItem('gharana_theme_mode', state.theme.mode);
+  localStorage.setItem('gharana_theme_accent', state.theme.accent);
+  localStorage.setItem('gharana_font_scale', state.theme.fontScale);
 
   updateSettingsPageControls();
 
-  if (persistToFirestore && state.user && state.profile) {
+  if (persistToFirestore && state.user && state.user.emailVerified && state.profile) {
     const userRef = doc(db, 'users', state.user.uid);
     updateDoc(userRef, {
       themeMode: state.theme.mode,
@@ -414,7 +479,7 @@ function renderLoadMoreFooterHtml({ shownCount, totalCount, hasMoreInDb = false,
 
 function buildPropertyCardHtml(item, options = {}) {
   const isSaved = state.savedMap.has(item.id);
-  const coverPhoto = (item.photos && item.photos[0]) || '/src/assets/images/listing_city_apartment_1796656292130.jpg';
+  const coverPhoto = (item.photos && item.photos[0]) || './src/assets/images/listing_city_apartment_1796656292130.jpg';
   const priceText = formatINR(item.price, item.listingType);
   const isListLayout = options.layout === 'list';
 
@@ -469,7 +534,7 @@ function buildPropertyCardHtml(item, options = {}) {
 
   return `
     <article class="property-card rounded-xl overflow-hidden flex flex-col" data-property-id="${escapeHtml(item.id)}">
-      <div class="h-40 sm:h-44 surface-subtle cursor-pointer overflow-hidden" data-action="open-detail" data-id="${escapeHtml(item.id)}">
+      <div class="aspect-[4/3] surface-subtle cursor-pointer overflow-hidden" data-action="open-detail" data-id="${escapeHtml(item.id)}">
         <img
           src="${escapeHtml(coverPhoto)}"
           alt="${escapeHtml(item.title)}"
@@ -529,12 +594,12 @@ function getExploreDisplayFeed() {
 function updateExploreStatusText(sourceCount, feedCount) {
   const statsEl = document.getElementById('live-stats-summary');
   const progressEl = document.getElementById('explore-feed-progress');
-  const isLive = state.listings.length > 0;
 
   if (statsEl) {
-    statsEl.textContent = isLive
-      ? `${sourceCount} live ${sourceCount === 1 ? 'home' : 'homes'}`
-      : `${sourceCount} preview homes`;
+    statsEl.textContent =
+      sourceCount > 0
+        ? `${sourceCount} live ${sourceCount === 1 ? 'home' : 'homes'}`
+        : '0 live homes';
   }
 
   if (progressEl) {
@@ -547,7 +612,6 @@ function updateExploreStatusText(sourceCount, feedCount) {
 
 function renderExploreView() {
   const container = document.getElementById('explore-listings-container');
-  const seedBanner = document.getElementById('demo-seed-banner');
   const statsEl = document.getElementById('live-stats-summary');
   const progressEl = document.getElementById('explore-feed-progress');
   if (!container) return;
@@ -555,15 +619,11 @@ function renderExploreView() {
   container.className = 'mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4';
 
   if (!state.initialListingsLoaded) {
-    seedBanner?.classList.add('hidden');
     if (statsEl) statsEl.textContent = 'Loading properties...';
     if (progressEl) progressEl.textContent = 'Fetching initial properties...';
     container.innerHTML = renderPropertySkeletonCardsHtml(EXPLORE_PAGE_STEP, 'grid');
     return;
   }
-
-  const isLive = state.listings.length > 0;
-  seedBanner?.classList.toggle('hidden', isLive);
 
   const { source, feedItems } = getExploreDisplayFeed();
   updateExploreStatusText(source.length, feedItems.length);
@@ -874,7 +934,7 @@ function renderSavedView() {
         <h3 class="font-display text-2xl font-semibold text-primary-theme mb-2">Sign in to view saved homes</h3>
         <p class="text-sm text-secondary-theme mb-6">Your bookmarked properties sync in real time across devices once you sign in.</p>
         <button type="button" id="saved-signin-btn" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-medium cursor-pointer">
-          Sign In with Google
+          Sign In to Continue
         </button>
       </div>
     `;
@@ -915,7 +975,7 @@ function renderSavedView() {
       const cover =
         (fullItem?.photos && fullItem.photos[0]) ||
         saved.coverPhoto ||
-        '/src/assets/images/listing_city_apartment_1796656292130.jpg';
+        './src/assets/images/listing_city_apartment_1796656292130.jpg';
       const bhkText = fullItem?.bedrooms ? ` · ${fullItem.bedrooms} BHK` : '';
       const locationText = locality ? `${locality}, ${city}` : city;
 
@@ -976,10 +1036,10 @@ function renderMyListingsView() {
     container.innerHTML = `
       <div class="surface-card rounded-2xl p-10 text-center max-w-xl mx-auto">
         <h3 class="font-display text-2xl font-semibold text-primary-theme mb-2">No properties listed yet</h3>
-        <p class="text-sm text-secondary-theme mb-6">Sign in with Google or open the upload studio to list your apartments, villas, or PGs with up to 5 photos.</p>
+        <p class="text-sm text-secondary-theme mb-6">Sign in with email or Google to list your apartments, villas, or PGs with up to 5 resized photos.</p>
         <div class="flex flex-wrap items-center justify-center gap-3">
           <button type="button" id="mylist-signin-btn" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
-            Sign In with Google
+            Sign In
           </button>
           <button type="button" id="mylist-guest-upload-btn" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
             + Upload Property
@@ -992,7 +1052,7 @@ function renderMyListingsView() {
     return;
   }
 
-  if (!state.myListingsLoaded) {
+  if (!state.myListingsLoaded && state.user.emailVerified) {
     container.innerHTML = `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">${renderPropertySkeletonCardsHtml(VIEW_BATCH_SIZE, 'mini')}</div>`;
     return;
   }
@@ -1026,7 +1086,7 @@ function renderMyListingsView() {
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
       ${visibleListings
         .map((item) => {
-          const cover = (item.photos && item.photos[0]) || '/src/assets/images/listing_city_apartment_1796656292130.jpg';
+          const cover = (item.photos && item.photos[0]) || './src/assets/images/listing_city_apartment_1796656292130.jpg';
           const isPendingDelete = state.pendingDeleteId === item.id;
           return `
             <article class="surface-card rounded-xl p-3.5 flex flex-col justify-between gap-3">
@@ -1054,7 +1114,16 @@ function renderMyListingsView() {
                   <option value="Sold" ${item.status === 'Sold' ? 'selected' : ''}>Sold</option>
                 </select>
 
-                <div class="flex items-center gap-1.5">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  ${
+                    item.status === 'Sold'
+                      ? `
+                        <button type="button" data-action="open-sold-docs" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1 rounded-lg text-[11px] font-semibold accent-text cursor-pointer">
+                          Sale Docs
+                        </button>
+                      `
+                      : ''
+                  }
                   <button type="button" data-action="edit-listing" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer">
                     Edit
                   </button>
@@ -1098,7 +1167,7 @@ function renderVerifyView() {
           Upload an identity document or property deed in compressed Base64 format to earn the Document Verified trust status on your profile and listings.
         </p>
         <button type="button" id="verify-signin-btn" class="btn-accent px-6 py-3 rounded-xl text-sm font-semibold cursor-pointer">
-          Sign In with Google
+          Sign In
         </button>
       </div>
     `;
@@ -1226,10 +1295,10 @@ function renderProfileView() {
       <div class="surface-card rounded-2xl p-10 text-center max-w-xl mx-auto">
         <h3 class="font-display text-2xl font-semibold text-primary-theme mb-2">Connect your profile</h3>
         <p class="text-sm text-secondary-theme mb-6">
-          Sign in with Google to view your profile, save favorite properties, and publish listings.
+          Sign in with email or Google to view your profile, save favorite properties, and publish listings.
         </p>
         <button type="button" id="profile-signin-btn" class="btn-accent px-6 py-3 rounded-xl text-sm font-semibold cursor-pointer">
-          Sign In with Google
+          Sign In
         </button>
       </div>
     `;
@@ -1238,7 +1307,7 @@ function renderProfileView() {
   }
 
   const p = state.profile || {
-    displayName: state.user.displayName || 'Aangan Member',
+    displayName: state.user.displayName || 'Gharana Member',
     email: state.user.email || '',
     phone: '',
     city: '',
@@ -1318,7 +1387,7 @@ function renderProfileView() {
         <div class="grid grid-cols-3 gap-1.5 sm:gap-3 mt-3">
           ${visibleListings
             .map((item) => {
-              const cover = (item.photos && item.photos[0]) || '/src/assets/images/listing_city_apartment_1796656292130.jpg';
+              const cover = (item.photos && item.photos[0]) || './src/assets/images/listing_city_apartment_1796656292130.jpg';
               const statusTag =
                 item.status && item.status !== 'Available'
                   ? `<span class="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/70 text-white text-[10px] font-semibold">${escapeHtml(item.status)}</span>`
@@ -1382,7 +1451,7 @@ function renderProfileView() {
               const cover =
                 (fullItem?.photos && fullItem.photos[0]) ||
                 saved.coverPhoto ||
-                '/src/assets/images/listing_city_apartment_1796656292130.jpg';
+                './src/assets/images/listing_city_apartment_1796656292130.jpg';
               return `
                 <div class="group relative aspect-square rounded-lg sm:rounded-xl overflow-hidden surface-subtle cursor-pointer" data-action="open-detail" data-id="${escapeHtml(saved.propertyId)}" data-return-view="profile">
                   <img src="${escapeHtml(cover)}" alt="${escapeHtml(title)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
@@ -1527,10 +1596,10 @@ function renderProfileEditView() {
       <div class="surface-card rounded-2xl p-10 text-center max-w-xl mx-auto">
         <h3 class="font-display text-2xl font-semibold text-primary-theme mb-2">Sign in to edit your profile</h3>
         <p class="text-sm text-secondary-theme mb-6">
-          Connect your Google account to customize your display name, city, phone number, and profile photo.
+          Sign in to customize your display name, city, phone number, and profile photo.
         </p>
         <button type="button" id="profile-edit-signin-btn" class="btn-accent px-6 py-3 rounded-xl text-sm font-semibold cursor-pointer">
-          Sign In with Google
+          Sign In
         </button>
       </div>
     `;
@@ -1539,7 +1608,7 @@ function renderProfileEditView() {
   }
 
   const p = state.profile || {
-    displayName: state.user.displayName || 'Aangan Member',
+    displayName: state.user.displayName || 'Gharana Member',
     email: state.user.email || '',
     phone: '',
     city: '',
@@ -1640,7 +1709,7 @@ function renderSettingsView() {
       `;
       document.getElementById('settings-signin-btn')?.addEventListener('click', handleSignInClick);
     } else {
-      const displayName = state.profile?.displayName || state.user.displayName || 'Aangan Member';
+      const displayName = state.profile?.displayName || state.user.displayName || 'Gharana Member';
       const email = state.profile?.email || state.user.email || '';
       const avatarHtml = state.profile?.avatarBase64
         ? `<img src="${escapeHtml(state.profile.avatarBase64)}" alt="${escapeHtml(displayName)}" class="w-10 h-10 rounded-full object-cover shrink-0 border border-hairline" />`
@@ -1744,7 +1813,7 @@ function renderRequestsView() {
           Track incoming visit inquiries for your listings and outgoing requests you have sent to property owners in real time.
         </p>
         <button type="button" id="requests-signin-btn" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
-          Sign In with Google
+          Sign In
         </button>
       </div>
     `;
@@ -1783,7 +1852,7 @@ function renderRequestsView() {
     <div class="space-y-4">
       ${rows
         .map((req) => {
-          const thumb = req.propertyPhoto || '/src/assets/images/listing_city_apartment_1796656292130.jpg';
+          const thumb = req.propertyPhoto || './src/assets/images/listing_city_apartment_1796656292130.jpg';
           let statusColor = 'var(--status-pending)';
           if (req.status === 'Accepted' || req.status === 'Completed') {
             statusColor = 'var(--status-verified)';
@@ -1809,7 +1878,18 @@ function renderRequestsView() {
                       ${escapeHtml(req.propertyTitle)}
                     </h3>
                     <p class="text-xs text-secondary-theme mt-1">
-                      From ${escapeHtml(req.requesterName)}
+                      From
+                      <button
+                        type="button"
+                        data-action="open-owner-profile"
+                        data-owner-id="${escapeHtml(req.requesterId)}"
+                        data-owner-name="${escapeHtml(req.requesterName)}"
+                        data-owner-verified="0"
+                        data-profile-context="requester"
+                        class="font-semibold accent-text hover:underline cursor-pointer"
+                      >
+                        ${escapeHtml(req.requesterName)}
+                      </button>
                       ${req.requesterContact ? ` &middot; ${escapeHtml(req.requesterContact)}` : ''}
                       ${req.visitDate ? ` &middot; Visit: ${escapeHtml(req.visitDate)}` : ''}
                     </p>
@@ -1837,6 +1917,17 @@ function renderRequestsView() {
                         : `<span class="text-xs text-muted-theme">Completed</span>`
                     }
                     <div class="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        data-action="open-owner-profile"
+                        data-owner-id="${escapeHtml(req.requesterId)}"
+                        data-owner-name="${escapeHtml(req.requesterName)}"
+                        data-owner-verified="0"
+                        data-profile-context="requester"
+                        class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                      >
+                        Requester Profile
+                      </button>
                       ${
                         req.status === 'Pending'
                           ? `
@@ -1862,7 +1953,7 @@ function renderRequestsView() {
                           : ''
                       }
                       <button type="button" data-action="open-detail" data-id="${escapeHtml(req.propertyId)}" class="btn-outline px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
-                        View
+                        View Property
                       </button>
                     </div>
                   </div>
@@ -1888,7 +1979,18 @@ function renderRequestsView() {
                     ${escapeHtml(req.propertyTitle)}
                   </h3>
                   <p class="text-xs text-secondary-theme mt-1">
-                    Host: ${escapeHtml(req.ownerName)}
+                    Host:
+                    <button
+                      type="button"
+                      data-action="open-owner-profile"
+                      data-owner-id="${escapeHtml(req.ownerId)}"
+                      data-owner-name="${escapeHtml(req.ownerName)}"
+                      data-owner-verified="0"
+                      data-profile-context="host"
+                      class="font-semibold accent-text hover:underline cursor-pointer"
+                    >
+                      ${escapeHtml(req.ownerName)}
+                    </button>
                     ${req.visitDate ? ` &middot; Visit: ${escapeHtml(req.visitDate)}` : ''}
                   </p>
                   <p class="text-sm text-secondary-theme mt-2">${escapeHtml(req.message)}</p>
@@ -1903,7 +2005,18 @@ function renderRequestsView() {
                   <span class="text-xs text-muted-theme">
                     ${req.requesterContact ? escapeHtml(req.requesterContact) : 'No contact attached'}
                   </span>
-                  <div class="flex items-center gap-2">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-action="open-owner-profile"
+                      data-owner-id="${escapeHtml(req.ownerId)}"
+                      data-owner-name="${escapeHtml(req.ownerName)}"
+                      data-owner-verified="0"
+                      data-profile-context="host"
+                      class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                    >
+                      Host Profile
+                    </button>
                     ${
                       req.status === 'Pending'
                         ? `
@@ -1914,7 +2027,7 @@ function renderRequestsView() {
                         : ''
                     }
                     <button type="button" data-action="open-detail" data-id="${escapeHtml(req.propertyId)}" class="btn-outline px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
-                      View
+                      View Property
                     </button>
                   </div>
                 </div>
@@ -2009,19 +2122,32 @@ function renderOwnerProfileView() {
   }
 
   const p = viewed.profile || {};
-  const displayName = p.displayName || 'Property Host';
+  const isRequesterContext = viewed.profileContext === 'requester' || p.role === 'Seeker';
+  const displayName = p.displayName || (isRequesterContext ? 'Gharana Member' : 'Property Host');
   const isVerified = p.verificationStatus === 'verified';
   const trustSummary = isVerified
     ? 'Verified Member'
     : p.verificationStatus === 'pending'
       ? 'Verification Pending'
-      : 'Standard Host';
+      : isRequesterContext
+        ? 'Standard Member'
+        : 'Standard Host';
   const roleLabel =
     p.role === 'Owner'
       ? 'Property Owner'
       : p.role === 'Broker'
         ? 'Agent / Broker'
-        : 'Host';
+        : p.role === 'Seeker'
+          ? 'Home Seeker'
+          : 'Host';
+
+  const ownerSection = document.getElementById('view-owner-profile');
+  if (ownerSection) {
+    const kickerEl = ownerSection.querySelector('p');
+    const titleEl = ownerSection.querySelector('h2');
+    if (kickerEl) kickerEl.textContent = isRequesterContext ? 'Requester Profile' : 'Host Profile';
+    if (titleEl) titleEl.textContent = isRequesterContext ? `${displayName}'s Profile` : 'Owner & Listings';
+  }
 
   const avatarHtml = p.avatarBase64
     ? `<img src="${escapeHtml(p.avatarBase64)}" alt="${escapeHtml(displayName)}" class="w-20 h-20 sm:w-28 sm:h-28 rounded-full object-cover shrink-0 border-2 border-hairline p-0.5" />`
@@ -2051,14 +2177,14 @@ function renderOwnerProfileView() {
       : listings.length === 0
         ? `
           <div class="surface-card rounded-2xl p-8 text-center">
-            <p class="text-sm text-secondary-theme">No public listings found for this host right now.</p>
+            <p class="text-sm text-secondary-theme">${isRequesterContext ? 'No public listings posted by this member.' : 'No public listings found for this host right now.'}</p>
           </div>
         `
         : `
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             ${visibleListings
               .map((item) => {
-                const cover = (item.photos && item.photos[0]) || '/src/assets/images/listing_city_apartment_1796656292130.jpg';
+                const cover = (item.photos && item.photos[0]) || './src/assets/images/listing_city_apartment_1796656292130.jpg';
                 const isSaved = state.savedMap.has(item.id);
                 const statusLabel = item.status || 'Available';
                 return `
@@ -2138,7 +2264,7 @@ function renderOwnerProfileView() {
                 ${escapeHtml(roleLabel)}${p.city ? ' &middot; ' + escapeHtml(p.city) : ''} &middot; <span class="accent-text">${escapeHtml(trustSummary)}</span>
               </p>
               <p class="text-sm text-secondary-theme leading-relaxed max-w-xl">
-                ${escapeHtml(p.bio || `${displayName} shares verified homes on Aangan.`)}
+                ${escapeHtml(p.bio || `${displayName} shares verified homes on Gharana.`)}
               </p>
             </div>
           </div>
@@ -2231,7 +2357,13 @@ async function loadMoreOwnerListings() {
   }
 }
 
-async function openOwnerProfile(ownerId, fallbackName = 'Property Host', fallbackVerified = false, returnViewOverride = null) {
+async function openOwnerProfile(
+  ownerId,
+  fallbackName = 'Property Host',
+  fallbackVerified = false,
+  returnViewOverride = null,
+  profileContext = 'host'
+) {
   const returnView =
     returnViewOverride ||
     (state.activeView !== 'owner-profile' ? state.activeView : state.ownerProfileReturnView || 'property-detail');
@@ -2239,11 +2371,16 @@ async function openOwnerProfile(ownerId, fallbackName = 'Property Host', fallbac
 
   const backBtn = document.getElementById('owner-profile-back-btn');
   if (backBtn) {
-    backBtn.textContent = returnView === 'property-detail' ? '← Back to Property' : '← Back';
+    backBtn.textContent =
+      returnView === 'property-detail'
+        ? '← Back to Property'
+        : returnView === 'requests'
+          ? '← Back to Requests'
+          : '← Back';
   }
 
   const cachedMap = new Map();
-  [...state.listings, ...state.myListings, ...CURATED_PREVIEW_LISTINGS].forEach((item) => {
+  [...state.listings, ...state.myListings].forEach((item) => {
     if (item && item.ownerId === ownerId) {
       cachedMap.set(item.id, item);
     }
@@ -2251,9 +2388,9 @@ async function openOwnerProfile(ownerId, fallbackName = 'Property Host', fallbac
 
   let profileData = {
     uid: ownerId,
-    displayName: fallbackName || 'Property Host',
+    displayName: fallbackName || (profileContext === 'requester' ? 'Gharana Member' : 'Property Host'),
     city: '',
-    role: 'Owner',
+    role: profileContext === 'requester' ? 'Seeker' : 'Owner',
     bio: '',
     avatarBase64: '',
     verificationStatus: fallbackVerified ? 'verified' : 'unverified'
@@ -2265,7 +2402,8 @@ async function openOwnerProfile(ownerId, fallbackName = 'Property Host', fallbac
 
   state.viewedOwner = {
     ownerId,
-    loading: Boolean(ownerId && ownerId !== 'demo-host'),
+    profileContext,
+    loading: Boolean(ownerId),
     loadingMore: false,
     profile: profileData,
     listings: Array.from(cachedMap.values()),
@@ -2276,7 +2414,7 @@ async function openOwnerProfile(ownerId, fallbackName = 'Property Host', fallbac
 
   switchView('owner-profile');
 
-  if (!ownerId || ownerId === 'demo-host') {
+  if (!ownerId) {
     state.viewedOwner.loading = false;
     renderOwnerProfileView();
     return;
@@ -2304,6 +2442,7 @@ async function openOwnerProfile(ownerId, fallbackName = 'Property Host', fallbac
     if (state.viewedOwner?.ownerId === ownerId) {
       state.viewedOwner = {
         ownerId,
+        profileContext,
         loading: false,
         loadingMore: false,
         profile: profileData,
@@ -2324,6 +2463,8 @@ async function openOwnerProfile(ownerId, fallbackName = 'Property Host', fallbac
 
 function renderAllViews() {
   updateHeaderPrimaryAction();
+  updateEmailVerifyBanner();
+  updateNotificationsBadge();
   updateSettingsPageControls();
   renderSettingsView();
   renderExploreView();
@@ -2336,6 +2477,7 @@ function renderAllViews() {
   renderProfileEditView();
   renderOwnerProfileView();
   renderPropertyEditorGate();
+  renderNotificationsDrawer();
 }
 
 // ---------- Full-Page Property Detail View ----------
@@ -2365,7 +2507,7 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
   const photos =
     item.photos && item.photos.length > 0
       ? item.photos
-      : ['/src/assets/images/listing_city_apartment_1796656292130.jpg'];
+      : ['./src/assets/images/listing_city_apartment_1796656292130.jpg'];
   const isSaved = state.savedMap.has(item.id);
   const isOwnerSelf = Boolean(state.user && item.ownerId && state.user.uid === item.ownerId);
   const amenitiesHtml =
@@ -2575,14 +2717,7 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
 
   document.getElementById('detail-visit-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (!state.user) {
-      showToast('Sign in with Google to send a visit request.');
-      handleSignInClick();
-      return;
-    }
-
-    if (item.isPreviewOnly) {
-      showToast('Click "Publish Sample Homes" first so preview homes exist in Firestore.');
+    if (!requireVerifiedUser('send a visit request')) {
       return;
     }
 
@@ -2599,6 +2734,7 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
 
     const reqRef = doc(collection(db, 'requests'));
     const coverPhoto = photos[0] && photos[0].length <= 180000 ? photos[0] : '';
+    const senderName = (state.profile?.displayName || state.user.displayName || 'Gharana Member').slice(0, 80);
 
     try {
       await setDoc(reqRef, {
@@ -2609,7 +2745,7 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
         ownerId: item.ownerId,
         ownerName: (item.ownerName || 'Property Host').slice(0, 80),
         requesterId: state.user.uid,
-        requesterName: (state.profile?.displayName || state.user.displayName || 'Aangan Member').slice(0, 80),
+        requesterName: senderName,
         requesterContact,
         visitDate,
         message,
@@ -2617,6 +2753,15 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
         ownerNote: '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
+      });
+
+      await createAppNotification({
+        userId: item.ownerId,
+        type: 'visit_request',
+        title: `New visit request from ${senderName}`,
+        body: `${senderName} wants to visit "${(item.title || 'your property').slice(0, 70)}"${visitDate ? ` on ${visitDate}` : ''}.`,
+        relatedId: item.id,
+        targetView: 'requests'
       });
 
       document.getElementById('detail-visit-form')?.classList.add('hidden');
@@ -2635,8 +2780,7 @@ async function openPropertyDetail(propertyId, returnViewOverride = null) {
   let item =
     state.listings.find((l) => l.id === propertyId) ||
     state.myListings.find((l) => l.id === propertyId) ||
-    state.viewedOwner?.listings?.find((l) => l.id === propertyId) ||
-    CURATED_PREVIEW_LISTINGS.find((l) => l.id === propertyId);
+    state.viewedOwner?.listings?.find((l) => l.id === propertyId);
 
   if (!item) {
     try {
@@ -2662,7 +2806,7 @@ async function openPropertyDetail(propertyId, returnViewOverride = null) {
   renderPropertyDetailPage(item, null);
   switchView('property-detail');
 
-  if (item.ownerId && item.ownerId !== 'demo-host') {
+  if (item.ownerId) {
     if (state.user && state.user.uid === item.ownerId && state.profile) {
       renderPropertyDetailPage(item, state.profile);
       return;
@@ -2692,10 +2836,11 @@ function renderFormPhotoPreviews() {
       const sizeLabel = sizeKB > 0 ? `${sizeKB} KB` : 'Preset';
       return `
         <div class="relative rounded-xl overflow-hidden surface-subtle border border-hairline group">
-          <img src="${escapeHtml(photo)}" alt="Property photo ${idx + 1}" class="w-full h-24 object-cover" />
-          <div class="p-1.5 flex items-center justify-between text-[10px] text-secondary-theme bg-[var(--bg-surface)]">
-            <span class="font-medium tabular-nums">${idx === 0 ? 'Cover' : `#${idx + 1}`} · ${sizeLabel}</span>
-            <div class="flex items-center gap-1">
+          <img src="${escapeHtml(photo)}" alt="Property photo ${idx + 1}" class="w-full aspect-[4/3] object-cover" />
+          <div class="p-1.5 flex items-center justify-between gap-1 text-[10px] text-secondary-theme bg-[var(--bg-surface)]">
+            <span class="font-medium tabular-nums truncate">${idx === 0 ? 'Cover' : `#${idx + 1}`} · ${sizeLabel}</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" data-photo-resize="${idx}" class="accent-text font-semibold cursor-pointer hover:underline" title="Resize & frame">Resize</button>
               ${idx > 0 ? `<button type="button" data-photo-cover="${idx}" class="accent-text font-semibold cursor-pointer" title="Make cover">★</button>` : ''}
               <button type="button" data-photo-remove="${idx}" class="font-semibold cursor-pointer" style="color: var(--status-danger);" title="Remove">✕</button>
             </div>
@@ -2721,6 +2866,139 @@ function renderFormPhotoPreviews() {
       renderFormPhotoPreviews();
     });
   });
+
+  container.querySelectorAll('[data-photo-resize]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.getAttribute('data-photo-resize'));
+      openPhotoResizeForEdit(idx);
+    });
+  });
+}
+
+// ---------- Photo Resize & Framing Studio ----------
+
+function updateResizeModalControlStyles() {
+  const s = state.photoResizeSession;
+  if (!s) return;
+
+  document.querySelectorAll('.resize-aspect-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-resize-aspect') === s.aspectRatio;
+    btn.classList.toggle('btn-accent', active);
+    btn.classList.toggle('btn-outline', !active);
+  });
+
+  document.querySelectorAll('.resize-fit-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-resize-fit') === s.fitMode;
+    btn.classList.toggle('btn-accent', active);
+    btn.classList.toggle('btn-outline', !active);
+  });
+
+  const dimSelect = document.getElementById('resize-dimension-select');
+  if (dimSelect) dimSelect.value = String(s.maxLongSide);
+
+  const zoomSlider = document.getElementById('resize-zoom-slider');
+  const zoomVal = document.getElementById('resize-zoom-value');
+  if (zoomSlider) zoomSlider.value = String(s.zoom);
+  if (zoomVal) zoomVal.textContent = `${Number(s.zoom).toFixed(2).replace(/\.00$/, '.0')}x`;
+
+  const xSlider = document.getElementById('resize-x-slider');
+  const xVal = document.getElementById('resize-x-value');
+  if (xSlider) xSlider.value = String(s.offsetX);
+  if (xVal) xVal.textContent = `${s.offsetX}%`;
+
+  const ySlider = document.getElementById('resize-y-slider');
+  const yVal = document.getElementById('resize-y-value');
+  if (ySlider) ySlider.value = String(s.offsetY);
+  if (yVal) yVal.textContent = `${s.offsetY}%`;
+}
+
+function renderPhotoResizePreview() {
+  const s = state.photoResizeSession;
+  const canvas = document.getElementById('photo-resize-canvas');
+  const dimLabel = document.getElementById('photo-resize-dim-label');
+  const sizeLabel = document.getElementById('photo-resize-size-label');
+  if (!s || !s.img || !canvas) return;
+
+  const { width, height } = drawResizedImageToCanvas(canvas, s.img, {
+    aspectRatio: s.aspectRatio,
+    fitMode: s.fitMode,
+    zoom: s.zoom,
+    offsetX: s.offsetX,
+    offsetY: s.offsetY,
+    maxLongSide: s.maxLongSide
+  });
+
+  if (dimLabel) dimLabel.textContent = `${width} × ${height} px`;
+  if (sizeLabel) {
+    try {
+      const previewUrl = canvas.toDataURL('image/jpeg', 0.76);
+      sizeLabel.textContent = `Estimated: ~${estimateBase64KB(previewUrl)} KB`;
+    } catch {
+      sizeLabel.textContent = 'Ready';
+    }
+  }
+  updateResizeModalControlStyles();
+}
+
+async function loadCurrentResizeImage() {
+  const s = state.photoResizeSession;
+  const modal = document.getElementById('photo-resize-modal');
+  const queueLabel = document.getElementById('photo-resize-queue-label');
+  const autoRemainingBtn = document.getElementById('photo-resize-auto-remaining-btn');
+  if (!s || !modal) return;
+
+  try {
+    const source = s.mode === 'edit' ? state.formPhotos[s.editIndex] : s.queue[s.currentIndex];
+    s.img = await loadImageElement(source);
+
+    if (s.mode === 'edit') {
+      if (queueLabel) {
+        queueLabel.textContent = `Editing photo #${s.editIndex + 1} — adjust aspect ratio, zoom, or fit.`;
+      }
+      autoRemainingBtn?.classList.add('hidden');
+    } else {
+      const remaining = s.queue.length - s.currentIndex;
+      if (queueLabel) {
+        queueLabel.textContent = `Photo ${s.currentIndex + 1} of ${s.queue.length} — frame it cleanly for listing cards.`;
+      }
+      autoRemainingBtn?.classList.toggle('hidden', remaining <= 1);
+    }
+
+    modal.classList.remove('hidden');
+    renderPhotoResizePreview();
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : 'Could not decode image.', 'error');
+    if (s.mode === 'queue' && s.currentIndex + 1 < s.queue.length) {
+      s.currentIndex += 1;
+      await loadCurrentResizeImage();
+    } else {
+      closePhotoResizeModal();
+    }
+  }
+}
+
+function closePhotoResizeModal() {
+  state.photoResizeSession = null;
+  document.getElementById('photo-resize-modal')?.classList.add('hidden');
+}
+
+async function openPhotoResizeForEdit(idx) {
+  const src = state.formPhotos[idx];
+  if (!src) return;
+  state.photoResizeSession = {
+    mode: 'edit',
+    editIndex: idx,
+    queue: [],
+    currentIndex: 0,
+    img: null,
+    aspectRatio: '4:3',
+    fitMode: 'cover',
+    maxLongSide: 820,
+    zoom: 1,
+    offsetX: 0,
+    offsetY: 0
+  };
+  await loadCurrentResizeImage();
 }
 
 async function handlePropertyPhotoFiles(fileList) {
@@ -2738,23 +3016,87 @@ async function handlePropertyPhotoFiles(fileList) {
     showToast(`Only ${remainingSlots} more ${remainingSlots === 1 ? 'photo' : 'photos'} allowed (max ${MAX_PROPERTY_PHOTOS}).`);
   }
 
-  for (const file of filesToProcess) {
-    try {
-      const base64 = await compressImageToBase64(file, {
-        maxWidth: 820,
-        maxHeight: 640,
-        maxChars: 135000,
-        quality: 0.72
-      });
-      if (state.formPhotos.length < MAX_PROPERTY_PHOTOS) {
-        state.formPhotos.push(base64);
-      }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not process image.', 'error');
-    }
-  }
+  state.photoResizeSession = {
+    mode: 'queue',
+    editIndex: -1,
+    queue: filesToProcess,
+    currentIndex: 0,
+    img: null,
+    aspectRatio: '4:3',
+    fitMode: 'cover',
+    maxLongSide: 820,
+    zoom: 1,
+    offsetX: 0,
+    offsetY: 0
+  };
+  await loadCurrentResizeImage();
+}
 
-  renderFormPhotoPreviews();
+async function applyCurrentResizedPhoto(autoApplyRemaining = false) {
+  const s = state.photoResizeSession;
+  if (!s || !s.img) return;
+
+  const options = {
+    aspectRatio: s.aspectRatio,
+    fitMode: s.fitMode,
+    maxLongSide: s.maxLongSide,
+    zoom: s.zoom,
+    offsetX: s.offsetX,
+    offsetY: s.offsetY,
+    maxChars: 135000,
+    quality: 0.76
+  };
+
+  try {
+    const dataUrl = exportResizedImageToBase64(s.img, options);
+    if (s.mode === 'edit') {
+      state.formPhotos[s.editIndex] = dataUrl;
+      renderFormPhotoPreviews();
+      closePhotoResizeModal();
+      showToast('Photo resized and updated.');
+      return;
+    }
+
+    if (state.formPhotos.length < MAX_PROPERTY_PHOTOS) {
+      state.formPhotos.push(dataUrl);
+    }
+
+    if (autoApplyRemaining) {
+      for (let i = s.currentIndex + 1; i < s.queue.length; i++) {
+        if (state.formPhotos.length >= MAX_PROPERTY_PHOTOS) break;
+        const nextImg = await loadImageElement(s.queue[i]);
+        const nextUrl = exportResizedImageToBase64(nextImg, {
+          aspectRatio: s.aspectRatio,
+          fitMode: s.fitMode,
+          maxLongSide: s.maxLongSide,
+          zoom: 1,
+          offsetX: 0,
+          offsetY: 0,
+          maxChars: 135000,
+          quality: 0.76
+        });
+        state.formPhotos.push(nextUrl);
+      }
+      renderFormPhotoPreviews();
+      closePhotoResizeModal();
+      showToast('All selected photos resized and added.');
+      return;
+    }
+
+    renderFormPhotoPreviews();
+    if (s.currentIndex + 1 < s.queue.length && state.formPhotos.length < MAX_PROPERTY_PHOTOS) {
+      s.currentIndex += 1;
+      s.zoom = 1;
+      s.offsetX = 0;
+      s.offsetY = 0;
+      await loadCurrentResizeImage();
+    } else {
+      closePhotoResizeModal();
+      showToast('Photo added to listing.');
+    }
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : 'Could not resize photo.', 'error');
+  }
 }
 
 function openPropertyEditorPage(existingListing = null, returnView = 'my-listings') {
@@ -2820,8 +3162,7 @@ function openPropertyEditorPage(existingListing = null, returnView = 'my-listing
 
 async function handlePropertyFormSubmit(e) {
   e.preventDefault();
-  if (!state.user) {
-    showToast('Please sign in first.', 'error');
+  if (!requireVerifiedUser('publish or edit a property')) {
     return;
   }
 
@@ -2844,18 +3185,36 @@ async function handlePropertyFormSubmit(e) {
   const bedrooms = Number(document.getElementById('prop-beds').value);
   const bathrooms = Number(document.getElementById('prop-baths').value);
   const areaSqFt = Number(document.getElementById('prop-area').value);
-  const status = document.getElementById('prop-status').value;
+  const requestedStatus = document.getElementById('prop-status').value;
   const description = document.getElementById('prop-description').value.trim();
 
   const amenities = Array.from(document.querySelectorAll('.amenity-checkbox:checked'))
     .map((cb) => cb.value)
     .slice(0, 8);
 
-  const ownerName = (state.profile?.displayName || state.user.displayName || 'Aangan Owner').slice(0, 80);
+  const ownerName = (state.profile?.displayName || state.user.displayName || 'Gharana Owner').slice(0, 80);
   const submitBtn = document.getElementById('submit-property-btn');
   if (submitBtn) submitBtn.disabled = true;
 
   try {
+    let targetPropId = editId;
+    let needsSoldDocsModal = false;
+    let statusToSave = requestedStatus;
+
+    if (requestedStatus === 'Sold') {
+      if (editId) {
+        const closingSnap = await getDoc(doc(db, 'properties', editId, 'soldRecords', 'closing'));
+        if (!closingSnap.exists()) {
+          needsSoldDocsModal = true;
+          const existingItem = state.myListings.find((l) => l.id === editId);
+          statusToSave = existingItem?.status && existingItem.status !== 'Sold' ? existingItem.status : 'Available';
+        }
+      } else {
+        needsSoldDocsModal = true;
+        statusToSave = 'Available';
+      }
+    }
+
     if (editId) {
       const propRef = doc(db, 'properties', editId);
       await updateDoc(propRef, {
@@ -2872,12 +3231,15 @@ async function handlePropertyFormSubmit(e) {
         description,
         amenities,
         photos: state.formPhotos,
-        status,
+        status: statusToSave,
         updatedAt: serverTimestamp()
       });
-      showToast('Property listing updated in real time.');
+      if (!needsSoldDocsModal) {
+        showToast('Property listing updated in real time.');
+      }
     } else {
       const newRef = doc(collection(db, 'properties'));
+      targetPropId = newRef.id;
       await setDoc(newRef, {
         ownerId: state.user.uid,
         ownerName,
@@ -2894,13 +3256,24 @@ async function handlePropertyFormSubmit(e) {
         description,
         amenities,
         photos: state.formPhotos,
-        status,
+        status: statusToSave,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
-      showToast('Property published live!');
+      if (!needsSoldDocsModal) {
+        showToast('Property published live!');
+      }
     }
-    switchView(state.editorReturnView || 'my-listings');
+
+    if (needsSoldDocsModal && targetPropId) {
+      showToast('Upload property & payment documents to complete Sold status.');
+      await openSoldDocsModal(
+        { id: targetPropId, title, price },
+        state.editorReturnView || 'my-listings'
+      );
+    } else {
+      switchView(state.editorReturnView || 'my-listings');
+    }
   } catch (err) {
     showToast('Could not save property. Please check all fields.', 'error');
     handleFirestoreError(err, editId ? OperationType.UPDATE : OperationType.CREATE, editId ? `properties/${editId}` : 'properties');
@@ -2912,9 +3285,7 @@ async function handlePropertyFormSubmit(e) {
 // ---------- Firestore Actions ----------
 
 async function toggleSaveProperty(propertyId) {
-  if (!state.user) {
-    showToast('Sign in with Google to save properties.');
-    handleSignInClick();
+  if (!requireVerifiedUser('save properties')) {
     return;
   }
 
@@ -2933,14 +3304,8 @@ async function toggleSaveProperty(propertyId) {
     state.listings.find((l) => l.id === propertyId) ||
     state.myListings.find((l) => l.id === propertyId) ||
     state.viewedOwner?.listings?.find((l) => l.id === propertyId) ||
-    (state.currentDetailProperty?.id === propertyId ? state.currentDetailProperty : null) ||
-    CURATED_PREVIEW_LISTINGS.find((l) => l.id === propertyId);
+    (state.currentDetailProperty?.id === propertyId ? state.currentDetailProperty : null);
   if (!item) return;
-
-  if (item.isPreviewOnly) {
-    showToast('Click "Publish Sample Homes" first so preview homes exist in Firestore.');
-    return;
-  }
 
   try {
     await setDoc(saveRef, {
@@ -2960,6 +3325,23 @@ async function toggleSaveProperty(propertyId) {
 }
 
 async function handleStatusChange(propertyId, nextStatus) {
+  if (!requireVerifiedUser('update listing status')) {
+    renderMyListingsView();
+    return;
+  }
+
+  if (nextStatus === 'Sold') {
+    const item = state.myListings.find((l) => l.id === propertyId);
+    const selectEl = document.getElementById(`status-${propertyId}`);
+    if (selectEl && item) {
+      selectEl.value = item.status || 'Available';
+    }
+    if (item) {
+      await openSoldDocsModal(item);
+    }
+    return;
+  }
+
   const path = `properties/${propertyId}`;
   try {
     await updateDoc(doc(db, 'properties', propertyId), {
@@ -2973,6 +3355,7 @@ async function handleStatusChange(propertyId, nextStatus) {
 }
 
 async function handleDeleteListing(propertyId) {
+  if (!requireVerifiedUser('delete a listing')) return;
   const path = `properties/${propertyId}`;
   try {
     await deleteDoc(doc(db, 'properties', propertyId));
@@ -2983,54 +3366,11 @@ async function handleDeleteListing(propertyId) {
   }
 }
 
-async function handleSeedSampleHomes() {
-  if (!state.user) {
-    showToast('Please sign in with Google first to publish sample homes.');
-    handleSignInClick();
-    return;
-  }
-
-  try {
-    const batch = writeBatch(db);
-    const ownerName = (state.profile?.displayName || state.user.displayName || 'Aangan Host').slice(0, 80);
-    const ownerVerified = state.profile?.verificationStatus === 'verified';
-
-    CURATED_PREVIEW_LISTINGS.forEach((sample) => {
-      const ref = doc(collection(db, 'properties'));
-      batch.set(ref, {
-        ownerId: state.user.uid,
-        ownerName,
-        ownerVerified,
-        title: sample.title,
-        listingType: sample.listingType,
-        category: sample.category,
-        price: sample.price,
-        city: sample.city,
-        locality: sample.locality,
-        bedrooms: sample.bedrooms,
-        bathrooms: sample.bathrooms,
-        areaSqFt: sample.areaSqFt,
-        description: sample.description,
-        amenities: sample.amenities,
-        photos: sample.photos,
-        status: 'Available',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      });
-    });
-
-    await batch.commit();
-    showToast('Published 3 sample homes to Firestore!');
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, 'properties');
-  }
-}
-
 async function syncPublicProfileDoc(uid, profileFields) {
   if (!uid || !profileFields) return;
   const pubRef = doc(db, 'publicProfiles', uid);
-  const displayName = (profileFields.displayName || 'Aangan Member').trim().slice(0, 80);
-  const safeName = displayName.length >= 2 ? displayName : 'Aangan Member';
+  const displayName = (profileFields.displayName || 'Gharana Member').trim().slice(0, 80);
+  const safeName = displayName.length >= 2 ? displayName : 'Gharana Member';
   const payload = {
     uid,
     displayName: safeName,
@@ -3051,6 +3391,7 @@ async function syncPublicProfileDoc(uid, profileFields) {
 }
 
 async function ensureUserProfileDocument(user) {
+  if (!user || !user.emailVerified) return;
   const userRef = doc(db, 'users', user.uid);
   const path = `users/${user.uid}`;
   try {
@@ -3058,7 +3399,7 @@ async function ensureUserProfileDocument(user) {
     if (!docSnap.exists()) {
       const initialProfile = {
         uid: user.uid,
-        displayName: (user.displayName || 'Aangan User').slice(0, 80),
+        displayName: (user.displayName || user.email?.split('@')[0] || 'Gharana User').slice(0, 80),
         email: (user.email || '').slice(0, 160),
         phone: '',
         city: '',
@@ -3082,7 +3423,7 @@ async function ensureUserProfileDocument(user) {
 
 async function handleAvatarUpload(e) {
   const file = e.target.files?.[0];
-  if (!file || !state.user) return;
+  if (!file || !requireVerifiedUser('update your profile photo')) return;
   try {
     const base64 = await compressImageToBase64(file, {
       maxWidth: 320,
@@ -3095,7 +3436,7 @@ async function handleAvatarUpload(e) {
       updatedAt: serverTimestamp()
     });
     await syncPublicProfileDoc(state.user.uid, {
-      ...(state.profile || { displayName: state.user.displayName || 'Aangan User' }),
+      ...(state.profile || { displayName: state.user.displayName || 'Gharana User' }),
       avatarBase64: base64
     });
     showToast('Profile photo updated.');
@@ -3106,7 +3447,7 @@ async function handleAvatarUpload(e) {
 
 async function handleProfileSave(e) {
   e.preventDefault();
-  if (!state.user) return;
+  if (!requireVerifiedUser('save profile changes')) return;
 
   const displayName = document.getElementById('prof-name').value.trim();
   const phone = document.getElementById('prof-phone').value.trim();
@@ -3164,7 +3505,7 @@ async function handleVerificationFilePreview(e) {
 
 async function handleVerificationSubmit(e) {
   e.preventDefault();
-  if (!state.user) return;
+  if (!requireVerifiedUser('submit verification documents')) return;
 
   const docType = document.getElementById('verify-doc-type').value;
   const docNumberMasked = document.getElementById('verify-doc-num').value.trim();
@@ -3175,7 +3516,7 @@ async function handleVerificationSubmit(e) {
     return;
   }
 
-  const displayName = (state.profile?.displayName || state.user.displayName || 'Aangan User').slice(0, 80);
+  const displayName = (state.profile?.displayName || state.user.displayName || 'Gharana User').slice(0, 80);
 
   try {
     const batch = writeBatch(db);
@@ -3229,7 +3570,7 @@ async function handleAdminVerificationAction(targetUid, nextStatus) {
     const batch = writeBatch(db);
     batch.update(doc(db, 'verificationRequests', targetUid), {
       status: nextStatus,
-      reviewNote: nextStatus === 'verified' ? 'Verified by Aangan Trust Desk' : 'Please upload a clearer ID scan.',
+      reviewNote: nextStatus === 'verified' ? 'Verified by Gharana Trust Desk' : 'Please upload a clearer ID scan.',
       updatedAt: serverTimestamp()
     });
     batch.update(doc(db, 'users', targetUid), {
@@ -3256,21 +3597,529 @@ async function handleAdminVerificationAction(targetUid, nextStatus) {
     } catch (pubErr) {
       console.warn('Public profile verification update skipped:', pubErr);
     }
+    await createAppNotification({
+      userId: targetUid,
+      type: 'verification_update',
+      title: nextStatus === 'verified' ? 'Identity Document Verified' : 'Document Verification Update',
+      body:
+        nextStatus === 'verified'
+          ? 'Your trust verification was approved. All your listings now display Document Verified.'
+          : 'Your verification document needs re-submission. Check Document Verification for details.',
+      relatedId: targetUid,
+      targetView: 'verify'
+    });
     showToast(`User verification marked as ${nextStatus}.`);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `verificationRequests/${targetUid}`);
   }
 }
 
-// ---------- Auth & Real-Time Listeners ----------
+// ---------- Property Sold Closing & Document Upload System ----------
 
-async function handleSignInClick() {
+async function openSoldDocsModal(propertyItem, returnViewAfterSold = null) {
+  if (!requireVerifiedUser('upload sale closing documents')) return;
+  const modal = document.getElementById('sold-docs-modal');
+  const form = document.getElementById('sold-docs-form');
+  if (!modal || !form || !propertyItem) return;
+
+  form.reset();
+  const todayStr = new Date().toISOString().slice(0, 10);
+  state.soldModalState = {
+    propertyId: propertyItem.id,
+    propertyTitle: propertyItem.title || 'Property Listing',
+    propertyDocBase64: '',
+    propertyDocName: '',
+    paymentDocBase64: '',
+    paymentDocName: '',
+    existingCreatedAt: null,
+    returnViewAfterSold
+  };
+
+  document.getElementById('sold-property-id').value = propertyItem.id;
+  document.getElementById('sold-docs-property-subtitle').textContent = `Listing: ${propertyItem.title || 'Property'}`;
+  document.getElementById('sold-amount-input').value = propertyItem.price ? String(propertyItem.price) : '';
+  document.getElementById('sold-date-input').value = todayStr;
+  document.getElementById('sold-property-doc-preview').textContent = 'Upload registry, sale deed, or allotment copy';
+  document.getElementById('sold-payment-doc-preview').textContent = 'Upload bank transfer, cheque, or receipt proof';
+
+  modal.classList.remove('hidden');
+
+  try {
+    const existingSnap = await getDoc(doc(db, 'properties', propertyItem.id, 'soldRecords', 'closing'));
+    if (existingSnap.exists() && state.soldModalState.propertyId === propertyItem.id) {
+      const rec = existingSnap.data();
+      state.soldModalState.propertyDocBase64 = rec.propertyDocBase64 || '';
+      state.soldModalState.propertyDocName = rec.propertyDocName || 'Property Document';
+      state.soldModalState.paymentDocBase64 = rec.paymentDocBase64 || '';
+      state.soldModalState.paymentDocName = rec.paymentDocName || 'Payment Proof';
+      state.soldModalState.existingCreatedAt = rec.createdAt || null;
+
+      document.getElementById('sold-buyer-name').value = rec.buyerName || '';
+      document.getElementById('sold-amount-input').value = String(rec.saleAmount || propertyItem.price || '');
+      document.getElementById('sold-date-input').value = rec.soldDate || todayStr;
+      document.getElementById('sold-notes-input').value = rec.notes || '';
+
+      if (rec.propertyDocBase64) {
+        document.getElementById('sold-property-doc-preview').innerHTML = `
+          <img src="${escapeHtml(rec.propertyDocBase64)}" alt="Property document" class="w-full h-24 object-cover rounded-lg border border-hairline mb-1" />
+          <span class="block truncate font-medium text-primary-theme">${escapeHtml(rec.propertyDocName)}</span>
+        `;
+      }
+      if (rec.paymentDocBase64) {
+        document.getElementById('sold-payment-doc-preview').innerHTML = `
+          <img src="${escapeHtml(rec.paymentDocBase64)}" alt="Payment proof" class="w-full h-24 object-cover rounded-lg border border-hairline mb-1" />
+          <span class="block truncate font-medium text-primary-theme">${escapeHtml(rec.paymentDocName)}</span>
+        `;
+      }
+    }
+  } catch (err) {
+    console.warn('Could not load existing sold record:', err);
+  }
+}
+
+function closeSoldDocsModal() {
+  document.getElementById('sold-docs-modal')?.classList.add('hidden');
+}
+
+async function handleSoldDocFileChange(e, kind) {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    const base64 = await compressImageToBase64(file, {
+      maxWidth: 900,
+      maxHeight: 700,
+      maxChars: 165000,
+      quality: 0.74
+    });
+    const safeName = (file.name || `${kind}.jpg`).slice(0, 100);
+    if (kind === 'property') {
+      state.soldModalState.propertyDocBase64 = base64;
+      state.soldModalState.propertyDocName = safeName;
+      document.getElementById('sold-property-doc-preview').innerHTML = `
+        <img src="${escapeHtml(base64)}" alt="Property document preview" class="w-full h-24 object-cover rounded-lg border border-hairline mb-1" />
+        <span class="block truncate font-medium text-primary-theme">${escapeHtml(safeName)} (${estimateBase64KB(base64)} KB)</span>
+      `;
+    } else {
+      state.soldModalState.paymentDocBase64 = base64;
+      state.soldModalState.paymentDocName = safeName;
+      document.getElementById('sold-payment-doc-preview').innerHTML = `
+        <img src="${escapeHtml(base64)}" alt="Payment proof preview" class="w-full h-24 object-cover rounded-lg border border-hairline mb-1" />
+        <span class="block truncate font-medium text-primary-theme">${escapeHtml(safeName)} (${estimateBase64KB(base64)} KB)</span>
+      `;
+    }
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : 'Could not process document image.', 'error');
+  }
+}
+
+async function handleSoldDocsSubmit(e) {
+  e.preventDefault();
+  if (!requireVerifiedUser('complete property sale closure')) return;
+
+  const propertyId = state.soldModalState.propertyId;
+  const buyerName = document.getElementById('sold-buyer-name').value.trim();
+  const saleAmount = Number(document.getElementById('sold-amount-input').value);
+  const soldDate = document.getElementById('sold-date-input').value.trim();
+  const notes = document.getElementById('sold-notes-input').value.trim().slice(0, 300);
+
+  if (!propertyId) return;
+  if (!state.soldModalState.propertyDocBase64) {
+    showToast('Please upload the Property / Sale Deed document.', 'error');
+    return;
+  }
+  if (!state.soldModalState.paymentDocBase64) {
+    showToast('Please upload the Payment Proof / Receipt.', 'error');
+    return;
+  }
+
+  const submitBtn = document.getElementById('sold-docs-submit-btn');
+  if (submitBtn) submitBtn.disabled = true;
+
+  try {
+    const batch = writeBatch(db);
+    const closingRef = doc(db, 'properties', propertyId, 'soldRecords', 'closing');
+    const propRef = doc(db, 'properties', propertyId);
+
+    const payload = {
+      propertyId,
+      ownerId: state.user.uid,
+      buyerName: buyerName.slice(0, 80),
+      saleAmount,
+      soldDate: soldDate.slice(0, 32),
+      propertyDocBase64: state.soldModalState.propertyDocBase64,
+      propertyDocName: (state.soldModalState.propertyDocName || 'Property Deed').slice(0, 100),
+      paymentDocBase64: state.soldModalState.paymentDocBase64,
+      paymentDocName: (state.soldModalState.paymentDocName || 'Payment Receipt').slice(0, 100),
+      notes,
+      createdAt: state.soldModalState.existingCreatedAt || serverTimestamp(),
+      updatedAt: serverTimestamp()
+    };
+
+    if (state.soldModalState.existingCreatedAt) {
+      batch.update(closingRef, payload);
+    } else {
+      batch.set(closingRef, payload);
+    }
+
+    batch.update(propRef, {
+      status: 'Sold',
+      updatedAt: serverTimestamp()
+    });
+
+    await batch.commit();
+
+    await createAppNotification({
+      userId: state.user.uid,
+      type: 'property_sold',
+      title: `Property marked Sold: ${(state.soldModalState.propertyTitle || 'Listing').slice(0, 60)}`,
+      body: `Closing sale deed and payment proof saved for buyer ${buyerName} (${formatINR(saleAmount, 'Sale')}).`,
+      relatedId: propertyId,
+      targetView: 'my-listings'
+    });
+
+    const returnView = state.soldModalState.returnViewAfterSold;
+    closeSoldDocsModal();
+    showToast('Property & payment documents saved. Listing marked Sold.');
+    if (returnView) switchView(returnView);
+  } catch (err) {
+    showToast('Could not save closing documents. Please verify all inputs.', 'error');
+    handleFirestoreError(err, OperationType.WRITE, `properties/${propertyId}/soldRecords/closing`);
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
+}
+
+// ---------- In-App Notifications System ----------
+
+async function createAppNotification({ userId, type, title, body, relatedId = '', targetView = 'explore' }) {
+  if (!state.user || !state.user.emailVerified || !userId) return;
+  const actorName = (state.profile?.displayName || state.user.displayName || 'Gharana Member').slice(0, 80);
+  try {
+    await setDoc(doc(collection(db, 'notifications')), {
+      userId,
+      actorId: state.user.uid,
+      actorName,
+      type,
+      title: String(title || 'Notification').slice(0, 120),
+      body: String(body || '').slice(0, 300),
+      relatedId: String(relatedId || '').slice(0, 128),
+      targetView,
+      isRead: false,
+      createdAt: serverTimestamp()
+    });
+  } catch (err) {
+    console.warn('Could not dispatch notification:', err);
+  }
+}
+
+function openNotificationsDrawer() {
+  document.getElementById('notifications-modal')?.classList.remove('hidden');
+  renderNotificationsDrawer();
+}
+
+function closeNotificationsDrawer() {
+  document.getElementById('notifications-modal')?.classList.add('hidden');
+}
+
+async function markAllNotificationsRead() {
+  if (!state.user) return;
+  const unread = state.notifications.filter((n) => !n.isRead);
+  if (unread.length === 0) return;
+
+  try {
+    const batch = writeBatch(db);
+    unread.slice(0, 40).forEach((n) => {
+      batch.update(doc(db, 'notifications', n.id), { isRead: true });
+    });
+    await batch.commit();
+    showToast('All notifications marked read.');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, 'notifications');
+  }
+}
+
+async function handleNotificationItemClick(notifId) {
+  const item = state.notifications.find((n) => n.id === notifId);
+  if (!item) return;
+
+  if (!item.isRead) {
+    try {
+      await updateDoc(doc(db, 'notifications', notifId), { isRead: true });
+    } catch (err) {
+      console.warn('Could not mark notification read:', err);
+    }
+  }
+
+  closeNotificationsDrawer();
+  if (item.targetView === 'requests') {
+    state.activeRequestTab = item.type === 'visit_request' ? 'incoming' : 'outgoing';
+    switchView('requests');
+  } else if (item.targetView === 'property-detail' && item.relatedId) {
+    openPropertyDetail(item.relatedId);
+  } else {
+    switchView(item.targetView || 'explore');
+  }
+}
+
+function renderNotificationsDrawer() {
+  const container = document.getElementById('notifications-list-container');
+  const markAllBtn = document.getElementById('notifications-mark-all-btn');
+  if (!container) return;
+
+  if (!state.user) {
+    markAllBtn?.classList.add('hidden');
+    container.innerHTML = `
+      <div class="surface-subtle rounded-2xl p-6 text-center space-y-3 mt-4">
+        <p class="font-display text-lg font-semibold text-primary-theme">Sign in for live alerts</p>
+        <p class="text-xs text-secondary-theme">Get notified immediately when visit requests, status updates, verification results, or sale closures happen.</p>
+        <button type="button" id="notif-signin-btn" class="btn-accent px-5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+          Sign In
+        </button>
+      </div>
+    `;
+    document.getElementById('notif-signin-btn')?.addEventListener('click', () => {
+      closeNotificationsDrawer();
+      openAuthModal('signin');
+    });
+    return;
+  }
+
+  if (!state.user.emailVerified) {
+    markAllBtn?.classList.add('hidden');
+    container.innerHTML = `
+      <div class="surface-subtle rounded-2xl p-6 text-center space-y-2 mt-4">
+        <p class="font-display text-base font-semibold text-primary-theme">Verify your email</p>
+        <p class="text-xs text-secondary-theme">Once your email address is verified, live notifications for your account appear here.</p>
+      </div>
+    `;
+    return;
+  }
+
+  const unreadCount = state.notifications.filter((n) => !n.isRead).length;
+  markAllBtn?.classList.toggle('hidden', unreadCount === 0);
+
+  if (state.notifications.length === 0) {
+    container.innerHTML = `
+      <div class="surface-subtle rounded-2xl p-8 text-center mt-4">
+        <p class="font-display text-lg font-semibold text-primary-theme mb-1">All caught up</p>
+        <p class="text-xs text-secondary-theme">New visit requests, replies, sale closures, and verification updates will appear here in real time.</p>
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = state.notifications
+    .map((n) => {
+      const timeLabel = formatRequestTime(n.createdAt);
+      const unreadDot = !n.isRead
+        ? `<span class="w-2 h-2 rounded-full shrink-0 mt-1.5" style="background-color: var(--accent-primary);"></span>`
+        : '';
+      return `
+        <button
+          type="button"
+          data-notification-id="${escapeHtml(n.id)}"
+          class="w-full text-left rounded-xl p-3.5 border transition-colors cursor-pointer ${
+            n.isRead
+              ? 'border-hairline bg-transparent hover:bg-[var(--bg-subtle)]'
+              : 'border-[var(--accent-primary)]/40 accent-soft-bg'
+          }"
+        >
+          <div class="flex items-start justify-between gap-2.5">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <p class="text-xs font-semibold text-primary-theme truncate">${escapeHtml(n.title)}</p>
+              </div>
+              <p class="text-xs text-secondary-theme mt-1 leading-relaxed">${escapeHtml(n.body)}</p>
+              <p class="text-[10px] text-muted-theme mt-1.5">${escapeHtml(timeLabel)}</p>
+            </div>
+            ${unreadDot}
+          </div>
+        </button>
+      `;
+    })
+    .join('');
+
+  container.querySelectorAll('[data-notification-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-notification-id');
+      if (id) handleNotificationItemClick(id);
+    });
+  });
+}
+
+// ---------- Auth Modal (Email/Password + Google) ----------
+
+function getFriendlyAuthError(err) {
+  const code = err?.code || '';
+  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+    return 'Incorrect email or password. If you previously signed in with Google, use "Continue with Google" below or click "Forgot password?" once.';
+  }
+  if (code === 'auth/email-already-in-use') {
+    return 'An account with this email already exists. Switch to Sign In instead.';
+  }
+  if (code === 'auth/weak-password') {
+    return 'Password must be at least 6 characters long.';
+  }
+  if (code === 'auth/invalid-email') {
+    return 'Please enter a valid email address.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Email/Password sign-in is disabled in Firebase Console. Enable Email/Password under Authentication -> Sign-in method, or use Google Sign-In.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'Firebase temporarily blocked Email/Password requests after multiple attempts. Wait 5–15 minutes to retry email login, or click "Continue with Google" below right now.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+    return `Domain "${host}" is not authorized in Firebase Auth yet. Add "${host}" under Firebase Console -> Authentication -> Settings -> Authorized domains.`;
+  }
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return 'Google sign-in popup was closed before finishing.';
+  }
+  return err instanceof Error ? err.message : 'Authentication failed. Please try again.';
+}
+
+function setAuthModalMode(mode = 'signin') {
+  state.authModalMode = mode === 'signup' ? 'signup' : 'signin';
+  const isSignup = state.authModalMode === 'signup';
+  const titleEl = document.getElementById('auth-modal-title');
+  const nameWrap = document.getElementById('auth-name-wrap');
+  const nameInput = document.getElementById('auth-name-input');
+  const submitBtn = document.getElementById('email-auth-submit-btn');
+  const forgotBtn = document.getElementById('auth-forgot-password-btn');
+  const errEl = document.getElementById('auth-modal-error');
+
+  if (titleEl) titleEl.textContent = isSignup ? 'Create Gharana Account' : 'Sign In to Gharana';
+  nameWrap?.classList.toggle('hidden', !isSignup);
+  if (nameInput) nameInput.required = isSignup;
+  if (submitBtn) submitBtn.textContent = isSignup ? 'Create Account with Email' : 'Sign In with Email';
+  forgotBtn?.classList.toggle('hidden', isSignup);
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+
+  document.querySelectorAll('.auth-tab-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-auth-tab') === state.authModalMode;
+    btn.classList.toggle('btn-accent', active);
+    btn.classList.toggle('text-secondary-theme', !active);
+  });
+}
+
+function openAuthModal(mode = 'signin') {
+  const modal = document.getElementById('auth-modal');
+  const form = document.getElementById('email-auth-form');
+  form?.reset();
+  setAuthModalMode(mode);
+  modal?.classList.remove('hidden');
+}
+
+function closeAuthModal() {
+  document.getElementById('auth-modal')?.classList.add('hidden');
+}
+
+function handleSignInClick() {
+  openAuthModal('signin');
+}
+
+async function handleGoogleSignInAction() {
+  const errEl = document.getElementById('auth-modal-error');
   try {
     await signInWithGoogle();
+    closeAuthModal();
     showToast('Signed in with Google.');
   } catch (err) {
-    showToast('Sign-in was cancelled or blocked by popup settings.', 'error');
+    const msg = getFriendlyAuthError(err);
+    if (errEl) {
+      errEl.textContent = msg;
+      errEl.classList.remove('hidden');
+    }
+    showToast(msg, 'error');
     console.error('Sign in error:', err);
+  }
+}
+
+async function handleEmailAuthSubmit(e) {
+  e.preventDefault();
+  const email = (document.getElementById('auth-email-input')?.value || '').trim();
+  const password = document.getElementById('auth-password-input')?.value || '';
+  const displayName = (document.getElementById('auth-name-input')?.value || '').trim();
+  const submitBtn = document.getElementById('email-auth-submit-btn');
+  const errEl = document.getElementById('auth-modal-error');
+
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+  if (submitBtn) submitBtn.disabled = true;
+
+  try {
+    if (state.authModalMode === 'signup') {
+      if (displayName.length < 2) {
+        throw new Error('Please enter your full name (at least 2 characters).');
+      }
+      await signUpWithEmail(displayName, email, password);
+      state.authCooldowns.verifyEmailUntil = Date.now() + 60000;
+      closeAuthModal();
+      showToast('Account created! Check your inbox (and Spam folder) for the verification link.');
+    } else {
+      const cred = await signInWithEmail(email, password);
+      closeAuthModal();
+      if (cred.user && !cred.user.emailVerified) {
+        showToast('Signed in. Verify your email address to unlock full actions.');
+      } else {
+        showToast('Signed in with email.');
+      }
+    }
+  } catch (err) {
+    const msg = getFriendlyAuthError(err);
+    if (errEl) {
+      errEl.textContent = msg;
+      errEl.classList.remove('hidden');
+    }
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
+}
+
+async function handleForgotPasswordClick() {
+  const email = (document.getElementById('auth-email-input')?.value || '').trim();
+  const errEl = document.getElementById('auth-modal-error');
+  const forgotBtn = document.getElementById('auth-forgot-password-btn');
+  if (!email) {
+    const msg = 'Enter your email address above first, then click Forgot password.';
+    if (errEl) {
+      errEl.textContent = msg;
+      errEl.classList.remove('hidden');
+    }
+    return;
+  }
+  const remainingSec = Math.ceil((state.authCooldowns.resetPasswordUntil - Date.now()) / 1000);
+  if (remainingSec > 0) {
+    const msg = `Reset link already sent. Please wait ${remainingSec}s before requesting another.`;
+    if (errEl) {
+      errEl.textContent = msg;
+      errEl.classList.remove('hidden');
+    }
+    return;
+  }
+  if (forgotBtn) forgotBtn.disabled = true;
+  try {
+    await resetPasswordEmail(email);
+    state.authCooldowns.resetPasswordUntil = Date.now() + 60000;
+    showToast(`Password reset link sent to ${email} (also check Spam).`);
+    if (errEl) errEl.classList.add('hidden');
+  } catch (err) {
+    if (err?.code === 'auth/too-many-requests') {
+      state.authCooldowns.resetPasswordUntil = Date.now() + 120000;
+    }
+    const msg = getFriendlyAuthError(err);
+    if (errEl) {
+      errEl.textContent = msg;
+      errEl.classList.remove('hidden');
+    }
+  } finally {
+    if (forgotBtn) forgotBtn.disabled = false;
   }
 }
 
@@ -3284,7 +4133,8 @@ async function handleSignOutClick() {
 }
 
 async function handleRequestStatusAction(requestId, nextStatus, ownerNote = '') {
-  if (!state.user) return;
+  if (!requireVerifiedUser('update visit request status')) return;
+  const reqObj = state.incomingRequests.find((r) => r.id === requestId);
   const path = `requests/${requestId}`;
   try {
     await updateDoc(doc(db, 'requests', requestId), {
@@ -3292,6 +4142,16 @@ async function handleRequestStatusAction(requestId, nextStatus, ownerNote = '') 
       ownerNote: ownerNote.slice(0, 250),
       updatedAt: serverTimestamp()
     });
+    if (reqObj && reqObj.requesterId) {
+      await createAppNotification({
+        userId: reqObj.requesterId,
+        type: 'request_update',
+        title: `Visit request ${nextStatus}`,
+        body: `Your visit request for "${(reqObj.propertyTitle || 'Property').slice(0, 65)}" was marked ${nextStatus}${ownerNote ? `: ${ownerNote.slice(0, 80)}` : '.'}`,
+        relatedId: requestId,
+        targetView: 'requests'
+      });
+    }
     showToast(`Request marked as ${nextStatus}.`);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
@@ -3299,7 +4159,7 @@ async function handleRequestStatusAction(requestId, nextStatus, ownerNote = '') 
 }
 
 async function handleCancelOutgoingRequest(requestId) {
-  if (!state.user) return;
+  if (!requireVerifiedUser('cancel a visit request')) return;
   const path = `requests/${requestId}`;
   try {
     await deleteDoc(doc(db, 'requests', requestId));
@@ -3317,7 +4177,8 @@ function detachUserListeners() {
     'incomingRequests',
     'outgoingRequests',
     'verification',
-    'adminVerifications'
+    'adminVerifications',
+    'notifications'
   ].forEach((key) => {
     if (typeof state.unsubs[key] === 'function') {
       state.unsubs[key]();
@@ -3331,6 +4192,10 @@ function detachUserListeners() {
   state.myListings = [];
   state.incomingRequests = [];
   state.outgoingRequests = [];
+  state.notifications = [];
+  state.notificationsLoaded = false;
+  state.initialNotificationsLoaded = false;
+  state.knownNotificationIds.clear();
   state.savedMap.clear();
   state.savedLoaded = false;
   state.myListingsLoaded = false;
@@ -3375,6 +4240,7 @@ function attachPublicListingsListener() {
       renderSavedView();
     },
     (err) => {
+      state.unsubs.publicListings = null;
       state.initialListingsLoaded = true;
       renderExploreView();
       renderSearchView();
@@ -3511,6 +4377,28 @@ function attachUserListeners(user) {
       (err) => handleFirestoreError(err, OperationType.LIST, 'verificationRequests')
     );
   }
+
+  state.unsubs.notifications = onSnapshot(
+    query(collection(db, 'notifications'), where('userId', '==', uid), limit(35)),
+    (snap) => {
+      const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      items.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+
+      items.forEach((n) => {
+        if (state.initialNotificationsLoaded && !state.knownNotificationIds.has(n.id) && !n.isRead) {
+          showToast(n.title);
+        }
+        state.knownNotificationIds.add(n.id);
+      });
+
+      state.notifications = items;
+      state.notificationsLoaded = true;
+      state.initialNotificationsLoaded = true;
+      updateNotificationsBadge();
+      renderNotificationsDrawer();
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
+  );
 }
 
 // ---------- Filter Reset & Event Wiring ----------
@@ -3570,7 +4458,6 @@ function wireEvents() {
   document.getElementById('owner-profile-back-btn')?.addEventListener('click', () => switchView(state.ownerProfileReturnView || 'property-detail'));
   document.getElementById('settings-back-btn')?.addEventListener('click', () => switchView(state.settingsReturnView || 'explore'));
   document.getElementById('cancel-property-form-btn')?.addEventListener('click', () => switchView(state.editorReturnView || 'my-listings'));
-  document.getElementById('seed-demo-btn')?.addEventListener('click', handleSeedSampleHomes);
 
   // Settings Page Controls
   document.querySelectorAll('.theme-mode-btn').forEach((btn) => {
@@ -3657,6 +4544,124 @@ function wireEvents() {
     e.target.value = '';
   });
 
+  // Notifications Drawer
+  document.getElementById('header-notifications-btn')?.addEventListener('click', openNotificationsDrawer);
+  document.getElementById('notifications-close-btn')?.addEventListener('click', closeNotificationsDrawer);
+  document.getElementById('notifications-mark-all-btn')?.addEventListener('click', markAllNotificationsRead);
+  document.getElementById('notifications-modal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'notifications-modal') closeNotificationsDrawer();
+  });
+
+  // Auth Modal & Email Verification Banner
+  document.getElementById('auth-modal-close-btn')?.addEventListener('click', closeAuthModal);
+  document.getElementById('auth-modal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'auth-modal') closeAuthModal();
+  });
+  document.querySelectorAll('.auth-tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => setAuthModalMode(btn.getAttribute('data-auth-tab')));
+  });
+  document.getElementById('email-auth-form')?.addEventListener('submit', handleEmailAuthSubmit);
+  document.getElementById('auth-forgot-password-btn')?.addEventListener('click', handleForgotPasswordClick);
+  document.getElementById('auth-google-btn')?.addEventListener('click', handleGoogleSignInAction);
+
+  document.getElementById('resend-verify-email-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const remainingSec = Math.ceil((state.authCooldowns.verifyEmailUntil - Date.now()) / 1000);
+    if (remainingSec > 0) {
+      showToast(`Verification email already sent. Please wait ${remainingSec}s and check your inbox/spam.`);
+      return;
+    }
+    if (btn) btn.disabled = true;
+    try {
+      await resendVerificationEmail();
+      state.authCooldowns.verifyEmailUntil = Date.now() + 60000;
+      showToast('Verification link sent! Check your inbox and spam folder.');
+    } catch (err) {
+      if (err?.code === 'auth/too-many-requests') {
+        state.authCooldowns.verifyEmailUntil = Date.now() + 120000;
+      }
+      showToast(getFriendlyAuthError(err), 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+  document.getElementById('refresh-verify-email-btn')?.addEventListener('click', async () => {
+    try {
+      const updatedUser = await refreshCurrentUser();
+      if (updatedUser && updatedUser.emailVerified) {
+        state.user = updatedUser;
+        updateEmailVerifyBanner();
+        await ensureUserProfileDocument(updatedUser);
+        attachUserListeners(updatedUser);
+        renderAllViews();
+        showToast('Email verified! Full marketplace access unlocked.');
+      } else {
+        showToast('Not verified yet. Open the link in your inbox, then click Refresh again.');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not refresh verification status.', 'error');
+    }
+  });
+
+  // Photo Resize & Framing Studio
+  document.getElementById('photo-resize-cancel-btn')?.addEventListener('click', closePhotoResizeModal);
+  document.getElementById('photo-resize-apply-btn')?.addEventListener('click', () => applyCurrentResizedPhoto(false));
+  document.getElementById('photo-resize-auto-remaining-btn')?.addEventListener('click', () => applyCurrentResizedPhoto(true));
+  document.getElementById('photo-resize-reset-btn')?.addEventListener('click', () => {
+    if (!state.photoResizeSession) return;
+    state.photoResizeSession.aspectRatio = '4:3';
+    state.photoResizeSession.fitMode = 'cover';
+    state.photoResizeSession.maxLongSide = 820;
+    state.photoResizeSession.zoom = 1;
+    state.photoResizeSession.offsetX = 0;
+    state.photoResizeSession.offsetY = 0;
+    renderPhotoResizePreview();
+  });
+  document.querySelectorAll('.resize-aspect-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!state.photoResizeSession) return;
+      state.photoResizeSession.aspectRatio = btn.getAttribute('data-resize-aspect') || '4:3';
+      renderPhotoResizePreview();
+    });
+  });
+  document.querySelectorAll('.resize-fit-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!state.photoResizeSession) return;
+      state.photoResizeSession.fitMode = btn.getAttribute('data-resize-fit') || 'cover';
+      renderPhotoResizePreview();
+    });
+  });
+  document.getElementById('resize-dimension-select')?.addEventListener('change', (e) => {
+    if (!state.photoResizeSession) return;
+    state.photoResizeSession.maxLongSide = Number(e.target.value) || 820;
+    renderPhotoResizePreview();
+  });
+  document.getElementById('resize-zoom-slider')?.addEventListener('input', (e) => {
+    if (!state.photoResizeSession) return;
+    state.photoResizeSession.zoom = Number(e.target.value) || 1;
+    renderPhotoResizePreview();
+  });
+  document.getElementById('resize-x-slider')?.addEventListener('input', (e) => {
+    if (!state.photoResizeSession) return;
+    state.photoResizeSession.offsetX = Number(e.target.value) || 0;
+    renderPhotoResizePreview();
+  });
+  document.getElementById('resize-y-slider')?.addEventListener('input', (e) => {
+    if (!state.photoResizeSession) return;
+    state.photoResizeSession.offsetY = Number(e.target.value) || 0;
+    renderPhotoResizePreview();
+  });
+
+  // Sold Documents Closing Modal
+  document.getElementById('sold-docs-close-btn')?.addEventListener('click', closeSoldDocsModal);
+  document.getElementById('sold-docs-cancel-btn')?.addEventListener('click', closeSoldDocsModal);
+  document.getElementById('sold-docs-modal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'sold-docs-modal') closeSoldDocsModal();
+  });
+  document.getElementById('sold-property-doc-input')?.addEventListener('change', (e) => handleSoldDocFileChange(e, 'property'));
+  document.getElementById('sold-payment-doc-input')?.addEventListener('change', (e) => handleSoldDocFileChange(e, 'payment'));
+  document.getElementById('sold-docs-form')?.addEventListener('submit', handleSoldDocsSubmit);
+
   // Global delegated actions inside main-app
   document.getElementById('main-app')?.addEventListener('click', (e) => {
     const target = e.target.closest('[data-action]');
@@ -3671,12 +4676,16 @@ function wireEvents() {
       const ownerId = target.getAttribute('data-owner-id') || '';
       const ownerName = target.getAttribute('data-owner-name') || 'Property Host';
       const ownerVerified = target.getAttribute('data-owner-verified') === '1';
-      openOwnerProfile(ownerId, ownerName, ownerVerified);
+      const profileContext = target.getAttribute('data-profile-context') || 'host';
+      openOwnerProfile(ownerId, ownerName, ownerVerified, null, profileContext);
     } else if (action === 'toggle-save' && id) {
       toggleSaveProperty(id);
     } else if (action === 'edit-listing' && id) {
       const listing = state.myListings.find((l) => l.id === id);
       if (listing) openPropertyEditorPage(listing, 'my-listings');
+    } else if (action === 'open-sold-docs' && id) {
+      const listing = state.myListings.find((l) => l.id === id);
+      if (listing) openSoldDocsModal(listing);
     } else if (action === 'ask-delete' && id) {
       state.pendingDeleteId = id;
       renderMyListingsView();
@@ -3721,6 +4730,9 @@ async function initApp() {
   renderAllViews();
 
   await testConnection();
+  if (typeof auth.authStateReady === 'function') {
+    await auth.authStateReady();
+  }
   attachPublicListingsListener();
 
   onAuthStateChanged(auth, async (user) => {
@@ -3728,9 +4740,26 @@ async function initApp() {
     state.authReady = true;
     updateHeaderPrimaryAction();
 
-    if (user) {
+    if (!state.unsubs.publicListings) {
+      attachPublicListingsListener();
+    }
+
+    if (user && user.emailVerified) {
       await ensureUserProfileDocument(user);
       attachUserListeners(user);
+    } else if (user) {
+      detachUserListeners();
+      state.profile = {
+        uid: user.uid,
+        displayName: (user.displayName || user.email?.split('@')[0] || 'Gharana Member').slice(0, 80),
+        email: (user.email || '').slice(0, 160),
+        phone: '',
+        city: '',
+        role: 'Seeker',
+        bio: '',
+        avatarBase64: '',
+        verificationStatus: 'unverified'
+      };
     } else {
       detachUserListeners();
     }
