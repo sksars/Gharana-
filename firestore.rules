@@ -701,7 +701,14 @@ service cloud.firestore {
         allow delete: if isVerifiedEmail() &&
           isValidId(propertyId) &&
           isValidId(recordId) &&
-          isAdmin();
+          (
+            isAdmin() ||
+            (
+              existing().ownerId == request.auth.uid &&
+              exists(/databases/$(database)/documents/properties/$(propertyId)) &&
+              get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
+            )
+          );
       }
 
       // Public Property Comments & Owner Replies

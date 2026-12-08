@@ -39,6 +39,16 @@ import {
   drawResizedImageToCanvas,
   exportResizedImageToBase64
 } from './imageUtils.js';
+import {
+  buildUserActivityProfile,
+  getAIRecommendations,
+  getSimilarPropertiesForDetail,
+  recordPropertyActivity,
+  recordSearchActivity,
+  removePropertyFromAIActivity,
+  runAISearchAndRecommendations,
+  scorePropertyForUser
+} from './aiEngine.js';
 
 const MAX_PROPERTY_PHOTOS = 5;
 const EXPLORE_PAGE_STEP = 6;
@@ -169,8 +179,11 @@ const state = {
     listingType: 'All',
     category: 'All',
     bedrooms: 'All',
-    sort: 'newest'
+    sort: 'ai-match'
   },
+  exploreMode: 'ai',
+  deletedPropertyIds: new Set(),
+  checkedMissingPropertyIds: new Set(),
   randomRanks: new Map(),
   knownListingIds: new Set(),
   initialListingsLoaded: false,
@@ -312,7 +325,16 @@ function updateNotificationsBadge() {
 }
 
 function getActiveExploreListings() {
-  return state.listings;
+  return state.listings.filter((item) => item && !state.deletedPropertyIds.has(item.id));
+}
+
+function getAIActivityContext() {
+  return {
+    uid: state.user?.uid || 'guest',
+    savedMap: state.savedMap,
+    outgoingRequests: state.outgoingRequests,
+    profile: state.profile
+  };
 }
 
 function ensureRandomRanks(items) {
@@ -326,6 +348,7 @@ function ensureRandomRanks(items) {
 }
 
 function shuffleExploreFeed() {
+  state.exploreMode = 'discovery';
   state.randomRanks.clear();
   getActiveExploreListings().forEach((item) => {
     state.randomRanks.set(item.id, Math.random());
@@ -338,43 +361,28 @@ function shuffleExploreFeed() {
 }
 
 function getExploreOrderedListings(items) {
-  ensureRandomRanks(items);
-  return [...items].sort((a, b) => (state.randomRanks.get(a.id) ?? 0) - (state.randomRanks.get(b.id) ?? 0));
-}
-
-function filterAndSortListings(items) {
-  const term = state.filters.search.trim().toLowerCase();
-  const filtered = items.filter((item) => {
-    if (state.filters.listingType !== 'All' && item.listingType !== state.filters.listingType) {
-      return false;
-    }
-    if (state.filters.category !== 'All' && item.category !== state.filters.category) {
-      return false;
-    }
-    if (state.filters.bedrooms !== 'All') {
-      const minBeds = Number(state.filters.bedrooms);
-      if ((Number(item.bedrooms) || 0) < minBeds) return false;
-    }
-    if (term) {
-      const hay = `${item.title} ${item.city} ${item.locality} ${item.category} ${item.ownerName}`.toLowerCase();
-      if (!hay.includes(term)) return false;
-    }
-    return true;
-  });
-
-  if (state.filters.sort === 'price-asc') {
-    filtered.sort((a, b) => Number(a.price) - Number(b.price));
-  } else if (state.filters.sort === 'price-desc') {
-    filtered.sort((a, b) => Number(b.price) - Number(a.price));
-  } else {
-    filtered.sort((a, b) => {
+  if (state.exploreMode === 'ai') {
+    const ctx = getAIActivityContext();
+    const prefProfile = buildUserActivityProfile({ ...ctx, allListings: items });
+    return [...items].sort((a, b) => {
+      const sa = scorePropertyForUser(a, prefProfile).score;
+      const sb = scorePropertyForUser(b, prefProfile).score;
+      if (Math.abs(sb - sa) > 0.25) return sb - sa;
       const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
       const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
       return tb - ta;
     });
   }
+  ensureRandomRanks(items);
+  return [...items].sort((a, b) => (state.randomRanks.get(a.id) ?? 0) - (state.randomRanks.get(b.id) ?? 0));
+}
 
-  return filtered;
+function getAISearchResult(items) {
+  return runAISearchAndRecommendations(items, state.filters, getAIActivityContext());
+}
+
+function filterAndSortListings(items) {
+  return getAISearchResult(items).matched.map((m) => m.item);
 }
 
 // ---------- Flash / Splash Screen ----------
@@ -589,6 +597,8 @@ function buildPropertyCardHtml(item, options = {}) {
   const coverPhoto = (item.photos && item.photos[0]) || './src/assets/images/listing_city_apartment_1796656292130.jpg';
   const priceText = formatINR(item.price, item.listingType);
   const isListLayout = options.layout === 'list';
+  const aiBadge = options.aiBadge ? String(options.aiBadge) : '';
+  const aiReason = options.aiReason ? String(options.aiReason) : '';
 
   if (isListLayout) {
     return `
@@ -608,12 +618,13 @@ function buildPropertyCardHtml(item, options = {}) {
           <div class="flex items-start justify-between gap-4">
             <div class="min-w-0">
               <p class="text-xs text-muted-theme mb-1">
-                ${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)}
+                ${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)}${aiBadge ? ` &middot; <span class="font-semibold accent-text">${escapeHtml(aiBadge)}</span>` : ''}
               </p>
               <h3 class="font-display text-lg font-semibold text-primary-theme cursor-pointer hover:underline truncate" data-action="open-detail" data-id="${escapeHtml(item.id)}">
                 ${escapeHtml(item.title)}
               </h3>
               <p class="text-xs text-secondary-theme mt-1 truncate">${escapeHtml(item.locality)}, ${escapeHtml(item.city)}</p>
+              ${aiReason ? `<p class="text-[11px] accent-text mt-1 truncate">${escapeHtml(aiReason)}</p>` : ''}
             </div>
             <p class="text-lg font-bold text-primary-theme tabular-nums whitespace-nowrap shrink-0">${escapeHtml(priceText)}</p>
           </div>
@@ -656,12 +667,13 @@ function buildPropertyCardHtml(item, options = {}) {
       <div class="p-3.5 flex-1 flex flex-col justify-between gap-2.5">
         <div>
           <p class="text-[11px] text-muted-theme mb-0.5 truncate">
-            ${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)}
+            ${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)}${aiBadge ? ` &middot; <span class="font-semibold accent-text">${escapeHtml(aiBadge)}</span>` : ''}
           </p>
           <h3 class="font-display text-base font-semibold leading-snug text-primary-theme cursor-pointer hover:underline truncate" data-action="open-detail" data-id="${escapeHtml(item.id)}">
             ${escapeHtml(item.title)}
           </h3>
           <p class="text-xs text-secondary-theme mt-0.5 truncate">${escapeHtml(item.locality)}, ${escapeHtml(item.city)}</p>
+          ${aiReason ? `<p class="text-[11px] accent-text mt-1 truncate">${escapeHtml(aiReason)}</p>` : ''}
         </div>
 
         <div class="pt-2.5 border-t border-hairline flex items-center justify-between gap-2">
@@ -685,7 +697,15 @@ function buildPropertyCardHtml(item, options = {}) {
   `;
 }
 
-// ---------- Render Clean Explore (True Infinite Scroll) ----------
+// ---------- Render Clean Explore (AI Activity Personalized + Infinite Scroll) ----------
+
+function updateExploreModeButtons() {
+  document.querySelectorAll('.explore-mode-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-explore-mode') === state.exploreMode;
+    btn.classList.toggle('btn-accent', active);
+    btn.classList.toggle('text-secondary-theme', !active);
+  });
+}
 
 function getExploreDisplayFeed() {
   const source = getActiveExploreListings();
@@ -703,9 +723,10 @@ function updateExploreStatusText(sourceCount, feedCount) {
   const progressEl = document.getElementById('explore-feed-progress');
 
   if (statsEl) {
+    const modeNote = state.exploreMode === 'ai' ? ' · Ranked by your AI activity' : ' · Discovery order';
     statsEl.textContent =
       sourceCount > 0
-        ? `${sourceCount} live ${sourceCount === 1 ? 'home' : 'homes'}`
+        ? `${sourceCount} live ${sourceCount === 1 ? 'home' : 'homes'}${modeNote}`
         : '0 live homes';
   }
 
@@ -717,10 +738,69 @@ function updateExploreStatusText(sourceCount, feedCount) {
   }
 }
 
+function renderExploreAIRecommendations(source) {
+  const aiWrap = document.getElementById('explore-ai-recommendations');
+  if (!aiWrap) return;
+
+  if (!source || source.length < 2) {
+    aiWrap.classList.add('hidden');
+    aiWrap.innerHTML = '';
+    return;
+  }
+
+  const { prefProfile, recommendations } = getAIRecommendations(source, {
+    ...getAIActivityContext(),
+    limit: 4
+  });
+
+  if (!recommendations || recommendations.length === 0) {
+    aiWrap.classList.add('hidden');
+    aiWrap.innerHTML = '';
+    return;
+  }
+
+  const subtitle = prefProfile.hasSignals
+    ? 'Personalized from your recent views, searches, saves, and requests'
+    : 'Smart picks for you — browse, search, or save homes to personalize';
+
+  aiWrap.classList.remove('hidden');
+  aiWrap.innerHTML = `
+    <div class="surface-card rounded-2xl p-4 sm:p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p class="text-[11px] font-semibold uppercase tracking-wide accent-text">AI Activity Recommendation</p>
+          <h3 class="font-display text-xl font-semibold text-primary-theme">Recommended For You</h3>
+          <p class="text-xs text-secondary-theme mt-0.5">${escapeHtml(subtitle)}</p>
+        </div>
+        <button type="button" data-nav="search" class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
+          AI Search →
+        </button>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        ${recommendations
+          .map((rec) =>
+            buildPropertyCardHtml(rec.item, {
+              layout: 'grid',
+              aiBadge: `${rec.matchPercent}% Match`,
+              aiReason: rec.reason
+            })
+          )
+          .join('')}
+      </div>
+    </div>
+  `;
+
+  aiWrap.querySelectorAll('[data-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => switchView(btn.getAttribute('data-nav')));
+  });
+}
+
 function renderExploreView() {
   const container = document.getElementById('explore-listings-container');
+  const aiWrap = document.getElementById('explore-ai-recommendations');
   const statsEl = document.getElementById('live-stats-summary');
   const progressEl = document.getElementById('explore-feed-progress');
+  updateExploreModeButtons();
   if (!container) return;
 
   container.className = 'mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4';
@@ -728,6 +808,7 @@ function renderExploreView() {
   if (!state.initialListingsLoaded) {
     if (statsEl) statsEl.textContent = 'Loading properties...';
     if (progressEl) progressEl.textContent = 'Fetching initial properties...';
+    aiWrap?.classList.add('hidden');
     container.innerHTML = renderPropertySkeletonCardsHtml(EXPLORE_PAGE_STEP, 'grid');
     return;
   }
@@ -736,6 +817,7 @@ function renderExploreView() {
   updateExploreStatusText(source.length, feedItems.length);
 
   if (feedItems.length === 0) {
+    aiWrap?.classList.add('hidden');
     container.innerHTML = `
       <div class="col-span-full surface-card rounded-2xl p-10 text-center">
         <p class="font-display text-xl font-semibold text-primary-theme mb-2">No properties listed yet</p>
@@ -749,6 +831,7 @@ function renderExploreView() {
     return;
   }
 
+  renderExploreAIRecommendations(source);
   container.innerHTML = feedItems.map((item) => buildPropertyCardHtml(item, { layout: 'grid' })).join('');
 }
 
@@ -972,53 +1055,146 @@ function initExploreSentinelObserver() {
   );
 }
 
-// ---------- Render Dedicated Search Property Page ----------
+// ---------- Render Dedicated Search Property Page (AI Search + Similar Keyword Recommendations) ----------
+
+function applySearchQuickQuery(queryStr) {
+  state.filters.search = queryStr;
+  state.searchVisibleCount = VIEW_BATCH_SIZE;
+  const input = document.getElementById('search-input');
+  if (input) input.value = queryStr;
+  recordSearchActivity(state.user?.uid || 'guest', queryStr, state.filters);
+  renderSearchView();
+}
 
 function renderSearchView() {
   const container = document.getElementById('search-listings-container');
   const summaryEl = document.getElementById('search-results-summary');
+  const insightsEl = document.getElementById('search-ai-insights');
+  const relatedEl = document.getElementById('search-related-recommendations');
   if (!container) return;
 
   if (!state.initialListingsLoaded) {
     if (summaryEl) summaryEl.textContent = 'Loading properties...';
+    relatedEl?.classList.add('hidden');
     container.innerHTML = renderPropertySkeletonCardsHtml(VIEW_BATCH_SIZE, 'grid');
     return;
   }
 
   const source = getActiveExploreListings();
-  const filtered = filterAndSortListings(source);
+  const { matched, related, summaryTags, hasSearchOrFilters } = getAISearchResult(source);
 
   if (summaryEl) {
-    summaryEl.textContent = `${filtered.length} ${filtered.length === 1 ? 'property' : 'properties'} matched`;
+    summaryEl.textContent = `${matched.length} ${matched.length === 1 ? 'property' : 'properties'} matched${
+      related.length > 0 ? ` · ${related.length} similar recommended` : ''
+    }`;
   }
 
-  if (filtered.length === 0) {
+  if (insightsEl) {
+    const liveCities = Array.from(new Set(source.map((p) => (p.city || '').trim()).filter(Boolean))).slice(0, 2);
+    const sampleQueries = ['2bhk rent', 'Furnished apartment', 'Villa', ...liveCities].slice(0, 5);
+
+    if (summaryTags.length > 0) {
+      insightsEl.innerHTML = `
+        <span class="font-semibold accent-text shrink-0">AI Understood:</span>
+        <span class="text-secondary-theme">${summaryTags.map((t) => escapeHtml(t)).join(' &middot; ')}</span>
+      `;
+    } else {
+      insightsEl.innerHTML = `
+        <span class="font-semibold text-muted-theme shrink-0">Try AI Search:</span>
+        ${sampleQueries
+          .map(
+            (q) => `
+            <button type="button" data-ai-quick-query="${escapeHtml(q)}" class="btn-outline px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer">
+              ${escapeHtml(q)}
+            </button>
+          `
+          )
+          .join('')}
+      `;
+      insightsEl.querySelectorAll('[data-ai-quick-query]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const qVal = btn.getAttribute('data-ai-quick-query') || '';
+          applySearchQuickQuery(qVal);
+        });
+      });
+    }
+  }
+
+  if (matched.length === 0) {
     container.innerHTML = `
-      <div class="col-span-full surface-card rounded-2xl p-10 text-center">
-        <p class="font-display text-xl font-semibold text-primary-theme mb-2">No matching properties found</p>
-        <p class="text-sm text-secondary-theme mb-5">Try another city, locality, or reset your filters.</p>
+      <div class="col-span-full surface-card rounded-2xl p-8 sm:p-10 text-center">
+        <p class="font-display text-xl font-semibold text-primary-theme mb-2">No exact matches found</p>
+        <p class="text-sm text-secondary-theme mb-5">
+          ${
+            related.length > 0
+              ? 'Check the similar keyword-recommended homes below, or adjust your filters.'
+              : 'Try another city, locality, or reset your filters.'
+          }
+        </p>
         <button type="button" id="search-empty-reset-btn" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">
           Reset Filters
         </button>
       </div>
     `;
     document.getElementById('search-empty-reset-btn')?.addEventListener('click', resetSearchFilters);
-    return;
+  } else {
+    const visibleEntries = matched.slice(0, state.searchVisibleCount);
+    const hasMoreInDb = state.listings.length > 0 && state.listings.length >= state.dbQueryLimit && state.dbQueryLimit < 200;
+    const footerHtml = renderLoadMoreFooterHtml({
+      shownCount: visibleEntries.length,
+      totalCount: matched.length,
+      hasMoreInDb,
+      isLoading: state.loadingMoreViews.has('search'),
+      btnId: 'search-load-more-btn',
+      entityLabel: 'properties'
+    });
+
+    container.innerHTML = `${visibleEntries
+      .map((entry) =>
+        buildPropertyCardHtml(entry.item, {
+          layout: 'grid',
+          aiBadge: state.filters.search.trim() ? `${entry.matchPercent}% Match` : '',
+          aiReason: entry.signals.length > 0 ? `Matched: ${entry.signals.slice(0, 3).join(' · ')}` : ''
+        })
+      )
+      .join('')}${footerHtml}`;
+    document.getElementById('search-load-more-btn')?.addEventListener('click', loadMoreSearchProperties);
   }
 
-  const visibleItems = filtered.slice(0, state.searchVisibleCount);
-  const hasMoreInDb = state.listings.length > 0 && state.listings.length >= state.dbQueryLimit && state.dbQueryLimit < 200;
-  const footerHtml = renderLoadMoreFooterHtml({
-    shownCount: visibleItems.length,
-    totalCount: filtered.length,
-    hasMoreInDb,
-    isLoading: state.loadingMoreViews.has('search'),
-    btnId: 'search-load-more-btn',
-    entityLabel: 'properties'
-  });
-
-  container.innerHTML = `${visibleItems.map((item) => buildPropertyCardHtml(item, { layout: 'grid' })).join('')}${footerHtml}`;
-  document.getElementById('search-load-more-btn')?.addEventListener('click', loadMoreSearchProperties);
+  if (relatedEl) {
+    if (related.length === 0) {
+      relatedEl.classList.add('hidden');
+      relatedEl.innerHTML = '';
+    } else {
+      const heading = hasSearchOrFilters
+        ? 'Similar & Recommended From Your Search'
+        : 'Recommended Based on Your Activity';
+      const subtext = hasSearchOrFilters
+        ? 'Related (milti-julti) properties matching your search keywords, location, or budget'
+        : 'AI suggestions tailored to homes you recently viewed and saved';
+      relatedEl.classList.remove('hidden');
+      relatedEl.innerHTML = `
+        <div class="pt-6 border-t border-hairline space-y-4">
+          <div>
+            <p class="text-[11px] font-semibold uppercase tracking-wide accent-text">AI Keyword Recommendations</p>
+            <h3 class="font-display text-2xl font-semibold text-primary-theme">${escapeHtml(heading)}</h3>
+            <p class="text-xs text-secondary-theme mt-0.5">${escapeHtml(subtext)}</p>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            ${related
+              .map((rec) =>
+                buildPropertyCardHtml(rec.item, {
+                  layout: 'grid',
+                  aiBadge: `${rec.matchPercent}% Similar`,
+                  aiReason: rec.reason
+                })
+              )
+              .join('')}
+          </div>
+        </div>
+      `;
+    }
+  }
 }
 
 // ---------- Render Clean Saved, My Listings, Verify, Profile ----------
@@ -1068,8 +1244,12 @@ function renderSavedView() {
     return;
   }
 
+  pruneStaleSavedProperties();
+
   const liveById = new Map(state.listings.map((item) => [item.id, item]));
-  const allSaved = Array.from(state.savedMap.values());
+  const allSaved = Array.from(state.savedMap.values()).filter(
+    (s) => !state.deletedPropertyIds.has(s.propertyId)
+  );
   const visibleSaved = allSaved.slice(0, state.savedVisibleCount);
   const cardsHtml = visibleSaved
     .map((saved) => {
@@ -1525,7 +1705,10 @@ function renderProfileView() {
       `;
     }
   } else {
-    const savedList = Array.from(state.savedMap.values());
+    pruneStaleSavedProperties();
+    const savedList = Array.from(state.savedMap.values()).filter(
+      (s) => !state.deletedPropertyIds.has(s.propertyId)
+    );
     if (!state.savedLoaded) {
       gridContentHtml = `<div class="grid grid-cols-3 gap-1.5 sm:gap-3 mt-4">${renderPropertySkeletonCardsHtml(VIEW_BATCH_SIZE, 'square')}</div>`;
     } else if (savedList.length === 0) {
@@ -1938,7 +2121,9 @@ function renderRequestsView() {
   }
 
   const isIncoming = state.activeRequestTab === 'incoming';
-  const rows = isIncoming ? state.incomingRequests : state.outgoingRequests;
+  const rows = (isIncoming ? state.incomingRequests : state.outgoingRequests).filter(
+    (r) => !state.deletedPropertyIds.has(r.propertyId)
+  );
 
   if (rows.length === 0) {
     container.innerHTML = `
@@ -2921,6 +3106,8 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
           </div>
         </div>
       </div>
+
+      <div id="detail-similar-homes" class="pt-4"></div>
     </div>
   `;
 
@@ -3018,6 +3205,7 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
 
       document.getElementById('detail-visit-form')?.classList.add('hidden');
       document.getElementById('detail-inquire-note')?.classList.remove('hidden');
+      recordPropertyActivity(state.user?.uid || 'guest', 'request', item);
       showToast(`Visit request sent to ${hostName}.`);
     } catch (err) {
       showToast('Could not send visit request. Please try again.', 'error');
@@ -3040,6 +3228,45 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
   });
 
   renderPropertyCommentsSection();
+  renderDetailSimilarSection(item);
+}
+
+function renderDetailSimilarSection(item) {
+  const container = document.getElementById('detail-similar-homes');
+  if (!container || !item) return;
+
+  const similar = getSimilarPropertiesForDetail(
+    item,
+    getActiveExploreListings(),
+    getAIActivityContext(),
+    4
+  );
+
+  if (!similar || similar.length === 0) {
+    container.innerHTML = '';
+    return;
+  }
+
+  container.innerHTML = `
+    <div class="pt-6 border-t border-hairline space-y-4">
+      <div>
+        <p class="text-[11px] font-semibold uppercase tracking-wide accent-text">AI Recommendations</p>
+        <h3 class="font-display text-xl sm:text-2xl font-semibold text-primary-theme">Similar &amp; AI Recommended Homes</h3>
+        <p class="text-xs text-secondary-theme mt-0.5">Properties related to this listing and your recent activity</p>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        ${similar
+          .map((rec) =>
+            buildPropertyCardHtml(rec.item, {
+              layout: 'grid',
+              aiBadge: `${rec.matchPercent}% Match`,
+              aiReason: rec.reason
+            })
+          )
+          .join('')}
+      </div>
+    </div>
+  `;
 }
 
 function formatCommentTime(ts) {
@@ -3352,6 +3579,7 @@ async function handlePostPropertyComment(e, propertyItem) {
     state.commentDraft = '';
     if (inputEl) inputEl.value = '';
     if (charCountEl) charCountEl.textContent = '0 / 600';
+    recordPropertyActivity(state.user?.uid || 'guest', 'comment', propertyItem);
     showToast('Comment posted.');
 
     if (!isOwnerReply && propertyItem.ownerId) {
@@ -3429,9 +3657,16 @@ async function openPropertyDetail(propertyId, returnViewOverride = null) {
     }
   }
   if (!item) {
-    showToast('This property listing is no longer available.', 'error');
+    removePropertyFromLocalState(propertyId);
+    if (state.user?.emailVerified && state.savedMap.has(propertyId)) {
+      deleteDoc(doc(db, 'users', state.user.uid, 'saved', propertyId)).catch(() => {});
+    }
+    renderAllViews();
+    showToast('This property listing has been deleted or is no longer available.', 'error');
     return;
   }
+
+  recordPropertyActivity(state.user?.uid || 'guest', 'view', item);
 
   state.detailReturnView =
     returnViewOverride ||
@@ -3956,6 +4191,7 @@ async function toggleSaveProperty(propertyId) {
       coverPhoto: (item.photos && item.photos[0]) || '',
       savedAt: serverTimestamp()
     });
+    recordPropertyActivity(state.user?.uid || 'guest', 'save', item);
     showToast('Saved to your shortlist.');
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `users/${state.user.uid}/saved/${propertyId}`);
@@ -3992,13 +4228,134 @@ async function handleStatusChange(propertyId, nextStatus) {
   }
 }
 
+function removePropertyFromLocalState(propertyId) {
+  if (!propertyId) return;
+  state.deletedPropertyIds.add(propertyId);
+  state.listings = state.listings.filter((l) => l.id !== propertyId);
+  state.myListings = state.myListings.filter((l) => l.id !== propertyId);
+  state.adminProperties = state.adminProperties.filter((l) => l.id !== propertyId);
+  state.adminSoldRecords = state.adminSoldRecords.filter((r) => r.propertyId !== propertyId);
+  state.exploreExtraCycles = state.exploreExtraCycles.filter((l) => l.id !== propertyId);
+  state.incomingRequests = state.incomingRequests.filter((r) => r.propertyId !== propertyId);
+  state.outgoingRequests = state.outgoingRequests.filter((r) => r.propertyId !== propertyId);
+  state.notifications = state.notifications.filter((n) => n.relatedId !== propertyId);
+  if (state.viewedOwner?.listings) {
+    state.viewedOwner.listings = state.viewedOwner.listings.filter((l) => l.id !== propertyId);
+  }
+  state.savedMap.delete(propertyId);
+  state.knownListingIds.delete(propertyId);
+  state.randomRanks.delete(propertyId);
+
+  if (state.pendingDeleteId === propertyId) state.pendingDeleteId = null;
+  if (state.adminPendingDeletePropId === propertyId) state.adminPendingDeletePropId = null;
+  if (state.soldModalState?.propertyId === propertyId) {
+    closeSoldDocsModal();
+  }
+
+  removePropertyFromAIActivity(propertyId, state.user?.uid);
+
+  if (state.currentDetailProperty?.id === propertyId) {
+    const wasDetailView = state.activeView === 'property-detail';
+    state.currentDetailProperty = null;
+    detachPropertyCommentsListener();
+    if (wasDetailView) {
+      switchView(state.detailReturnView || 'explore');
+      showToast('This property has been removed.');
+    }
+  }
+}
+
+function pruneStaleSavedProperties() {
+  if (!state.user?.emailVerified || !state.initialListingsLoaded || !state.savedLoaded) return;
+  if (state.savedMap.size === 0) return;
+
+  const liveIds = new Set(state.listings.map((l) => l.id));
+  state.savedMap.forEach((_val, propId) => {
+    if (liveIds.has(propId) || state.checkedMissingPropertyIds.has(propId)) return;
+    state.checkedMissingPropertyIds.add(propId);
+
+    getDoc(doc(db, 'properties', propId))
+      .then((snap) => {
+        if (!snap.exists()) {
+          if (state.user?.emailVerified) {
+            deleteDoc(doc(db, 'users', state.user.uid, 'saved', propId)).catch(() => {});
+          }
+          removePropertyFromLocalState(propId);
+          renderAllViews();
+        }
+      })
+      .catch(() => {});
+  });
+}
+
+async function purgePropertyEverywhere(propertyId, isAdminDelete = false) {
+  if (!propertyId || !state.user) return;
+
+  // 1. Delete subcollection comments BEFORE deleting parent property (rule checks parent ownerId)
+  try {
+    const commentsSnap = await getDocs(collection(db, 'properties', propertyId, 'comments'));
+    for (const cDoc of commentsSnap.docs) {
+      await deleteDoc(cDoc.ref).catch(() => {});
+    }
+  } catch (_) {}
+
+  // 2. Delete closing soldRecord BEFORE deleting parent property (rule checks parent exists/ownerId)
+  try {
+    await deleteDoc(doc(db, 'properties', propertyId, 'soldRecords', 'closing'));
+  } catch (_) {}
+
+  // 3. Delete related visit/buy requests
+  try {
+    const reqQ = isAdminDelete
+      ? query(collection(db, 'requests'), where('propertyId', '==', propertyId), limit(100))
+      : query(
+          collection(db, 'requests'),
+          where('ownerId', '==', state.user.uid),
+          where('propertyId', '==', propertyId),
+          limit(100)
+        );
+    const reqSnap = await getDocs(reqQ);
+    for (const rDoc of reqSnap.docs) {
+      await deleteDoc(rDoc.ref).catch(() => {});
+    }
+  } catch (_) {}
+
+  // 4. Delete related notifications
+  try {
+    const notifQ = isAdminDelete
+      ? query(collection(db, 'notifications'), where('relatedId', '==', propertyId), limit(100))
+      : query(
+          collection(db, 'notifications'),
+          where('userId', '==', state.user.uid),
+          where('relatedId', '==', propertyId),
+          limit(100)
+        );
+    const notifSnap = await getDocs(notifQ);
+    for (const nDoc of notifSnap.docs) {
+      await deleteDoc(nDoc.ref).catch(() => {});
+    }
+  } catch (_) {}
+
+  // 5. Remove current user's bookmark if present
+  try {
+    await deleteDoc(doc(db, 'users', state.user.uid, 'saved', propertyId));
+  } catch (_) {}
+
+  // 6. Delete the parent property document
+  await deleteDoc(doc(db, 'properties', propertyId));
+
+  // 7. Purge from all local state, caches, AI activity & UI views
+  removePropertyFromLocalState(propertyId);
+  renderAllViews();
+}
+
 async function handleDeleteListing(propertyId) {
   if (!requireVerifiedUser('delete a listing')) return;
   const path = `properties/${propertyId}`;
   try {
-    await deleteDoc(doc(db, 'properties', propertyId));
+    await purgePropertyEverywhere(propertyId, false);
     state.pendingDeleteId = null;
-    showToast('Listing deleted.');
+    showToast('Property completely deleted from all sections.');
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -5083,7 +5440,7 @@ function renderNotificationsDrawer() {
             <div class="flex items-center justify-between gap-2 pt-1">
               <span class="text-[10px] text-muted-theme">${escapeHtml(timeLabel)}</span>
               ${
-                m.relatedPropertyId
+                m.relatedPropertyId && !state.deletedPropertyIds.has(m.relatedPropertyId)
                   ? `<button type="button" data-admin-msg-prop="${escapeHtml(m.relatedPropertyId)}" data-msg-id="${escapeHtml(m.id)}" class="text-[11px] font-semibold accent-text hover:underline cursor-pointer">View Property →</button>`
                   : `<span class="text-[10px] text-muted-theme">${m.isRead ? 'Read' : 'Tap to mark read'}</span>`
               }
@@ -5114,7 +5471,11 @@ function renderNotificationsDrawer() {
     return;
   }
 
-  if (state.notifications.length === 0) {
+  const visibleNotifications = state.notifications.filter(
+    (n) => !n.relatedId || !state.deletedPropertyIds.has(n.relatedId)
+  );
+
+  if (visibleNotifications.length === 0) {
     container.innerHTML = `
       <div class="surface-subtle rounded-2xl p-8 text-center mt-4">
         <p class="font-display text-lg font-semibold text-primary-theme mb-1">All caught up</p>
@@ -5124,7 +5485,7 @@ function renderNotificationsDrawer() {
     return;
   }
 
-  container.innerHTML = state.notifications
+  container.innerHTML = visibleNotifications
     .map((n) => {
       const timeLabel = formatRequestTime(n.createdAt);
       const unreadDot = !n.isRead
@@ -5460,7 +5821,21 @@ function attachPublicListingsListener() {
   state.unsubs.publicListings = onSnapshot(
     q,
     (snapshot) => {
-      const docs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+      if (state.initialListingsLoaded) {
+        snapshot.docChanges().forEach((change) => {
+          if (change.type === 'removed') {
+            const removedId = change.doc.id;
+            if (state.user?.emailVerified && state.savedMap.has(removedId)) {
+              deleteDoc(doc(db, 'users', state.user.uid, 'saved', removedId)).catch(() => {});
+            }
+            removePropertyFromLocalState(removedId);
+          }
+        });
+      }
+
+      const docs = snapshot.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((d) => !state.deletedPropertyIds.has(d.id));
       let hasBrandNew = false;
 
       docs.forEach((d) => {
@@ -5481,6 +5856,8 @@ function attachPublicListingsListener() {
       renderExploreView();
       renderSearchView();
       renderSavedView();
+      renderProfileView();
+      renderRequestsView();
       if (state.activeView === 'property-detail' && state.currentDetailProperty) {
         const refreshed = docs.find((d) => d.id === state.currentDetailProperty.id);
         if (refreshed) {
@@ -6459,9 +6836,9 @@ async function handleAdminPropertyStatusChange(propertyId, nextStatus) {
 async function handleAdminDeleteProperty(propertyId) {
   if (!isUserAdmin() || !propertyId) return;
   try {
-    await deleteDoc(doc(db, 'properties', propertyId));
+    await purgePropertyEverywhere(propertyId, true);
     state.adminPendingDeletePropId = null;
-    showToast('Property listing deleted by admin.');
+    showToast('Property completely deleted by admin.');
   } catch (err) {
     showToast('Could not delete property.', 'error');
     handleFirestoreError(err, OperationType.DELETE, `properties/${propertyId}`);
@@ -6549,10 +6926,13 @@ function renderAdminDashboardView() {
     return;
   }
 
-  const props = state.adminProperties;
+  const props = state.adminProperties.filter((p) => !state.deletedPropertyIds.has(p.id));
+  const propsById = new Map(props.map((p) => [p.id, p]));
   const users = state.adminUsers;
   const docReqs = state.adminRequests;
-  const soldRecords = state.adminSoldRecords;
+  const soldRecords = state.adminSoldRecords.filter(
+    (r) => !state.deletedPropertyIds.has(r.propertyId) && (props.length === 0 || propsById.has(r.propertyId))
+  );
   const sentMsgs = state.adminSentMessages;
 
   const totalProps = props.length;
@@ -6562,7 +6942,6 @@ function renderAdminDashboardView() {
   const pendingSalesCount = soldRecords.filter((r) => (r.adminVerificationStatus || 'pending') === 'pending').length;
   const verifiedSalesCount = props.filter((p) => p.status === 'Sold' && p.saleVerified).length;
 
-  const propsById = new Map(props.map((p) => [p.id, p]));
   const usersById = new Map(users.map((u) => [u.uid || u.id, u]));
 
   const countBy = (arr, fn) => {
@@ -7297,7 +7676,7 @@ function resetSearchFilters() {
     listingType: 'All',
     category: 'All',
     bedrooms: 'All',
-    sort: 'newest'
+    sort: 'ai-match'
   };
   state.searchVisibleCount = VIEW_BATCH_SIZE;
   const searchInput = document.getElementById('search-input');
@@ -7307,7 +7686,7 @@ function resetSearchFilters() {
   if (searchInput) searchInput.value = '';
   if (categorySelect) categorySelect.value = 'All';
   if (bedroomsSelect) bedroomsSelect.value = 'All';
-  if (sortSelect) sortSelect.value = 'newest';
+  if (sortSelect) sortSelect.value = 'ai-match';
   updateTypeFilterButtons();
   renderSearchView();
 }
@@ -7596,10 +7975,15 @@ function wireEvents() {
     });
   });
 
-  // Dedicated Search Property Page Controls
+  // Dedicated Search Property Page Controls (AI Search + Activity Learning)
+  let searchActivityTimer = null;
   document.getElementById('search-input')?.addEventListener('input', (e) => {
     state.filters.search = e.target.value;
     state.searchVisibleCount = VIEW_BATCH_SIZE;
+    clearTimeout(searchActivityTimer);
+    searchActivityTimer = setTimeout(() => {
+      recordSearchActivity(state.user?.uid || 'guest', state.filters.search, state.filters);
+    }, 600);
     renderSearchView();
   });
 
@@ -7609,6 +7993,7 @@ function wireEvents() {
     btn.addEventListener('click', () => {
       state.filters.listingType = btn.getAttribute('data-filter-type') || 'All';
       state.searchVisibleCount = VIEW_BATCH_SIZE;
+      recordSearchActivity(state.user?.uid || 'guest', state.filters.search, state.filters);
       updateTypeFilterButtons();
       renderSearchView();
     });
@@ -7617,12 +8002,14 @@ function wireEvents() {
   document.getElementById('filter-category')?.addEventListener('change', (e) => {
     state.filters.category = e.target.value;
     state.searchVisibleCount = VIEW_BATCH_SIZE;
+    recordSearchActivity(state.user?.uid || 'guest', state.filters.search, state.filters);
     renderSearchView();
   });
 
   document.getElementById('filter-bedrooms')?.addEventListener('change', (e) => {
     state.filters.bedrooms = e.target.value;
     state.searchVisibleCount = VIEW_BATCH_SIZE;
+    recordSearchActivity(state.user?.uid || 'guest', state.filters.search, state.filters);
     renderSearchView();
   });
 
@@ -7632,7 +8019,16 @@ function wireEvents() {
     renderSearchView();
   });
 
-  // Clean Explore Shuffle
+  // Explore AI Mode Toggle & Shuffle
+  document.querySelectorAll('.explore-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.exploreMode = btn.getAttribute('data-explore-mode') === 'discovery' ? 'discovery' : 'ai';
+      state.visibleCount = EXPLORE_PAGE_STEP;
+      state.exploreExtraCycles = [];
+      state.hasUserScrolledExplore = false;
+      renderExploreView();
+    });
+  });
   document.getElementById('shuffle-listings-btn')?.addEventListener('click', shuffleExploreFeed);
 
   // Property Form & Max 5 Photo Upload
