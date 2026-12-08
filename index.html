@@ -343,11 +343,39 @@
             </button>
           </div>
 
-          <form id="property-form" class="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-8">
+          <form id="property-form" class="mt-8 space-y-6">
             <input type="hidden" id="prop-edit-id" value="" />
 
-            <!-- Left Column: Property Details -->
-            <div class="lg:col-span-7 surface-card rounded-2xl p-6 sm:p-7 space-y-5">
+            <!-- Multi-Page Step Indicator -->
+            <div id="editor-stepper" class="surface-card rounded-2xl p-3 sm:p-4 grid grid-cols-4 gap-2" role="tablist" aria-label="Property upload pages">
+              <button type="button" data-editor-step-tab="1" class="editor-step-tab flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 px-3 py-2.5 rounded-xl text-left text-xs font-semibold cursor-pointer min-h-[44px]">
+                <span class="tabular-nums opacity-80">01</span>
+                <span class="truncate">Basics</span>
+              </button>
+              <button type="button" data-editor-step-tab="2" class="editor-step-tab flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 px-3 py-2.5 rounded-xl text-left text-xs font-semibold cursor-pointer min-h-[44px]">
+                <span class="tabular-nums opacity-80">02</span>
+                <span class="truncate">Specs</span>
+              </button>
+              <button type="button" data-editor-step-tab="3" class="editor-step-tab flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 px-3 py-2.5 rounded-xl text-left text-xs font-semibold cursor-pointer min-h-[44px]">
+                <span class="tabular-nums opacity-80">03</span>
+                <span class="truncate">Photos</span>
+              </button>
+              <button type="button" data-editor-step-tab="4" class="editor-step-tab flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 px-3 py-2.5 rounded-xl text-left text-xs font-semibold cursor-pointer min-h-[44px]">
+                <span class="tabular-nums opacity-80">04</span>
+                <span class="truncate">Review</span>
+              </button>
+            </div>
+
+            <!-- Page 1: Property Basics -->
+            <div data-editor-page="1" class="surface-card rounded-2xl p-6 sm:p-8 space-y-5">
+              <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
+                <div>
+                  <p class="text-xs font-semibold text-muted-theme">Page 1 of 4</p>
+                  <h3 class="font-display text-xl font-semibold text-primary-theme">Property Basics &amp; Location</h3>
+                </div>
+                <span class="text-xs font-medium text-secondary-theme">Title · Price · City</span>
+              </div>
+
               <div>
                 <label for="prop-title" class="block text-xs font-semibold text-secondary-theme mb-1.5">Property Title</label>
                 <input id="prop-title" type="text" required minlength="3" maxlength="120" placeholder="e.g., Sunlit 3 BHK Apartment in Indiranagar" class="input-field w-full rounded-xl px-4 py-2.5 text-sm" />
@@ -388,7 +416,27 @@
                 </div>
               </div>
 
-              <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div class="pt-4 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
+                <button type="button" id="cancel-property-form-btn" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer min-h-[44px]">
+                  Cancel
+                </button>
+                <button type="button" data-editor-next="2" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
+                  Next: Specs &amp; Amenities →
+                </button>
+              </div>
+            </div>
+
+            <!-- Page 2: Specs, Description & Amenities -->
+            <div data-editor-page="2" class="hidden surface-card rounded-2xl p-6 sm:p-8 space-y-5">
+              <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
+                <div>
+                  <p class="text-xs font-semibold text-muted-theme">Page 2 of 4</p>
+                  <h3 class="font-display text-xl font-semibold text-primary-theme">Specifications &amp; Amenities</h3>
+                </div>
+                <span class="text-xs font-medium text-secondary-theme">Rooms · Area · Features</span>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label for="prop-beds" class="block text-xs font-semibold text-secondary-theme mb-1.5">Bedrooms</label>
                   <input id="prop-beds" type="number" required min="0" max="20" value="2" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums" />
@@ -401,14 +449,6 @@
                   <label for="prop-area" class="block text-xs font-semibold text-secondary-theme mb-1.5">Area (sq.ft)</label>
                   <input id="prop-area" type="number" required min="50" max="100000" value="1250" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums" />
                 </div>
-                <div>
-                  <label for="prop-status" class="block text-xs font-semibold text-secondary-theme mb-1.5">Status</label>
-                  <select id="prop-status" class="input-field w-full rounded-xl px-3 py-2.5 text-sm">
-                    <option value="Available">Available</option>
-                    <option value="Booked">Booked</option>
-                    <option value="Sold">Sold</option>
-                  </select>
-                </div>
               </div>
 
               <div>
@@ -416,7 +456,6 @@
                 <textarea id="prop-description" rows="4" required minlength="10" maxlength="1500" placeholder="Describe natural light, neighborhood connectivity, furnishing, and lease terms..." class="input-field w-full rounded-xl px-4 py-2.5 text-sm"></textarea>
               </div>
 
-              <!-- Amenities (max 8) -->
               <div>
                 <span class="block text-xs font-semibold text-secondary-theme mb-2">Amenities (Select up to 8)</span>
                 <div id="prop-amenities-grid" class="flex flex-wrap gap-2">
@@ -430,34 +469,269 @@
                   <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg surface-subtle text-xs cursor-pointer"><input type="checkbox" value="Furnished" class="amenity-checkbox" /> Furnished</label>
                 </div>
               </div>
+
+              <div class="pt-4 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
+                <button type="button" data-editor-prev="1" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer min-h-[44px]">
+                  ← Previous
+                </button>
+                <button type="button" data-editor-next="3" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
+                  Next: Property Photos →
+                </button>
+              </div>
             </div>
 
-            <!-- Right Column: Max 5 Base64 Photo Upload & Publish -->
-            <div class="lg:col-span-5 space-y-6">
-              <div class="surface-card rounded-2xl p-6 sm:p-7">
-                <div class="flex items-center justify-between mb-3">
-                  <div>
-                    <h3 class="font-display text-lg font-semibold text-primary-theme">Property Photos</h3>
-                    <p class="text-xs text-muted-theme">Max 5 photos · Auto-compressed Base64 JPEG</p>
-                  </div>
-                  <span id="prop-photo-counter" class="text-xs font-semibold accent-text tabular-nums">0 / 5 photos</span>
+            <!-- Page 3: Property Photos (Max 5) -->
+            <div data-editor-page="3" class="hidden surface-card rounded-2xl p-6 sm:p-8 space-y-5">
+              <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
+                <div>
+                  <p class="text-xs font-semibold text-muted-theme">Page 3 of 4</p>
+                  <h3 class="font-display text-xl font-semibold text-primary-theme">Property Photos</h3>
+                  <p class="text-xs text-muted-theme mt-0.5">Upload 1 to 5 photos · Auto-compressed Base64 JPEG</p>
                 </div>
-
-                <div id="prop-photo-dropzone" class="border border-dashed border-[var(--border-strong)] rounded-2xl p-6 text-center surface-subtle cursor-pointer">
-                  <input id="prop-photos-input" type="file" accept="image/*" multiple class="hidden" />
-                  <p class="text-sm font-medium text-primary-theme">Click or drag photos here</p>
-                  <p class="text-xs text-muted-theme mt-1">Select up to 5 images · First photo is cover</p>
-                </div>
-
-                <div id="prop-photo-previews" class="mt-4 grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
+                <span id="prop-photo-counter" class="text-xs font-semibold accent-text tabular-nums shrink-0">0 / 5 photos</span>
               </div>
 
-              <div class="surface-card rounded-2xl p-6 flex flex-col gap-3">
-                <button type="submit" id="submit-property-btn" class="btn-accent w-full py-3 rounded-xl text-sm font-semibold cursor-pointer">
+              <div id="prop-photo-dropzone" class="border border-dashed border-[var(--border-strong)] rounded-2xl p-8 text-center surface-subtle cursor-pointer">
+                <input id="prop-photos-input" type="file" accept="image/*" multiple class="hidden" />
+                <p class="text-sm font-medium text-primary-theme">Click or drag photos here</p>
+                <p class="text-xs text-muted-theme mt-1">Select up to 5 images · First photo becomes the listing cover</p>
+              </div>
+
+              <div id="prop-photo-previews" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3"></div>
+
+              <div class="pt-4 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
+                <button type="button" data-editor-prev="2" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer min-h-[44px]">
+                  ← Previous
+                </button>
+                <button type="button" data-editor-next="4" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
+                  Next: Review &amp; Publish →
+                </button>
+              </div>
+            </div>
+
+            <!-- Page 4: Review & Publish -->
+            <div data-editor-page="4" class="hidden surface-card rounded-2xl p-6 sm:p-8 space-y-6">
+              <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
+                <div>
+                  <p class="text-xs font-semibold text-muted-theme">Page 4 of 4</p>
+                  <h3 class="font-display text-xl font-semibold text-primary-theme">Review &amp; Confirm Listing</h3>
+                </div>
+                <span id="editor-auto-status-tag" class="text-xs font-semibold" style="color: var(--status-verified);">Auto Status: Available</span>
+              </div>
+
+              <div id="editor-review-summary" class="space-y-4">
+                <!-- Populated dynamically before displaying page 4 -->
+              </div>
+
+              <div class="surface-subtle rounded-xl p-4 text-xs text-secondary-theme space-y-1">
+                <p class="font-semibold text-primary-theme">Automatic Document-Driven Availability</p>
+                <p>
+                  Property status cannot be changed manually. New listings launch as <strong>Available</strong>, move automatically to <strong>Booked</strong> when the seller or buyer uploads their closing document &amp; payment proof, and become <strong>Sold</strong> once both parties upload their documents.
+                </p>
+              </div>
+
+              <div class="pt-4 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
+                <button type="button" data-editor-prev="3" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer min-h-[44px]">
+                  ← Previous
+                </button>
+                <button type="submit" id="submit-property-btn" class="btn-accent px-7 py-3 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
                   Publish Property
                 </button>
-                <button type="button" id="cancel-property-form-btn" class="btn-outline w-full py-2.5 rounded-xl text-sm font-medium cursor-pointer">
-                  Cancel & Go Back
+              </div>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- VIEW 4A: MULTI-PAGE PROPERTY CONFIRM, BOOK & SOLD CLOSING WORKFLOW -->
+      <section id="view-property-closing" class="view-section hidden">
+        <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
+            <div class="min-w-0">
+              <p class="text-xs font-semibold text-muted-theme mb-1">Two-Party Booking &amp; Sale Closure</p>
+              <h2 id="sold-docs-title" class="font-display text-3xl font-semibold text-primary-theme">Confirm Property Booking / Sale</h2>
+              <p id="sold-docs-property-subtitle" class="text-xs text-secondary-theme mt-1 truncate">Status updates automatically from uploaded buyer &amp; seller documents.</p>
+            </div>
+            <button type="button" id="closing-back-btn" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]">
+              ← Back
+            </button>
+          </div>
+
+          <!-- Progress & Auto-Status Strip -->
+          <div class="mt-6 surface-subtle rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div class="flex flex-wrap items-center gap-3">
+              <span id="sold-seller-step-badge" class="font-semibold">1. Seller Docs: Pending</span>
+              <span aria-hidden="true" class="text-muted-theme">·</span>
+              <span id="sold-buyer-step-badge" class="font-semibold">2. Buyer Docs: Pending</span>
+            </div>
+            <span id="sold-overall-badge" class="font-semibold accent-text">Auto Status: Available</span>
+          </div>
+
+          <!-- 3-Page Closing Stepper -->
+          <div id="closing-stepper" class="mt-4 surface-card rounded-2xl p-3 sm:p-4 grid grid-cols-3 gap-2" role="tablist" aria-label="Property booking and sale pages">
+            <button type="button" data-closing-step-tab="1" class="closing-step-tab flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 px-3 py-2.5 rounded-xl text-left text-xs font-semibold cursor-pointer min-h-[44px]">
+              <span class="tabular-nums opacity-80">01</span>
+              <span class="truncate">Confirm Deal</span>
+            </button>
+            <button type="button" data-closing-step-tab="2" class="closing-step-tab flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 px-3 py-2.5 rounded-xl text-left text-xs font-semibold cursor-pointer min-h-[44px]">
+              <span class="tabular-nums opacity-80">02</span>
+              <span class="truncate">Upload Docs</span>
+            </button>
+            <button type="button" data-closing-step-tab="3" class="closing-step-tab flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 px-3 py-2.5 rounded-xl text-left text-xs font-semibold cursor-pointer min-h-[44px]">
+              <span class="tabular-nums opacity-80">03</span>
+              <span class="truncate">Confirm Book / Sold</span>
+            </button>
+          </div>
+
+          <form id="sold-docs-form" class="mt-6 space-y-6">
+            <input type="hidden" id="sold-property-id" value="" />
+
+            <!-- Closing Page 1: Deal & Buyer Confirmation -->
+            <div data-closing-page="1" class="surface-card rounded-2xl p-6 sm:p-8 space-y-5">
+              <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
+                <div>
+                  <p class="text-xs font-semibold text-muted-theme">Page 1 of 3</p>
+                  <h3 class="font-display text-xl font-semibold text-primary-theme">Confirm Deal Details &amp; Buyer</h3>
+                </div>
+                <span id="closing-role-indicator" class="text-xs font-semibold accent-text">Seller</span>
+              </div>
+
+              <div class="surface-subtle rounded-xl p-4 text-xs text-secondary-theme space-y-1">
+                <p class="font-semibold text-primary-theme">How Status Updates Automatically</p>
+                <p>No closing documents = <strong>Available</strong> · Seller OR Buyer uploads documents &amp; payment proof = <strong>Booked</strong> · Both Seller &amp; Buyer upload documents &amp; payment proofs = <strong>Sold</strong>.</p>
+              </div>
+
+              <div id="sold-buyer-select-wrap" class="hidden surface-subtle rounded-xl p-4 space-y-2">
+                <label for="sold-buyer-select" class="block text-xs font-semibold text-primary-theme">Select Buyer from Property Requests</label>
+                <select id="sold-buyer-select" class="input-field w-full rounded-xl px-3.5 py-2.5 text-xs">
+                  <option value="">-- Choose buyer request --</option>
+                </select>
+                <p id="sold-buyer-select-hint" class="text-[11px] text-muted-theme">
+                  Selecting a buyer links them to this closing so they can upload their buyer document &amp; payment proof.
+                </p>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label for="sold-buyer-name" class="block text-xs font-semibold text-secondary-theme mb-1.5">Buyer Name</label>
+                  <input id="sold-buyer-name" type="text" maxlength="80" placeholder="Buyer full name" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm" />
+                </div>
+                <div>
+                  <label for="sold-amount-input" class="block text-xs font-semibold text-secondary-theme mb-1.5">Final Amount (₹)</label>
+                  <input id="sold-amount-input" type="number" required min="1" max="1000000000" placeholder="8500000" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums" />
+                </div>
+                <div>
+                  <label for="sold-date-input" class="block text-xs font-semibold text-secondary-theme mb-1.5">Booking / Closing Date</label>
+                  <input id="sold-date-input" type="date" required class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm" />
+                </div>
+              </div>
+
+              <div class="pt-4 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
+                <button type="button" id="sold-docs-cancel-btn" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer min-h-[44px]">
+                  Cancel
+                </button>
+                <button type="button" data-closing-next="2" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
+                  Next: Upload Documents →
+                </button>
+              </div>
+            </div>
+
+            <!-- Closing Page 2: Document & Payment Proof Upload -->
+            <div data-closing-page="2" class="hidden surface-card rounded-2xl p-6 sm:p-8 space-y-5">
+              <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
+                <div>
+                  <p class="text-xs font-semibold text-muted-theme">Page 2 of 3</p>
+                  <h3 class="font-display text-xl font-semibold text-primary-theme">Upload Closing Documents &amp; Payment Proof</h3>
+                </div>
+                <span class="text-xs text-muted-theme">Compressed Base64 JPEG</span>
+              </div>
+
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <!-- Seller Upload Panel -->
+                <div id="sold-seller-section" class="surface-subtle rounded-2xl p-5 space-y-3.5 border border-hairline">
+                  <div class="flex items-center justify-between gap-2">
+                    <h4 class="font-display text-base font-semibold text-primary-theme">Seller Documents</h4>
+                    <span id="sold-seller-role-tag" class="text-[11px] font-semibold accent-text">Owner</span>
+                  </div>
+
+                  <div class="space-y-1.5">
+                    <label for="sold-property-doc-input" class="block text-xs font-semibold text-primary-theme">1. Property / Sale Deed Document</label>
+                    <input id="sold-property-doc-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-2 text-xs" />
+                    <div id="sold-property-doc-preview" class="text-[11px] text-muted-theme">Upload registry, sale deed, or allotment copy</div>
+                  </div>
+
+                  <div class="space-y-1.5">
+                    <label for="sold-payment-doc-input" class="block text-xs font-semibold text-primary-theme">2. Seller Payment Receipt</label>
+                    <input id="sold-payment-doc-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-2 text-xs" />
+                    <div id="sold-payment-doc-preview" class="text-[11px] text-muted-theme">Upload payment acknowledgment or bank credit proof</div>
+                  </div>
+
+                  <div>
+                    <label for="sold-notes-input" class="block text-xs font-semibold text-secondary-theme mb-1">Seller Notes (Optional)</label>
+                    <textarea id="sold-notes-input" rows="2" maxlength="300" placeholder="e.g., Booking advance / registry signed, payment received." class="input-field w-full rounded-xl px-3 py-2 text-xs"></textarea>
+                  </div>
+                </div>
+
+                <!-- Buyer Upload Panel -->
+                <div id="sold-buyer-section" class="surface-subtle rounded-2xl p-5 space-y-3.5 border border-hairline">
+                  <div class="flex items-center justify-between gap-2">
+                    <h4 class="font-display text-base font-semibold text-primary-theme">Buyer Documents</h4>
+                    <span id="sold-buyer-role-tag" class="text-[11px] font-semibold accent-text">Buyer</span>
+                  </div>
+
+                  <div class="space-y-1.5">
+                    <label for="sold-buyer-doc-input" class="block text-xs font-semibold text-primary-theme">1. Buyer Document (ID / Signed Agreement)</label>
+                    <input id="sold-buyer-doc-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-2 text-xs" />
+                    <div id="sold-buyer-doc-preview" class="text-[11px] text-muted-theme">Upload buyer Aadhaar/PAN or signed sale agreement</div>
+                  </div>
+
+                  <div class="space-y-1.5">
+                    <label for="sold-buyer-payment-input" class="block text-xs font-semibold text-primary-theme">2. Buyer Payment Proof (UTR / Receipt)</label>
+                    <input id="sold-buyer-payment-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-2 text-xs" />
+                    <div id="sold-buyer-payment-preview" class="text-[11px] text-muted-theme">Upload RTGS/NEFT/UPI/cheque payment proof</div>
+                  </div>
+
+                  <div>
+                    <label for="sold-buyer-notes-input" class="block text-xs font-semibold text-secondary-theme mb-1">Buyer Notes (Optional)</label>
+                    <textarea id="sold-buyer-notes-input" rows="2" maxlength="300" placeholder="e.g., UTR ref verified, agreement signed." class="input-field w-full rounded-xl px-3 py-2 text-xs"></textarea>
+                  </div>
+                </div>
+              </div>
+
+              <div class="pt-4 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
+                <button type="button" data-closing-prev="1" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer min-h-[44px]">
+                  ← Previous
+                </button>
+                <button type="button" data-closing-next="3" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
+                  Next: Review &amp; Confirm →
+                </button>
+              </div>
+            </div>
+
+            <!-- Closing Page 3: Review & Confirm Book / Sold -->
+            <div data-closing-page="3" class="hidden surface-card rounded-2xl p-6 sm:p-8 space-y-5">
+              <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
+                <div>
+                  <p class="text-xs font-semibold text-muted-theme">Page 3 of 3</p>
+                  <h3 class="font-display text-xl font-semibold text-primary-theme">Review &amp; Confirm Booking / Sale</h3>
+                </div>
+                <span id="closing-resulting-status-tag" class="text-xs font-semibold accent-text">Auto Status: Booked</span>
+              </div>
+
+              <div id="closing-review-summary" class="space-y-4">
+                <!-- Populated dynamically with deal info, 4 document statuses & resulting property status -->
+              </div>
+
+              <p id="sold-docs-info-note" class="text-xs text-muted-theme">
+                Both buyer and seller documents &amp; payment proofs are stored privately and shared only between the buyer, seller, and trust admin.
+              </p>
+
+              <div class="pt-4 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
+                <button type="button" data-closing-prev="2" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer min-h-[44px]">
+                  ← Previous
+                </button>
+                <button type="submit" id="sold-docs-submit-btn" class="btn-accent px-7 py-3 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
+                  Confirm &amp; Submit
                 </button>
               </div>
             </div>
@@ -1172,122 +1446,7 @@
       </div>
     </div>
 
-    <!-- Two-Party Property Buy / Sale Closing Modal -->
-    <div id="sold-docs-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="sold-docs-title">
-      <div class="surface-card rounded-2xl w-full max-w-3xl max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-5">
-        <div class="flex items-start justify-between gap-3 pb-3 border-b border-hairline">
-          <div class="min-w-0">
-            <p class="text-xs font-semibold text-muted-theme">Two-Party Purchase &amp; Sale Closure</p>
-            <h3 id="sold-docs-title" class="font-display text-2xl font-semibold text-primary-theme">Complete Property Buy / Sale</h3>
-            <p id="sold-docs-property-subtitle" class="text-xs text-secondary-theme mt-0.5 truncate">Both buyer and seller must upload documents and payment proof to mark this property Sold.</p>
-          </div>
-          <button type="button" id="sold-docs-close-btn" aria-label="Close closing documents modal" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs shrink-0 cursor-pointer">✕</button>
-        </div>
 
-        <!-- Two-Step Progress Strip -->
-        <div class="surface-subtle rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
-          <div class="flex flex-wrap items-center gap-2">
-            <span id="sold-seller-step-badge" class="px-2.5 py-1 rounded-lg surface-card border border-hairline font-semibold">1. Seller Docs: Pending</span>
-            <span id="sold-buyer-step-badge" class="px-2.5 py-1 rounded-lg surface-card border border-hairline font-semibold">2. Buyer Docs: Pending</span>
-          </div>
-          <span id="sold-overall-badge" class="font-semibold accent-text">Awaiting Uploads</span>
-        </div>
-
-        <form id="sold-docs-form" class="space-y-4">
-          <input type="hidden" id="sold-property-id" value="" />
-
-          <!-- Linked Buyer Selector (Seller only) -->
-          <div id="sold-buyer-select-wrap" class="hidden surface-subtle rounded-xl p-3.5 space-y-2">
-            <label for="sold-buyer-select" class="block text-xs font-semibold text-primary-theme">Select Buyer from Property Requests</label>
-            <select id="sold-buyer-select" class="input-field w-full rounded-xl px-3 py-2 text-xs">
-              <option value="">-- Choose buyer request --</option>
-            </select>
-            <p id="sold-buyer-select-hint" class="text-[11px] text-muted-theme">
-              Selecting a buyer links them to this closing so they can upload their buyer document &amp; payment proof.
-            </p>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label for="sold-buyer-name" class="block text-xs font-semibold text-secondary-theme mb-1">Buyer Name</label>
-              <input id="sold-buyer-name" type="text" maxlength="80" placeholder="Buyer full name" class="input-field w-full rounded-xl px-3 py-2 text-xs" />
-            </div>
-            <div>
-              <label for="sold-amount-input" class="block text-xs font-semibold text-secondary-theme mb-1">Final Amount (₹)</label>
-              <input id="sold-amount-input" type="number" required min="1" max="1000000000" placeholder="8500000" class="input-field w-full rounded-xl px-3 py-2 text-xs tabular-nums" />
-            </div>
-            <div>
-              <label for="sold-date-input" class="block text-xs font-semibold text-secondary-theme mb-1">Closing Date</label>
-              <input id="sold-date-input" type="date" required class="input-field w-full rounded-xl px-3 py-2 text-xs" />
-            </div>
-          </div>
-
-          <!-- Two Side-by-Side Upload Panels -->
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <!-- Seller Upload Panel -->
-            <div id="sold-seller-section" class="surface-subtle rounded-2xl p-4 space-y-3 border border-hairline">
-              <div class="flex items-center justify-between gap-2">
-                <h4 class="font-display text-base font-semibold text-primary-theme">Seller Uploads</h4>
-                <span id="sold-seller-role-tag" class="text-[11px] font-semibold accent-text">Owner</span>
-              </div>
-
-              <div class="space-y-1.5">
-                <label for="sold-property-doc-input" class="block text-xs font-semibold text-primary-theme">1. Property / Sale Deed Document</label>
-                <input id="sold-property-doc-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-1.5 text-[11px]" />
-                <div id="sold-property-doc-preview" class="text-[11px] text-muted-theme">Upload registry, sale deed, or allotment copy</div>
-              </div>
-
-              <div class="space-y-1.5">
-                <label for="sold-payment-doc-input" class="block text-xs font-semibold text-primary-theme">2. Seller Payment Receipt</label>
-                <input id="sold-payment-doc-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-1.5 text-[11px]" />
-                <div id="sold-payment-doc-preview" class="text-[11px] text-muted-theme">Upload payment acknowledgment or bank credit proof</div>
-              </div>
-
-              <div>
-                <label for="sold-notes-input" class="block text-xs font-semibold text-secondary-theme mb-1">Seller Notes (Optional)</label>
-                <textarea id="sold-notes-input" rows="2" maxlength="300" placeholder="e.g., Registry signed, payment received." class="input-field w-full rounded-xl px-3 py-2 text-xs"></textarea>
-              </div>
-            </div>
-
-            <!-- Buyer Upload Panel -->
-            <div id="sold-buyer-section" class="surface-subtle rounded-2xl p-4 space-y-3 border border-hairline">
-              <div class="flex items-center justify-between gap-2">
-                <h4 class="font-display text-base font-semibold text-primary-theme">Buyer Uploads</h4>
-                <span id="sold-buyer-role-tag" class="text-[11px] font-semibold accent-text">Buyer</span>
-              </div>
-
-              <div class="space-y-1.5">
-                <label for="sold-buyer-doc-input" class="block text-xs font-semibold text-primary-theme">1. Buyer Document (ID / Signed Agreement)</label>
-                <input id="sold-buyer-doc-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-1.5 text-[11px]" />
-                <div id="sold-buyer-doc-preview" class="text-[11px] text-muted-theme">Upload buyer Aadhaar/PAN or signed sale agreement</div>
-              </div>
-
-              <div class="space-y-1.5">
-                <label for="sold-buyer-payment-input" class="block text-xs font-semibold text-primary-theme">2. Buyer Payment Proof (UTR / Receipt)</label>
-                <input id="sold-buyer-payment-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-1.5 text-[11px]" />
-                <div id="sold-buyer-payment-preview" class="text-[11px] text-muted-theme">Upload RTGS/NEFT/UPI/cheque payment proof</div>
-              </div>
-
-              <div>
-                <label for="sold-buyer-notes-input" class="block text-xs font-semibold text-secondary-theme mb-1">Buyer Notes (Optional)</label>
-                <textarea id="sold-buyer-notes-input" rows="2" maxlength="300" placeholder="e.g., UTR ref verified, agreement signed." class="input-field w-full rounded-xl px-3 py-2 text-xs"></textarea>
-              </div>
-            </div>
-          </div>
-
-          <p id="sold-docs-info-note" class="text-[11px] text-muted-theme">
-            Both buyer and seller documents &amp; payment proofs are stored privately and shared only between the buyer, seller, and trust admin. Property marks Sold automatically once both sides complete their upload.
-          </p>
-
-          <div class="pt-2 flex items-center justify-end gap-2.5">
-            <button type="button" id="sold-docs-cancel-btn" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">Close</button>
-            <button type="submit" id="sold-docs-submit-btn" class="btn-accent px-5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
-              Upload &amp; Save
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
 
     <!-- In-App Notifications & Admin Messages Drawer -->
     <div id="notifications-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex justify-end" role="dialog" aria-modal="true" aria-labelledby="notifications-modal-title">
@@ -1562,6 +1721,42 @@
         <button type="button" id="install-guide-done-btn" class="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer">
           Got It
         </button>
+      </div>
+    </div>
+
+    <!-- Property Comments & Questions Popup Modal -->
+    <div id="comments-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="comments-modal-title">
+      <div class="surface-card rounded-t-2xl sm:rounded-2xl w-full sm:max-w-xl max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden">
+        <div class="px-5 py-4 border-b border-hairline flex items-start justify-between gap-3 shrink-0">
+          <div class="min-w-0">
+            <p id="comments-modal-property-title" class="text-xs font-medium text-muted-theme truncate">Property Discussion</p>
+            <h3 id="comments-modal-title" class="font-display text-xl font-semibold text-primary-theme">
+              Comments &amp; Questions (<span id="comments-modal-count" class="tabular-nums">0</span>)
+            </h3>
+          </div>
+          <button type="button" id="comments-modal-close-btn" aria-label="Close comments" class="btn-outline w-10 h-10 rounded-full flex items-center justify-center text-sm shrink-0 cursor-pointer">✕</button>
+        </div>
+
+        <div id="comments-modal-list" class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3">
+          <!-- Populated dynamically by renderPropertyCommentsSection() -->
+        </div>
+
+        <form id="comments-modal-form" class="p-4 sm:p-5 border-t border-hairline surface-subtle space-y-2.5 shrink-0">
+          <label for="comments-modal-input" class="sr-only">Write a comment</label>
+          <textarea
+            id="comments-modal-input"
+            rows="2"
+            maxlength="600"
+            placeholder="Write a comment or ask the host a question..."
+            class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm resize-none"
+          ></textarea>
+          <div class="flex items-center justify-between gap-3">
+            <span id="comments-modal-char-count" class="text-[11px] text-muted-theme tabular-nums">0 / 600</span>
+            <button type="submit" id="comments-modal-submit-btn" class="btn-accent px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[40px]">
+              Post Comment
+            </button>
+          </div>
+        </form>
       </div>
     </div>
 

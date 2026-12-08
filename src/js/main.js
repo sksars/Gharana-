@@ -80,6 +80,8 @@ function safeScrollToTop() {
   }
 }
 
+let isRestoringHistory = false;
+
 const state = {
   user: null,
   authReady: false,
@@ -135,6 +137,10 @@ const state = {
   detailReturnView: 'explore',
   ownerProfileReturnView: 'property-detail',
   settingsReturnView: 'explore',
+  editorStep: 1,
+  closingStep: 1,
+  activeModal: '',
+  historyDepth: 0,
   currentDetailProperty: null,
   viewedOwner: null,
   publicProfileSyncedUid: null,
@@ -302,6 +308,81 @@ function requireVerifiedUser(actionText = 'continue') {
   return true;
 }
 
+function isUserDocumentVerified() {
+  return Boolean(
+    state.user &&
+    state.user.emailVerified &&
+    state.profile?.verificationStatus === 'verified'
+  );
+}
+
+function getVerificationGateDetails(actionText = 'buy or sell properties') {
+  const vStatus = state.profile?.verificationStatus || 'unverified';
+  if (!state.user) {
+    return {
+      status: 'guest',
+      title: 'Sign in & Verify to Continue',
+      description: `Only document-verified Gharana members can ${actionText}. Sign in and verify your ID or property deed first.`,
+      ctaLabel: 'Sign In to Continue',
+      action: 'signin'
+    };
+  }
+  if (!state.user.emailVerified) {
+    return {
+      status: 'email_unverified',
+      title: 'Verify Your Email Address First',
+      description: `Check your inbox for the verification link, then click "I've Verified — Refresh" before submitting identity documents to ${actionText}.`,
+      ctaLabel: 'Check Email Banner',
+      action: 'email'
+    };
+  }
+  if (vStatus === 'pending') {
+    return {
+      status: 'pending',
+      title: 'Document Verification Under Review',
+      description: `Your ID/deed has been submitted and is waiting for admin approval. Buying and selling unlock automatically once verified.`,
+      ctaLabel: 'View Verification Status',
+      action: 'verify'
+    };
+  }
+  if (vStatus === 'rejected') {
+    const note = state.verificationRequest?.reviewNote ? ` Note: ${state.verificationRequest.reviewNote}` : '';
+    return {
+      status: 'rejected',
+      title: 'Verification Document Needs Re-Submission',
+      description: `Your document was not approved.${note} Please upload a clear Aadhaar, PAN, Passport, or Property Deed to ${actionText}.`,
+      ctaLabel: 'Re-Submit Document',
+      action: 'verify'
+    };
+  }
+  return {
+    status: 'unverified',
+    title: 'Document Verification Required',
+    description: `Only document-verified users can ${actionText} on Gharana. Submit your Aadhaar, PAN, Passport, Driving License, or Property Deed in Verify.`,
+    ctaLabel: 'Verify Account Now →',
+    action: 'verify'
+  };
+}
+
+function requireDocumentVerifiedUser(actionText = 'buy or sell properties', navigateToVerify = false) {
+  if (!requireVerifiedUser(actionText)) return false;
+  if (isUserDocumentVerified()) return true;
+
+  const info = getVerificationGateDetails(actionText);
+  if (info.status === 'pending') {
+    showToast('Your verification document is pending admin approval. Verified users only can buy or sell.', 'error');
+  } else if (info.status === 'rejected') {
+    showToast('Your verification was rejected. Please re-submit your document in Verify to buy or sell.', 'error');
+  } else {
+    showToast(`Document verification required to ${actionText}. Please verify your account first.`, 'error');
+  }
+
+  if (navigateToVerify) {
+    switchView('verify');
+  }
+  return false;
+}
+
 function updateEmailVerifyBanner() {
   const banner = document.getElementById('email-verify-banner');
   if (!banner) return;
@@ -463,10 +544,166 @@ function updateSettingsPageControls() {
   });
 }
 
-// ---------- Navigation & Views ----------
+// ---------- Navigation, Views & Phone Back-Button History ----------
 
-function switchView(viewName) {
+function buildHistorySnapshot(override = {}) {
+  return {
+    app: 'gharana',
+    view: state.activeView || 'explore',
+    detailId: state.activeView === 'property-detail' ? state.currentDetailProperty?.id || '' : '',
+    editorStep: state.editorStep || 1,
+    closingStep: state.closingStep || 1,
+    modal: state.activeModal || '',
+    ...override
+  };
+}
+
+function pushAppHistory(override = {}) {
+  if (isRestoringHistory || typeof window === 'undefined' || !window.history?.pushState) return;
+  try {
+    const snap = buildHistorySnapshot(override);
+    state.historyDepth += 1;
+    window.history.pushState(snap, '', window.location.pathname + window.location.search + (window.location.hash || ''));
+  } catch (_) {}
+}
+
+function replaceAppHistory(override = {}) {
+  if (typeof window === 'undefined' || !window.history?.replaceState) return;
+  try {
+    const snap = buildHistorySnapshot(override);
+    window.history.replaceState(snap, '', window.location.pathname + window.location.search + (window.location.hash || ''));
+  } catch (_) {}
+}
+
+function goBackInApp(fallbackView = 'explore') {
+  if (state.historyDepth > 0 && typeof window !== 'undefined' && window.history?.back) {
+    window.history.back();
+    return;
+  }
+  switchView(fallbackView, { pushHistory: false });
+}
+
+function hideModalDomById(modalId) {
+  if (!modalId) return;
+  if (modalId === 'comments-modal') {
+    document.getElementById('comments-modal')?.classList.add('hidden');
+    state.editingCommentId = null;
+    state.deletingCommentId = null;
+  } else if (modalId === 'photo-resize-modal') {
+    state.photoResizeSession = null;
+    document.getElementById('photo-resize-modal')?.classList.add('hidden');
+  } else if (modalId === 'notifications-modal') {
+    document.getElementById('notifications-modal')?.classList.add('hidden');
+  } else if (modalId === 'auth-modal') {
+    document.getElementById('auth-modal')?.classList.add('hidden');
+  } else if (modalId === 'admin-lock-modal') {
+    state.adminLockState.isDrawing = false;
+    state.adminLockState.selectedDots = [];
+    state.adminLockState.pointerPos = null;
+    document.getElementById('admin-lock-modal')?.classList.add('hidden');
+  } else if (modalId === 'admin-doc-viewer-modal') {
+    const imgEl = document.getElementById('admin-doc-viewer-img');
+    if (imgEl) imgEl.src = '';
+    document.getElementById('admin-doc-viewer-modal')?.classList.add('hidden');
+  } else if (modalId === 'admin-message-modal') {
+    document.getElementById('admin-message-modal')?.classList.add('hidden');
+  } else if (modalId === 'install-guide-modal') {
+    document.getElementById('install-guide-modal')?.classList.add('hidden');
+  }
+  if (state.activeModal === modalId) {
+    state.activeModal = '';
+  }
+}
+
+function hideAllOverlayModalsDom() {
+  [
+    'comments-modal',
+    'photo-resize-modal',
+    'notifications-modal',
+    'auth-modal',
+    'admin-lock-modal',
+    'admin-doc-viewer-modal',
+    'admin-message-modal',
+    'install-guide-modal'
+  ].forEach(hideModalDomById);
+  state.activeModal = '';
+}
+
+function openOverlayModalHistory(modalId) {
+  if (!modalId) return;
+  if (state.activeModal === modalId) return;
+  const hadOtherModal = Boolean(state.activeModal);
+  if (hadOtherModal) {
+    hideModalDomById(state.activeModal);
+  }
+  state.activeModal = modalId;
+  if (hadOtherModal) {
+    replaceAppHistory({ modal: modalId });
+  } else {
+    pushAppHistory({ modal: modalId });
+  }
+}
+
+function dismissOverlayModal(modalId, silent = false) {
+  if (!modalId) return;
+  if (!silent && !isRestoringHistory && state.activeModal === modalId && window.history.state?.modal === modalId && state.historyDepth > 0) {
+    window.history.back();
+    return;
+  }
+  hideModalDomById(modalId);
+  if (silent && window.history.state?.modal === modalId) {
+    replaceAppHistory({ modal: '' });
+  }
+}
+
+function handleAppPopState(event) {
+  const target = event?.state && event.state.app === 'gharana' ? event.state : { view: 'explore', detailId: '', editorStep: 1, closingStep: 1, modal: '' };
+  isRestoringHistory = true;
+  if (state.historyDepth > 0) state.historyDepth -= 1;
+
+  try {
+    const targetModal = target.modal || '';
+    if (state.activeModal && state.activeModal !== targetModal) {
+      hideModalDomById(state.activeModal);
+    }
+
+    const targetView = target.view || 'explore';
+
+    if (targetView === 'property-detail' && target.detailId && state.currentDetailProperty?.id !== target.detailId) {
+      openPropertyDetail(target.detailId, state.detailReturnView || 'explore', false).finally(() => {
+        isRestoringHistory = false;
+      });
+      return;
+    }
+
+    if (targetView === 'property-editor') {
+      state.editorStep = Math.min(4, Math.max(1, Number(target.editorStep) || 1));
+    }
+    if (targetView === 'property-closing') {
+      state.closingStep = Math.min(3, Math.max(1, Number(target.closingStep) || 1));
+    }
+
+    if (state.activeView !== targetView) {
+      switchView(targetView, { pushHistory: false });
+    } else if (targetView === 'property-editor') {
+      renderEditorStepUI();
+    } else if (targetView === 'property-closing') {
+      renderClosingStepUI();
+    }
+  } finally {
+    isRestoringHistory = false;
+  }
+}
+
+function switchView(viewName, options = {}) {
+  const { pushHistory = true, replaceHistory = false } = options;
   const prevView = state.activeView;
+  const hadActiveModal = Boolean(state.activeModal);
+
+  if (hadActiveModal) {
+    hideAllOverlayModalsDom();
+  }
+
   if (
     viewName === 'settings' &&
     !['settings', 'verify', 'privacy-policy', 'terms'].includes(prevView)
@@ -475,6 +712,7 @@ function switchView(viewName) {
   }
   state.activeView = viewName;
   if (viewName !== 'property-detail') {
+    hideModalDomById('comments-modal');
     detachPropertyCommentsListener();
   }
 
@@ -493,6 +731,21 @@ function switchView(viewName) {
       el.classList.toggle('text-muted-theme', !isActive);
     }
   });
+
+  if (viewName === 'property-editor') {
+    renderEditorStepUI();
+  } else if (viewName === 'property-closing') {
+    renderClosingStepUI();
+  }
+
+  if (!isRestoringHistory) {
+    const nextSnap = buildHistorySnapshot({ modal: '' });
+    if (replaceHistory || hadActiveModal) {
+      replaceAppHistory(nextSnap);
+    } else if (pushHistory && (prevView !== viewName || viewName === 'property-detail')) {
+      pushAppHistory(nextSnap);
+    }
+  }
 
   safeScrollToTop();
   renderAllViews();
@@ -1344,17 +1597,48 @@ function renderMyListingsView() {
     return;
   }
 
+  const unverifiedSellNoticeHtml = !isUserDocumentVerified()
+    ? (() => {
+        const gateInfo = getVerificationGateDetails('publish or sell properties');
+        return `
+          <div class="surface-card rounded-2xl p-4 sm:p-5 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-[var(--border-strong)]">
+            <div class="min-w-0">
+              <p class="text-sm font-semibold text-primary-theme">${escapeHtml(gateInfo.title)}</p>
+              <p class="text-xs text-secondary-theme mt-0.5">${escapeHtml(gateInfo.description)}</p>
+            </div>
+            <button type="button" id="mylist-verify-now-btn" class="btn-accent px-4 py-2 rounded-xl text-xs font-semibold shrink-0 cursor-pointer min-h-[40px]">
+              ${escapeHtml(gateInfo.ctaLabel)}
+            </button>
+          </div>
+        `;
+      })()
+    : '';
+
   if (state.myListings.length === 0) {
     container.innerHTML = `
+      ${unverifiedSellNoticeHtml}
       <div class="surface-card rounded-2xl p-10 text-center max-w-xl mx-auto">
         <h3 class="font-display text-2xl font-semibold text-primary-theme mb-2">No property listed yet</h3>
-        <p class="text-sm text-secondary-theme mb-6">You don't have any active listings. Upload your first property with up to 5 photos.</p>
+        <p class="text-sm text-secondary-theme mb-6">
+          ${
+            isUserDocumentVerified()
+              ? "You don't have any active listings. Upload your first property with up to 5 photos."
+              : 'Verify your identity or ownership document first to publish and sell properties on Gharana.'
+          }
+        </p>
         <button type="button" id="mylist-empty-post-btn" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
-          + Upload Property
+          ${isUserDocumentVerified() ? '+ Upload Property' : 'Verify Account to Sell →'}
         </button>
       </div>
     `;
-    document.getElementById('mylist-empty-post-btn')?.addEventListener('click', () => openPropertyEditorPage(null, 'my-listings'));
+    document.getElementById('mylist-verify-now-btn')?.addEventListener('click', () => switchView('verify'));
+    document.getElementById('mylist-empty-post-btn')?.addEventListener('click', () => {
+      if (isUserDocumentVerified()) {
+        openPropertyEditorPage(null, 'my-listings');
+      } else {
+        switchView('verify');
+      }
+    });
     return;
   }
 
@@ -1370,6 +1654,7 @@ function renderMyListingsView() {
   });
 
   container.innerHTML = `
+    ${unverifiedSellNoticeHtml}
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
       ${visibleListings
         .map((item) => {
@@ -1404,37 +1689,45 @@ function renderMyListingsView() {
               </div>
 
               <div class="pt-2.5 border-t border-hairline flex items-center justify-between gap-2 flex-wrap">
-                <select id="status-${escapeHtml(item.id)}" aria-label="Availability status" data-action="change-status" data-id="${escapeHtml(item.id)}" class="input-field rounded-lg px-2 py-1 text-[11px] font-medium">
-                  <option value="Available" ${item.status === 'Available' ? 'selected' : ''}>Available</option>
-                  <option value="Booked" ${item.status === 'Booked' ? 'selected' : ''}>Booked</option>
-                  <option value="Sold" ${item.status === 'Sold' ? 'selected' : ''}>Sold</option>
-                </select>
+                <span class="text-[11px] font-semibold" style="color: ${
+                  item.status === 'Sold'
+                    ? item.saleVerified
+                      ? 'var(--status-verified)'
+                      : 'var(--status-pending)'
+                    : item.status === 'Booked'
+                      ? 'var(--accent-primary)'
+                      : 'var(--text-secondary)'
+                };">
+                  ${
+                    item.status === 'Sold'
+                      ? item.saleVerified
+                        ? 'Sold · Docs Verified ✓'
+                        : 'Sold · Docs Uploaded'
+                      : item.status === 'Booked'
+                        ? 'Booked · Docs Uploaded'
+                        : 'Available · Auto'
+                  }
+                </span>
 
                 <div class="flex items-center gap-1.5 flex-wrap">
-                  ${
-                    item.status === 'Sold' || item.status === 'Booked'
-                      ? `
-                        <button type="button" data-action="open-sold-docs" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1 rounded-lg text-[11px] font-semibold accent-text cursor-pointer">
-                          ${item.status === 'Sold' ? 'Sale Docs' : 'Closing Docs'}
-                        </button>
-                      `
-                      : ''
-                  }
-                  <button type="button" data-action="edit-listing" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer">
+                  <button type="button" data-action="open-sold-docs" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1.5 rounded-lg text-[11px] font-semibold accent-text cursor-pointer min-h-[34px]">
+                    ${item.status === 'Sold' ? 'Sale Docs' : item.status === 'Booked' ? 'Closing Docs' : 'Book / Close Sale'}
+                  </button>
+                  <button type="button" data-action="edit-listing" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
                     Edit
                   </button>
                   ${
                     isPendingDelete
                       ? `
-                        <button type="button" data-action="confirm-delete" data-id="${escapeHtml(item.id)}" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white cursor-pointer" style="background-color: var(--status-danger);">
+                        <button type="button" data-action="confirm-delete" data-id="${escapeHtml(item.id)}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-white cursor-pointer min-h-[34px]" style="background-color: var(--status-danger);">
                           Confirm
                         </button>
-                        <button type="button" data-action="cancel-delete" class="btn-outline px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer">
+                        <button type="button" data-action="cancel-delete" class="btn-outline px-2 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
                           Cancel
                         </button>
                       `
                       : `
-                        <button type="button" data-action="ask-delete" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer" style="color: var(--status-danger);">
+                        <button type="button" data-action="ask-delete" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]" style="color: var(--status-danger);">
                           Delete
                         </button>
                       `
@@ -1448,6 +1741,7 @@ function renderMyListingsView() {
       ${footerHtml}
     </div>
   `;
+  document.getElementById('mylist-verify-now-btn')?.addEventListener('click', () => switchView('verify'));
   document.getElementById('mylist-load-more-btn')?.addEventListener('click', loadMoreMyListings);
 }
 
@@ -1521,8 +1815,9 @@ function renderVerifyView() {
 
         <div class="surface-subtle rounded-2xl p-5 text-xs text-secondary-theme space-y-2">
           <p class="font-semibold text-primary-theme">Why verify your document?</p>
-          <p>1. Your submitted document is stored privately and only visible to you and the trust desk.</p>
-          <p>2. Verified owners gain the Document Verified trust label on every property card.</p>
+          <p>1. Only Document-Verified users can buy properties, send purchase/visit requests, or list &amp; sell properties on Gharana.</p>
+          <p>2. Your submitted document is stored privately and only visible to you and the admin trust desk.</p>
+          <p>3. Verified members display the Document Verified trust label on every profile and property card.</p>
         </div>
       </div>
 
@@ -2124,9 +2419,26 @@ function renderRequestsView() {
   const rows = (isIncoming ? state.incomingRequests : state.outgoingRequests).filter(
     (r) => !state.deletedPropertyIds.has(r.propertyId)
   );
+  const verifyBannerHtml = !isUserDocumentVerified()
+    ? (() => {
+        const gateInfo = getVerificationGateDetails('buy, sell, or complete property closing');
+        return `
+          <div class="surface-card rounded-2xl p-4 sm:p-5 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-[var(--border-strong)]">
+            <div class="min-w-0">
+              <p class="text-sm font-semibold text-primary-theme">${escapeHtml(gateInfo.title)}</p>
+              <p class="text-xs text-secondary-theme mt-0.5">${escapeHtml(gateInfo.description)}</p>
+            </div>
+            <button type="button" id="requests-verify-now-btn" class="btn-accent px-4 py-2 rounded-xl text-xs font-semibold shrink-0 cursor-pointer min-h-[40px]">
+              ${escapeHtml(gateInfo.ctaLabel)}
+            </button>
+          </div>
+        `;
+      })()
+    : '';
 
   if (rows.length === 0) {
     container.innerHTML = `
+      ${verifyBannerHtml}
       <div class="surface-card rounded-2xl p-10 text-center max-w-xl mx-auto">
         <h3 class="font-display text-2xl font-semibold text-primary-theme mb-2">
           ${isIncoming ? 'No incoming requests yet' : 'No outgoing requests yet'}
@@ -2143,6 +2455,7 @@ function renderRequestsView() {
         </button>
       </div>
     `;
+    document.getElementById('requests-verify-now-btn')?.addEventListener('click', () => switchView('verify'));
     container.querySelectorAll('[data-nav]').forEach((btn) => {
       btn.addEventListener('click', () => switchView(btn.getAttribute('data-nav')));
     });
@@ -2150,6 +2463,7 @@ function renderRequestsView() {
   }
 
   container.innerHTML = `
+    ${verifyBannerHtml}
     <div class="space-y-4">
       ${rows
         .map((req) => {
@@ -2357,6 +2671,7 @@ function renderRequestsView() {
         .join('')}
     </div>
   `;
+  document.getElementById('requests-verify-now-btn')?.addEventListener('click', () => switchView('verify'));
 }
 
 function renderAdminReviewSectionHtml() {
@@ -2410,13 +2725,40 @@ function renderPropertyEditorGate() {
   const form = document.getElementById('property-form');
   if (!gate || !form) return;
 
-  if (!state.user) {
-    gate.classList.remove('hidden');
-    form.classList.add('hidden');
-  } else {
+  if (isUserDocumentVerified()) {
     gate.classList.add('hidden');
     form.classList.remove('hidden');
+    return;
   }
+
+  const info = getVerificationGateDetails('list or sell a property');
+  gate.innerHTML = `
+    <h3 class="font-display text-2xl font-semibold text-primary-theme mb-2">${escapeHtml(info.title)}</h3>
+    <p class="text-sm text-secondary-theme mb-6">${escapeHtml(info.description)}</p>
+    <div class="flex flex-wrap items-center justify-center gap-3">
+      <button type="button" id="editor-gate-action-btn" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
+        ${escapeHtml(info.ctaLabel)}
+      </button>
+      <button type="button" id="editor-gate-explore-btn" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
+        Back to Explore
+      </button>
+    </div>
+  `;
+  gate.classList.remove('hidden');
+  form.classList.add('hidden');
+
+  document.getElementById('editor-gate-action-btn')?.addEventListener('click', () => {
+    if (info.action === 'signin') {
+      handleSignInClick();
+    } else if (info.action === 'email') {
+      updateEmailVerifyBanner();
+      safeScrollToTop();
+      showToast('Please verify your email via the top banner first.', 'error');
+    } else {
+      switchView('verify');
+    }
+  });
+  document.getElementById('editor-gate-explore-btn')?.addEventListener('click', () => switchView('explore'));
 }
 
 function renderOwnerProfileView() {
@@ -2835,15 +3177,26 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
       : ['./src/assets/images/listing_city_apartment_1796656292130.jpg'];
   const isSaved = state.savedMap.has(item.id);
   const isOwnerSelf = Boolean(state.user && item.ownerId && state.user.uid === item.ownerId);
+
   const amenitiesHtml =
     item.amenities && item.amenities.length > 0
-      ? item.amenities
-          .map(
-            (a) =>
-              `<span class="px-3 py-1.5 rounded-lg surface-subtle text-xs font-medium text-secondary-theme">${escapeHtml(a)}</span>`
-          )
-          .join('')
-      : `<span class="text-xs text-muted-theme">Standard amenities included</span>`;
+      ? `
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">
+          ${item.amenities
+            .map(
+              (a) => `
+              <div class="flex items-center gap-2.5 text-sm text-secondary-theme">
+                <svg class="w-4 h-4 shrink-0 accent-text" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                  <path d="m5 12 5 5L20 7" />
+                </svg>
+                <span class="truncate">${escapeHtml(a)}</span>
+              </div>
+            `
+            )
+            .join('')}
+        </div>
+      `
+      : `<p class="text-sm text-muted-theme">Standard residential amenities included.</p>`;
 
   const hostName = ownerPublicProfile?.displayName || item.ownerName || 'Property Host';
   const hostVerified =
@@ -2859,119 +3212,161 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
     ? `<img src="${escapeHtml(ownerPublicProfile.avatarBase64)}" alt="${escapeHtml(hostName)}" class="w-12 h-12 rounded-full object-cover shrink-0 border border-hairline" />`
     : `<div class="w-12 h-12 rounded-full accent-soft-bg flex items-center justify-center font-display text-base font-semibold shrink-0 border border-hairline">${escapeHtml(getInitials(hostName))}</div>`;
 
+  const areaNum = Number(item.areaSqFt) || 0;
+  const priceNum = Number(item.price) || 0;
+  const priceSubNote =
+    item.listingType === 'Sale' && areaNum > 0 && priceNum > 0
+      ? `₹${Math.round(priceNum / areaNum).toLocaleString('en-IN')} / sq.ft`
+      : item.listingType === 'PG'
+        ? 'Per bed / month'
+        : 'Monthly rent';
+
+  const latestComment = state.propertyComments[0];
+  const commentsPreviewText = !state.commentsLoaded
+    ? 'Loading comments...'
+    : state.propertyComments.length === 0
+      ? 'No comments yet. Ask the host a question or share your thoughts.'
+      : `${latestComment.authorName}: ${String(latestComment.text || '').slice(0, 95)}${String(latestComment.text || '').length > 95 ? '...' : ''}`;
+
   body.innerHTML = `
-    <div class="space-y-6">
-      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-hairline">
-        <div>
-          <p class="text-xs text-muted-theme mb-1">
+    <div class="space-y-7">
+      <!-- Title & Price Header -->
+      <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 border-b border-hairline">
+        <div class="min-w-0 max-w-3xl">
+          <p class="text-xs font-medium text-muted-theme mb-1.5">
             ${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)} &middot; ${escapeHtml(item.status || 'Available')}${
               item.status === 'Sold' && item.saleVerified
                 ? ` &middot; <span class="font-semibold" style="color: var(--status-verified);">Sale Verified ✓</span>`
                 : ''
             }
           </p>
-          <h2 class="font-display text-2xl sm:text-4xl font-semibold text-primary-theme">${escapeHtml(item.title)}</h2>
-          <p class="text-sm text-secondary-theme mt-1">${escapeHtml(item.locality)}, ${escapeHtml(item.city)}</p>
+          <h2 class="font-display text-2xl sm:text-4xl font-semibold text-primary-theme leading-tight">${escapeHtml(item.title)}</h2>
+          <p class="text-sm text-secondary-theme mt-1.5">${escapeHtml(item.locality)}, ${escapeHtml(item.city)}</p>
         </div>
-        <div class="sm:text-right shrink-0">
-          <p class="text-xs text-muted-theme">Price</p>
-          <p class="font-display text-2xl sm:text-3xl font-bold text-primary-theme tabular-nums">${escapeHtml(formatINR(item.price, item.listingType))}</p>
+
+        <div class="md:text-right shrink-0">
+          <p class="text-xs text-muted-theme">${escapeHtml(priceSubNote)}</p>
+          <p class="font-display text-2xl sm:text-4xl font-bold text-primary-theme tabular-nums">${escapeHtml(formatINR(item.price, item.listingType))}</p>
         </div>
       </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-7">
-        <!-- Left: Gallery, Specs, Description & Amenities -->
-        <div class="lg:col-span-8 space-y-6">
-          <div>
-            <div class="aspect-[16/9] rounded-2xl overflow-hidden surface-subtle">
-              <img id="detail-main-photo" src="${escapeHtml(photos[0])}" alt="${escapeHtml(item.title)}" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
-            </div>
-            ${
-              photos.length > 1
-                ? `
-                  <div class="mt-3 grid grid-cols-5 gap-2.5">
-                    ${photos
-                      .map(
-                        (src, idx) => `
-                        <button type="button" data-gallery-src="${escapeHtml(src)}" class="detail-thumb-btn aspect-[4/3] rounded-xl overflow-hidden border-2 cursor-pointer ${idx === 0 ? 'border-[var(--accent-primary)]' : 'border-transparent'}">
-                          <img src="${escapeHtml(src)}" alt="Photo ${idx + 1}" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
-                        </button>
-                      `
-                      )
-                      .join('')}
-                  </div>
-                `
-                : ''
-            }
-          </div>
+      <!-- Showcase Photo Gallery -->
+      <div class="space-y-3">
+        <div class="relative aspect-[16/10] sm:aspect-[16/9] max-h-[500px] w-full rounded-2xl overflow-hidden surface-subtle border border-hairline">
+          <img
+            id="detail-main-photo"
+            src="${escapeHtml(photos[0])}"
+            alt="${escapeHtml(item.title)}"
+            referrerPolicy="no-referrer"
+            class="w-full h-full object-cover transition-opacity duration-200"
+            onerror="this.style.opacity='0'"
+          />
+          <div class="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/65 via-black/20 to-transparent"></div>
 
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div class="surface-card rounded-xl p-4">
-              <span class="block text-xs text-muted-theme">Price</span>
-              <span class="text-base font-bold text-primary-theme tabular-nums">${escapeHtml(formatINR(item.price, item.listingType))}</span>
-            </div>
-            <div class="surface-card rounded-xl p-4">
-              <span class="block text-xs text-muted-theme">Bedrooms</span>
-              <span class="text-base font-bold text-primary-theme tabular-nums">${Number(item.bedrooms)} BHK</span>
-            </div>
-            <div class="surface-card rounded-xl p-4">
-              <span class="block text-xs text-muted-theme">Bathrooms</span>
-              <span class="text-base font-bold text-primary-theme tabular-nums">${Number(item.bathrooms)}</span>
-            </div>
-            <div class="surface-card rounded-xl p-4">
-              <span class="block text-xs text-muted-theme">Carpet Area</span>
-              <span class="text-base font-bold text-primary-theme tabular-nums">${Number(item.areaSqFt).toLocaleString('en-IN')} sq.ft</span>
-            </div>
-          </div>
-
-          <div class="surface-card rounded-2xl p-6 space-y-5">
-            <div>
-              <h3 class="font-display text-lg font-semibold text-primary-theme mb-2">About this home</h3>
-              <p class="text-sm text-secondary-theme leading-relaxed whitespace-pre-line">${escapeHtml(item.description)}</p>
-            </div>
-
-            <div class="pt-4 border-t border-hairline">
-              <h3 class="font-display text-lg font-semibold text-primary-theme mb-3">Amenities</h3>
-              <div class="flex flex-wrap gap-2">${amenitiesHtml}</div>
-            </div>
-          </div>
-
-          <!-- Property Comments & Questions -->
-          <div id="detail-comments-card" class="surface-card rounded-2xl p-6 space-y-5">
-            <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-hairline">
-              <div>
-                <h3 class="font-display text-lg font-semibold text-primary-theme">
-                  Comments &amp; Questions (<span id="detail-comments-count" class="tabular-nums">${state.propertyComments.length}</span>)
-                </h3>
-                <p class="text-xs text-muted-theme mt-0.5">Ask a question or leave a public comment about this property.</p>
-              </div>
-            </div>
-
-            <form id="detail-comment-form" class="space-y-2.5">
-              <label for="detail-comment-input" class="sr-only">Write a comment</label>
-              <textarea
-                id="detail-comment-input"
-                rows="2"
-                maxlength="600"
-                placeholder="${state.user ? 'Write a comment or ask the host a question...' : 'Sign in to post a comment or ask a question...'}"
-                class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm"
-              >${escapeHtml(state.commentsPropertyId === item.id ? state.commentDraft : '')}</textarea>
-              <div class="flex items-center justify-between gap-3">
-                <span id="detail-comment-char-count" class="text-[11px] text-muted-theme tabular-nums">${(state.commentsPropertyId === item.id ? state.commentDraft : '').length} / 600</span>
-                <button type="submit" id="detail-comment-submit-btn" class="btn-accent px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">
-                  Post Comment
+          ${
+            photos.length > 1
+              ? `
+                <button type="button" id="detail-photo-prev" aria-label="Previous photo" class="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center text-lg cursor-pointer transition-colors">
+                  ‹
                 </button>
-              </div>
-            </form>
+                <button type="button" id="detail-photo-next" aria-label="Next photo" class="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center text-lg cursor-pointer transition-colors">
+                  ›
+                </button>
+              `
+              : ''
+          }
 
-            <div id="detail-comments-list" class="space-y-3 pt-1"></div>
+          <div class="absolute bottom-3.5 right-4 text-xs font-semibold text-white tabular-nums">
+            <span id="detail-photo-counter">1 / ${photos.length}</span>
           </div>
         </div>
 
-        <!-- Right: Host Profile Card, Save, Visit Request -->
-        <div class="lg:col-span-4 space-y-5">
-          <div class="surface-card rounded-2xl p-5 space-y-4">
-            <p class="text-xs font-semibold text-muted-theme uppercase tracking-wide">Listed By</p>
+        ${
+          photos.length > 1
+            ? `
+              <div class="grid grid-cols-5 gap-2.5">
+                ${photos
+                  .map(
+                    (src, idx) => `
+                    <button
+                      type="button"
+                      data-gallery-idx="${idx}"
+                      data-gallery-src="${escapeHtml(src)}"
+                      class="detail-thumb-btn aspect-[4/3] rounded-xl overflow-hidden border-2 surface-subtle cursor-pointer transition-opacity ${idx === 0 ? 'border-[var(--accent-primary)] opacity-100' : 'border-transparent opacity-75 hover:opacity-100'}"
+                    >
+                      <img src="${escapeHtml(src)}" alt="Photo ${idx + 1}" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
+                    </button>
+                  `
+                  )
+                  .join('')}
+              </div>
+            `
+            : ''
+        }
+      </div>
+
+      <!-- Full-Width Key Specifications Strip -->
+      <div class="surface-card rounded-2xl grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x divide-[var(--border-hairline)] overflow-hidden">
+        <div class="p-4 sm:p-5">
+          <span class="block text-xs text-muted-theme">Bedrooms</span>
+          <span class="block text-lg font-bold text-primary-theme tabular-nums mt-0.5">${Number(item.bedrooms)} BHK</span>
+        </div>
+        <div class="p-4 sm:p-5">
+          <span class="block text-xs text-muted-theme">Bathrooms</span>
+          <span class="block text-lg font-bold text-primary-theme tabular-nums mt-0.5">${Number(item.bathrooms)} ${Number(item.bathrooms) === 1 ? 'Bath' : 'Baths'}</span>
+        </div>
+        <div class="p-4 sm:p-5">
+          <span class="block text-xs text-muted-theme">Carpet Area</span>
+          <span class="block text-lg font-bold text-primary-theme tabular-nums mt-0.5">${Number(item.areaSqFt).toLocaleString('en-IN')} sq.ft</span>
+        </div>
+        <div class="p-4 sm:p-5">
+          <span class="block text-xs text-muted-theme">Availability</span>
+          <span class="block text-lg font-bold text-primary-theme mt-0.5 truncate">${escapeHtml(item.status || 'Available')}${item.status === 'Sold' && item.saleVerified ? ' ✓' : ''}</span>
+        </div>
+      </div>
+
+      <!-- Two-Column Details & Contiguous Action Module -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
+        <!-- Left: Story, Amenities & Comments Popup Trigger -->
+        <div class="lg:col-span-7 space-y-6">
+          <div class="surface-card rounded-2xl p-6 sm:p-7 space-y-6">
+            <div>
+              <h3 class="font-display text-xl font-semibold text-primary-theme mb-2.5">About this home</h3>
+              <p class="text-[15px] text-secondary-theme leading-relaxed whitespace-pre-line">${escapeHtml(item.description)}</p>
+            </div>
+
+            <div class="pt-5 border-t border-hairline">
+              <h3 class="font-display text-xl font-semibold text-primary-theme mb-3.5">Amenities</h3>
+              ${amenitiesHtml}
+            </div>
+          </div>
+
+          <!-- Comments Popup Trigger Card -->
+          <div class="surface-card rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div class="min-w-0 space-y-1">
+              <div class="flex items-center gap-2 text-xs text-muted-theme">
+                <span class="font-semibold text-primary-theme">Public Q&amp;A</span>
+                <span aria-hidden="true">&middot;</span>
+                <span class="tabular-nums"><span id="detail-comments-summary-count">${state.propertyComments.length}</span> ${state.propertyComments.length === 1 ? 'comment' : 'comments'}</span>
+              </div>
+              <h3 class="font-display text-lg font-semibold text-primary-theme">Comments &amp; Questions</h3>
+              <p id="detail-comments-summary-preview" class="text-xs text-secondary-theme truncate">${escapeHtml(commentsPreviewText)}</p>
+            </div>
+
+            <button
+              type="button"
+              id="detail-open-comments-btn"
+              class="btn-accent px-5 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px]"
+            >
+              Open Comments
+            </button>
+          </div>
+        </div>
+
+        <!-- Right: Host Card & Contiguous Inquiry / Closing Module -->
+        <div class="lg:col-span-5 space-y-5 lg:sticky lg:top-24">
+          <div class="surface-card rounded-2xl p-5 sm:p-6 space-y-4">
+            <p class="text-xs font-medium text-muted-theme">Listed By</p>
             <div
               class="flex items-center gap-3.5 cursor-pointer group"
               data-action="open-owner-profile"
@@ -2993,16 +3388,21 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
               data-owner-id="${escapeHtml(item.ownerId || '')}"
               data-owner-name="${escapeHtml(hostName)}"
               data-owner-verified="${hostVerified ? '1' : '0'}"
-              class="btn-outline w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer"
+              class="btn-outline w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px]"
             >
-              View Profile &amp; Listings →
+              View Host Profile &amp; Listings →
             </button>
           </div>
 
-          <div class="surface-card rounded-2xl p-5 space-y-4">
-            <button type="button" id="detail-save-btn" data-id="${escapeHtml(item.id)}" class="${isSaved ? 'btn-accent' : 'btn-outline'} w-full py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
-              ${isSaved ? 'Saved to Shortlist ♥' : 'Save Property ♡'}
-            </button>
+          <div class="surface-card rounded-2xl p-5 sm:p-6 space-y-4">
+            <div class="grid grid-cols-2 gap-2.5">
+              <button type="button" id="detail-save-btn" data-id="${escapeHtml(item.id)}" class="${isSaved ? 'btn-accent' : 'btn-outline'} w-full py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[44px]">
+                ${isSaved ? 'Saved ♥' : 'Save ♡'}
+              </button>
+              <button type="button" id="detail-action-comments-btn" class="btn-outline w-full py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[44px]">
+                Comments (<span id="detail-comments-btn-count" class="tabular-nums">${state.propertyComments.length}</span>)
+              </button>
+            </div>
 
             ${(() => {
               const matchingBuyerReq =
@@ -3017,13 +3417,44 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
                   : null;
 
               if (isOwnerSelf) {
+                if (!isUserDocumentVerified()) {
+                  const sellerGate = getVerificationGateDetails('manage or close property sales');
+                  return `
+                    <div class="pt-3 border-t border-hairline space-y-2.5">
+                      <div class="surface-subtle rounded-xl p-3.5 space-y-2">
+                        <p class="text-xs font-semibold text-primary-theme">${escapeHtml(sellerGate.title)}</p>
+                        <p class="text-[11px] text-secondary-theme">${escapeHtml(sellerGate.description)}</p>
+                        <button type="button" id="detail-verify-gate-btn" class="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px]">
+                          ${escapeHtml(sellerGate.ctaLabel)}
+                        </button>
+                      </div>
+                    </div>
+                  `;
+                }
                 return `
-                  <button type="button" id="detail-seller-closing-btn" class="btn-accent w-full py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
-                    ${item.status === 'Sold' ? 'View Buy/Sale Closing Docs' : 'Sale Closing (Seller & Buyer Docs)'}
-                  </button>
-                  <button type="button" id="detail-edit-own-btn" class="btn-outline w-full py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
-                    Edit This Property
-                  </button>
+                  <div class="pt-3 border-t border-hairline space-y-2.5">
+                    <button type="button" id="detail-seller-closing-btn" class="btn-accent w-full py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
+                      ${item.status === 'Sold' ? 'View Buy/Sale Closing Docs' : 'Sale Closing (Seller & Buyer Docs)'}
+                    </button>
+                    <button type="button" id="detail-edit-own-btn" class="btn-outline w-full py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
+                      Edit This Property
+                    </button>
+                  </div>
+                `;
+              }
+
+              if (state.user && !isUserDocumentVerified()) {
+                const buyerGate = getVerificationGateDetails('buy properties or send inquiries');
+                return `
+                  <div class="pt-3 border-t border-hairline space-y-3">
+                    <div class="surface-subtle rounded-xl p-4 space-y-2">
+                      <p class="text-xs font-semibold text-primary-theme">${escapeHtml(buyerGate.title)}</p>
+                      <p class="text-[11px] text-secondary-theme leading-relaxed">${escapeHtml(buyerGate.description)}</p>
+                      <button type="button" id="detail-verify-gate-btn" class="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px]">
+                        ${escapeHtml(buyerGate.ctaLabel)}
+                      </button>
+                    </div>
+                  </div>
                 `;
               }
 
@@ -3041,7 +3472,7 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
                             : 'Upload your buyer document and payment proof alongside the seller to complete buying this property.'
                         }
                       </p>
-                      <button type="button" id="detail-buyer-closing-btn" class="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer">
+                      <button type="button" id="detail-buyer-closing-btn" class="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px]">
                         ${item.status === 'Sold' ? 'View Closing Docs & Proofs' : 'Upload Buyer Docs & Payment'}
                       </button>
                     </div>
@@ -3077,20 +3508,25 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
               return `
                 ${buyerClosingCard}
                 <form id="detail-visit-form" class="pt-3 border-t border-hairline space-y-3">
-                  <p class="text-xs font-semibold text-primary-theme">${item.listingType === 'Sale' ? 'Send Buy / Visit Request' : 'Send Visit Request'}</p>
-                  <div>
-                    <label for="detail-visit-date" class="block text-[11px] font-medium text-muted-theme mb-1">Preferred Visit Date</label>
-                    <input id="detail-visit-date" type="date" class="input-field w-full rounded-xl px-3 py-2 text-xs" />
+                  <div class="flex items-center justify-between gap-2">
+                    <p class="text-xs font-semibold text-primary-theme">${item.listingType === 'Sale' ? 'Schedule Visit or Buy Inquiry' : 'Request a Property Visit'}</p>
+                    <span class="text-[10px] font-medium text-muted-theme">Verified Users Only</span>
                   </div>
-                  <div>
-                    <label for="detail-visit-contact" class="block text-[11px] font-medium text-muted-theme mb-1">Phone / Contact</label>
-                    <input id="detail-visit-contact" type="text" maxlength="60" placeholder="+91 98765 43210" value="${escapeHtml(state.profile?.phone || '')}" class="input-field w-full rounded-xl px-3 py-2 text-xs" />
+                  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3">
+                    <div>
+                      <label for="detail-visit-date" class="block text-[11px] font-medium text-muted-theme mb-1">Preferred Visit Date</label>
+                      <input id="detail-visit-date" type="date" class="input-field w-full rounded-xl px-3 py-2 text-xs" />
+                    </div>
+                    <div>
+                      <label for="detail-visit-contact" class="block text-[11px] font-medium text-muted-theme mb-1">Phone / Contact</label>
+                      <input id="detail-visit-contact" type="text" maxlength="60" placeholder="+91 98765 43210" value="${escapeHtml(state.profile?.phone || '')}" class="input-field w-full rounded-xl px-3 py-2 text-xs" />
+                    </div>
                   </div>
                   <div>
                     <label for="detail-visit-message" class="block text-[11px] font-medium text-muted-theme mb-1">Message to Host</label>
                     <textarea id="detail-visit-message" rows="3" required minlength="3" maxlength="500" placeholder="${item.listingType === 'Sale' ? 'Hi, I am interested in buying this property and would like to schedule a visit.' : 'Hi, I would love to visit this home this weekend.'}" class="input-field w-full rounded-xl px-3 py-2 text-xs"></textarea>
                   </div>
-                  <button type="submit" id="detail-inquire-btn" class="btn-accent w-full py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
+                  <button type="submit" id="detail-inquire-btn" class="btn-accent w-full py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
                     ${item.listingType === 'Sale' ? 'Send Buy / Visit Request' : 'Send Visit Request'}
                   </button>
                 </form>
@@ -3107,30 +3543,56 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
         </div>
       </div>
 
+      <!-- Very Bottom: Recommended Properties -->
       <div id="detail-similar-homes" class="pt-4"></div>
     </div>
   `;
 
+  let currentPhotoIdx = 0;
+  const setDetailPhoto = (nextIdx) => {
+    currentPhotoIdx = ((nextIdx % photos.length) + photos.length) % photos.length;
+    const mainImg = document.getElementById('detail-main-photo');
+    const counterEl = document.getElementById('detail-photo-counter');
+    if (mainImg) {
+      mainImg.style.opacity = '1';
+      mainImg.src = photos[currentPhotoIdx];
+    }
+    if (counterEl) {
+      counterEl.textContent = `${currentPhotoIdx + 1} / ${photos.length}`;
+    }
+    body.querySelectorAll('.detail-thumb-btn').forEach((b, idx) => {
+      const isCurrent = idx === currentPhotoIdx;
+      b.classList.toggle('border-[var(--accent-primary)]', isCurrent);
+      b.classList.toggle('opacity-100', isCurrent);
+      b.classList.toggle('border-transparent', !isCurrent);
+      b.classList.toggle('opacity-75', !isCurrent);
+    });
+  };
+
   body.querySelectorAll('.detail-thumb-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const mainImg = document.getElementById('detail-main-photo');
-      if (mainImg) mainImg.src = btn.getAttribute('data-gallery-src') || '';
-      body.querySelectorAll('.detail-thumb-btn').forEach((b) => {
-        b.classList.remove('border-[var(--accent-primary)]');
-        b.classList.add('border-transparent');
-      });
-      btn.classList.remove('border-transparent');
-      btn.classList.add('border-[var(--accent-primary)]');
+      const idx = Number(btn.getAttribute('data-gallery-idx') || 0);
+      setDetailPhoto(idx);
     });
   });
+
+  document.getElementById('detail-photo-prev')?.addEventListener('click', () => {
+    setDetailPhoto(currentPhotoIdx - 1);
+  });
+  document.getElementById('detail-photo-next')?.addEventListener('click', () => {
+    setDetailPhoto(currentPhotoIdx + 1);
+  });
+
+  document.getElementById('detail-open-comments-btn')?.addEventListener('click', openPropertyCommentsModal);
+  document.getElementById('detail-action-comments-btn')?.addEventListener('click', openPropertyCommentsModal);
 
   document.getElementById('detail-save-btn')?.addEventListener('click', async () => {
     await toggleSaveProperty(item.id);
     const nowSaved = state.savedMap.has(item.id);
     const btn = document.getElementById('detail-save-btn');
     if (btn) {
-      btn.textContent = nowSaved ? 'Saved to Shortlist ♥' : 'Save Property ♡';
-      btn.className = `${nowSaved ? 'btn-accent' : 'btn-outline'} w-full py-2.5 rounded-xl text-sm font-semibold cursor-pointer`;
+      btn.textContent = nowSaved ? 'Saved ♥' : 'Save ♡';
+      btn.className = `${nowSaved ? 'btn-accent' : 'btn-outline'} w-full py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[44px]`;
     }
   });
 
@@ -3149,6 +3611,18 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
     openPropertyEditorPage(item, 'property-detail');
   });
 
+  document.getElementById('detail-verify-gate-btn')?.addEventListener('click', () => {
+    if (!state.user) {
+      openAuthModal('signin');
+    } else if (!state.user.emailVerified) {
+      updateEmailVerifyBanner();
+      safeScrollToTop();
+      showToast('Please verify your email via the top banner first.', 'error');
+    } else {
+      switchView('verify');
+    }
+  });
+
   document.getElementById('detail-open-requests-btn')?.addEventListener('click', () => {
     state.activeRequestTab = 'outgoing';
     switchView('requests');
@@ -3156,7 +3630,7 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
 
   document.getElementById('detail-visit-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (!requireVerifiedUser('send a visit request')) {
+    if (!requireDocumentVerifiedUser('buy properties or send visit inquiries', true)) {
       return;
     }
 
@@ -3215,18 +3689,6 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
     }
   });
 
-  const commentInput = document.getElementById('detail-comment-input');
-  const charCountEl = document.getElementById('detail-comment-char-count');
-  commentInput?.addEventListener('input', (e) => {
-    const val = e.target.value || '';
-    state.commentDraft = val;
-    if (charCountEl) charCountEl.textContent = `${val.length} / 600`;
-  });
-
-  document.getElementById('detail-comment-form')?.addEventListener('submit', (e) => {
-    handlePostPropertyComment(e, item);
-  });
-
   renderPropertyCommentsSection();
   renderDetailSimilarSection(item);
 }
@@ -3235,9 +3697,20 @@ function renderDetailSimilarSection(item) {
   const container = document.getElementById('detail-similar-homes');
   if (!container || !item) return;
 
+  const poolMap = new Map();
+  getActiveExploreListings().forEach((p) => {
+    if (p?.id) poolMap.set(p.id, p);
+  });
+  state.myListings.forEach((p) => {
+    if (p?.id && !state.deletedPropertyIds.has(p.id) && !poolMap.has(p.id)) {
+      poolMap.set(p.id, p);
+    }
+  });
+  const pool = Array.from(poolMap.values());
+
   const similar = getSimilarPropertiesForDetail(
     item,
-    getActiveExploreListings(),
+    pool,
     getAIActivityContext(),
     4
   );
@@ -3248,11 +3721,16 @@ function renderDetailSimilarSection(item) {
   }
 
   container.innerHTML = `
-    <div class="pt-6 border-t border-hairline space-y-4">
-      <div>
-        <p class="text-[11px] font-semibold uppercase tracking-wide accent-text">AI Recommendations</p>
-        <h3 class="font-display text-xl sm:text-2xl font-semibold text-primary-theme">Similar &amp; AI Recommended Homes</h3>
-        <p class="text-xs text-secondary-theme mt-0.5">Properties related to this listing and your recent activity</p>
+    <div class="pt-7 border-t border-hairline space-y-4">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p class="text-xs font-medium accent-text">Recommended Next</p>
+          <h3 class="font-display text-xl sm:text-2xl font-semibold text-primary-theme">Similar &amp; AI Recommended Homes</h3>
+          <p class="text-xs text-secondary-theme mt-0.5">Matched to this property and your browsing activity</p>
+        </div>
+        <button type="button" id="detail-similar-browse-btn" class="btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+          Explore All →
+        </button>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         ${similar
@@ -3267,6 +3745,10 @@ function renderDetailSimilarSection(item) {
       </div>
     </div>
   `;
+
+  document.getElementById('detail-similar-browse-btn')?.addEventListener('click', () => {
+    switchView('explore');
+  });
 }
 
 function formatCommentTime(ts) {
@@ -3333,11 +3815,66 @@ function attachPropertyCommentsListener(propertyId) {
   );
 }
 
-function renderPropertyCommentsSection() {
-  const listEl = document.getElementById('detail-comments-list');
-  const countEl = document.getElementById('detail-comments-count');
+function openPropertyCommentsModal() {
+  const modal = document.getElementById('comments-modal');
+  const propTitleEl = document.getElementById('comments-modal-property-title');
+  const inputEl = document.getElementById('comments-modal-input');
+  const charCountEl = document.getElementById('comments-modal-char-count');
   const item = state.currentDetailProperty;
-  if (countEl) countEl.textContent = String(state.propertyComments.length);
+  if (!modal || !item) return;
+
+  if (propTitleEl) {
+    propTitleEl.textContent = item.title || 'Property Discussion';
+  }
+  if (inputEl) {
+    inputEl.value = state.commentsPropertyId === item.id ? state.commentDraft : '';
+    inputEl.placeholder = state.user
+      ? 'Write a comment or ask the host a question...'
+      : 'Sign in to post a comment or ask a question...';
+  }
+  if (charCountEl) {
+    charCountEl.textContent = `${(state.commentsPropertyId === item.id ? state.commentDraft : '').length} / 600`;
+  }
+
+  renderPropertyCommentsSection();
+  modal.classList.remove('hidden');
+  openOverlayModalHistory('comments-modal');
+  if (state.user && inputEl) {
+    setTimeout(() => inputEl.focus(), 60);
+  }
+}
+
+function closePropertyCommentsModal(silent = false) {
+  const modal = document.getElementById('comments-modal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  dismissOverlayModal('comments-modal', silent);
+}
+
+function renderPropertyCommentsSection() {
+  const listEl = document.getElementById('comments-modal-list');
+  const modalCountEl = document.getElementById('comments-modal-count');
+  const summaryCountEl = document.getElementById('detail-comments-summary-count');
+  const btnCountEl = document.getElementById('detail-comments-btn-count');
+  const summaryPreviewEl = document.getElementById('detail-comments-summary-preview');
+  const item = state.currentDetailProperty;
+
+  const totalCount = state.propertyComments.length;
+  if (modalCountEl) modalCountEl.textContent = String(totalCount);
+  if (summaryCountEl) summaryCountEl.textContent = String(totalCount);
+  if (btnCountEl) btnCountEl.textContent = String(totalCount);
+
+  if (summaryPreviewEl) {
+    if (!state.commentsLoaded) {
+      summaryPreviewEl.textContent = 'Loading comments...';
+    } else if (totalCount === 0) {
+      summaryPreviewEl.textContent = 'No comments yet. Ask the host a question or share your thoughts.';
+    } else {
+      const latest = state.propertyComments[0];
+      const rawText = String(latest.text || '');
+      summaryPreviewEl.textContent = `${latest.authorName}: ${rawText.slice(0, 95)}${rawText.length > 95 ? '...' : ''}`;
+    }
+  }
+
   if (!listEl || !item) return;
 
   if (!state.commentsLoaded) {
@@ -3359,8 +3896,9 @@ function renderPropertyCommentsSection() {
 
   if (state.propertyComments.length === 0) {
     listEl.innerHTML = `
-      <div class="surface-subtle rounded-xl p-5 text-center">
-        <p class="text-xs font-medium text-secondary-theme">No comments yet. Be the first to ask a question or share a comment.</p>
+      <div class="surface-subtle rounded-xl p-6 text-center">
+        <p class="text-sm font-medium text-primary-theme">No comments yet</p>
+        <p class="text-xs text-secondary-theme mt-1">Be the first to ask a question or share a comment about this property.</p>
       </div>
     `;
     return;
@@ -3391,7 +3929,7 @@ function renderPropertyCommentsSection() {
         : '';
 
       const hostTag = c.isOwnerReply
-        ? `<span class="px-2 py-0.5 rounded-md accent-soft-bg text-[10px] font-semibold accent-text">Owner</span>`
+        ? `<span class="text-[11px] font-semibold accent-text">&middot; Owner</span>`
         : '';
 
       return `
@@ -3490,6 +4028,17 @@ function renderPropertyCommentsSection() {
 
   listEl.innerHTML = `${commentsHtml}${loadMoreHtml}`;
 
+  listEl.querySelectorAll('[data-action="open-owner-profile"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      closePropertyCommentsModal(true);
+      const ownerId = btn.getAttribute('data-owner-id') || '';
+      const ownerName = btn.getAttribute('data-owner-name') || 'Property Host';
+      const ownerVerified = btn.getAttribute('data-owner-verified') === '1';
+      const profileContext = btn.getAttribute('data-profile-context') || 'host';
+      openOwnerProfile(ownerId, ownerName, ownerVerified, null, profileContext);
+    });
+  });
+
   listEl.querySelectorAll('[data-comment-edit]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.editingCommentId = btn.getAttribute('data-comment-edit');
@@ -3545,9 +4094,9 @@ async function handlePostPropertyComment(e, propertyItem) {
   if (!requireVerifiedUser('post a comment')) return;
   if (!propertyItem?.id) return;
 
-  const inputEl = document.getElementById('detail-comment-input');
-  const submitBtn = document.getElementById('detail-comment-submit-btn');
-  const charCountEl = document.getElementById('detail-comment-char-count');
+  const inputEl = document.getElementById('comments-modal-input');
+  const submitBtn = document.getElementById('comments-modal-submit-btn');
+  const charCountEl = document.getElementById('comments-modal-char-count');
   const text = (inputEl?.value || '').trim().slice(0, 600);
 
   if (text.length < 1) {
@@ -3639,7 +4188,7 @@ async function handleDeletePropertyComment(propertyId, commentId) {
   }
 }
 
-async function openPropertyDetail(propertyId, returnViewOverride = null) {
+async function openPropertyDetail(propertyId, returnViewOverride = null, pushHistory = true) {
   let item =
     state.listings.find((l) => l.id === propertyId) ||
     state.myListings.find((l) => l.id === propertyId) ||
@@ -3674,7 +4223,7 @@ async function openPropertyDetail(propertyId, returnViewOverride = null) {
   state.currentDetailProperty = item;
 
   renderPropertyDetailPage(item, null);
-  switchView('property-detail');
+  switchView('property-detail', { pushHistory });
   attachPropertyCommentsListener(item.id);
 
   if (item.ownerId) {
@@ -3836,6 +4385,7 @@ async function loadCurrentResizeImage() {
     }
 
     modal.classList.remove('hidden');
+    openOverlayModalHistory('photo-resize-modal');
     renderPhotoResizePreview();
   } catch (err) {
     showToast(err instanceof Error ? err.message : 'Could not decode image.', 'error');
@@ -3848,9 +4398,13 @@ async function loadCurrentResizeImage() {
   }
 }
 
-function closePhotoResizeModal() {
-  state.photoResizeSession = null;
-  document.getElementById('photo-resize-modal')?.classList.add('hidden');
+function closePhotoResizeModal(silent = false) {
+  const modal = document.getElementById('photo-resize-modal');
+  if (!modal || modal.classList.contains('hidden')) {
+    state.photoResizeSession = null;
+    return;
+  }
+  dismissOverlayModal('photo-resize-modal', silent);
 }
 
 async function openPhotoResizeForEdit(idx) {
@@ -3970,8 +4524,189 @@ async function applyCurrentResizedPhoto(autoApplyRemaining = false) {
   }
 }
 
+function validateEditorStep(step) {
+  if (step === 1) {
+    const title = (document.getElementById('prop-title')?.value || '').trim();
+    const price = Number(document.getElementById('prop-price')?.value);
+    const city = (document.getElementById('prop-city')?.value || '').trim();
+    const locality = (document.getElementById('prop-locality')?.value || '').trim();
+    if (title.length < 3) {
+      showToast('Please enter a property title (at least 3 characters).', 'error');
+      document.getElementById('prop-title')?.focus();
+      return false;
+    }
+    if (!price || price < 500) {
+      showToast('Please enter a valid price (minimum ₹500).', 'error');
+      document.getElementById('prop-price')?.focus();
+      return false;
+    }
+    if (city.length < 2) {
+      showToast('Please enter a valid city.', 'error');
+      document.getElementById('prop-city')?.focus();
+      return false;
+    }
+    if (locality.length < 2) {
+      showToast('Please enter a valid locality or neighborhood.', 'error');
+      document.getElementById('prop-locality')?.focus();
+      return false;
+    }
+  } else if (step === 2) {
+    const beds = Number(document.getElementById('prop-beds')?.value);
+    const baths = Number(document.getElementById('prop-baths')?.value);
+    const area = Number(document.getElementById('prop-area')?.value);
+    const desc = (document.getElementById('prop-description')?.value || '').trim();
+    if (Number.isNaN(beds) || beds < 0 || beds > 20) {
+      showToast('Please enter valid bedrooms (0 to 20).', 'error');
+      document.getElementById('prop-beds')?.focus();
+      return false;
+    }
+    if (!baths || baths < 1 || baths > 20) {
+      showToast('Please enter valid bathrooms (1 to 20).', 'error');
+      document.getElementById('prop-baths')?.focus();
+      return false;
+    }
+    if (!area || area < 50) {
+      showToast('Please enter carpet area (at least 50 sq.ft).', 'error');
+      document.getElementById('prop-area')?.focus();
+      return false;
+    }
+    if (desc.length < 10) {
+      showToast('Please write a description of at least 10 characters.', 'error');
+      document.getElementById('prop-description')?.focus();
+      return false;
+    }
+  } else if (step === 3) {
+    if (state.formPhotos.length < 1) {
+      showToast('Please upload at least 1 property photo before continuing.', 'error');
+      return false;
+    }
+    if (state.formPhotos.length > MAX_PROPERTY_PHOTOS) {
+      showToast(`Maximum ${MAX_PROPERTY_PHOTOS} photos allowed.`, 'error');
+      return false;
+    }
+  }
+  return true;
+}
+
+function renderEditorReviewSummary() {
+  const container = document.getElementById('editor-review-summary');
+  const statusTag = document.getElementById('editor-auto-status-tag');
+  if (!container) return;
+
+  const editId = (document.getElementById('prop-edit-id')?.value || '').trim();
+  const existing = editId ? state.myListings.find((l) => l.id === editId) : null;
+  const resolvedStatus = existing?.status || 'Available';
+  if (statusTag) {
+    statusTag.textContent = `Auto Status: ${resolvedStatus}`;
+    statusTag.style.color =
+      resolvedStatus === 'Sold'
+        ? 'var(--status-pending)'
+        : resolvedStatus === 'Booked'
+          ? 'var(--accent-primary)'
+          : 'var(--status-verified)';
+  }
+
+  const title = (document.getElementById('prop-title')?.value || '').trim() || 'Untitled Property';
+  const listingType = document.getElementById('prop-type')?.value || 'Rent';
+  const category = document.getElementById('prop-category')?.value || 'Apartment';
+  const price = Number(document.getElementById('prop-price')?.value) || 0;
+  const city = (document.getElementById('prop-city')?.value || '').trim() || '—';
+  const locality = (document.getElementById('prop-locality')?.value || '').trim() || '—';
+  const beds = Number(document.getElementById('prop-beds')?.value) || 0;
+  const baths = Number(document.getElementById('prop-baths')?.value) || 1;
+  const area = Number(document.getElementById('prop-area')?.value) || 0;
+  const description = (document.getElementById('prop-description')?.value || '').trim();
+  const amenities = Array.from(document.querySelectorAll('.amenity-checkbox:checked'))
+    .map((cb) => cb.value)
+    .slice(0, 8);
+
+  const photosStrip = state.formPhotos
+    .map(
+      (src, idx) =>
+        `<div class="aspect-[4/3] rounded-xl overflow-hidden surface-subtle border border-hairline relative">
+          <img src="${escapeHtml(src)}" alt="Preview ${idx + 1}" class="w-full h-full object-cover" />
+          ${idx === 0 ? `<span class="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/70 text-white text-[10px] font-semibold">Cover</span>` : ''}
+        </div>`
+    )
+    .join('');
+
+  container.innerHTML = `
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div class="surface-subtle rounded-xl p-4 space-y-1.5">
+        <p class="text-[11px] font-semibold text-muted-theme uppercase tracking-wide">Basics &amp; Location</p>
+        <p class="text-sm font-semibold text-primary-theme">${escapeHtml(title)}</p>
+        <p class="text-xs text-secondary-theme">${escapeHtml(listingType)} · ${escapeHtml(category)}</p>
+        <p class="text-sm font-bold accent-text tabular-nums">${escapeHtml(formatINR(price, listingType))}</p>
+        <p class="text-xs text-muted-theme">${escapeHtml(locality)}, ${escapeHtml(city)}</p>
+      </div>
+      <div class="surface-subtle rounded-xl p-4 space-y-1.5">
+        <p class="text-[11px] font-semibold text-muted-theme uppercase tracking-wide">Specifications</p>
+        <p class="text-xs text-primary-theme font-medium">${beds} BHK · ${baths} Baths · ${area.toLocaleString('en-IN')} sq.ft</p>
+        <p class="text-xs text-secondary-theme line-clamp-3">${escapeHtml(description)}</p>
+        ${
+          amenities.length > 0
+            ? `<p class="text-[11px] text-muted-theme pt-1">Amenities: ${escapeHtml(amenities.join(', '))}</p>`
+            : ''
+        }
+      </div>
+    </div>
+    ${
+      state.formPhotos.length > 0
+        ? `
+          <div class="space-y-2">
+            <p class="text-xs font-semibold text-secondary-theme">Photos (${state.formPhotos.length} / ${MAX_PROPERTY_PHOTOS})</p>
+            <div class="grid grid-cols-3 sm:grid-cols-5 gap-2.5">${photosStrip}</div>
+          </div>
+        `
+        : ''
+    }
+  `;
+}
+
+function renderEditorStepUI() {
+  const step = Math.min(4, Math.max(1, Number(state.editorStep) || 1));
+  state.editorStep = step;
+
+  document.querySelectorAll('[data-editor-page]').forEach((pageEl) => {
+    const pNum = Number(pageEl.getAttribute('data-editor-page'));
+    pageEl.classList.toggle('hidden', pNum !== step);
+  });
+
+  document.querySelectorAll('[data-editor-step-tab]').forEach((tabEl) => {
+    const tNum = Number(tabEl.getAttribute('data-editor-step-tab'));
+    const isActive = tNum === step;
+    const isDone = tNum < step;
+    tabEl.classList.toggle('btn-accent', isActive);
+    tabEl.classList.toggle('surface-subtle', !isActive);
+    tabEl.classList.toggle('text-primary-theme', !isActive && isDone);
+    tabEl.classList.toggle('text-secondary-theme', !isActive && !isDone);
+    tabEl.setAttribute('aria-selected', isActive ? 'true' : 'false');
+  });
+
+  if (step === 4) {
+    renderEditorReviewSummary();
+  }
+}
+
+function setEditorStep(nextStep, pushHistory = true) {
+  const targetStep = Math.min(4, Math.max(1, Number(nextStep) || 1));
+  if (targetStep > state.editorStep) {
+    for (let s = state.editorStep; s < targetStep; s += 1) {
+      if (!validateEditorStep(s)) return false;
+    }
+  }
+  state.editorStep = targetStep;
+  renderEditorStepUI();
+  if (pushHistory && !isRestoringHistory && state.activeView === 'property-editor') {
+    pushAppHistory({ view: 'property-editor', editorStep: targetStep, modal: '' });
+  }
+  safeScrollToTop();
+  return true;
+}
+
 function openPropertyEditorPage(existingListing = null, returnView = 'my-listings') {
   state.editorReturnView = returnView;
+  state.editorStep = 1;
 
   const titleEl = document.getElementById('property-editor-heading');
   const submitBtn = document.getElementById('submit-property-btn');
@@ -4009,7 +4744,6 @@ function openPropertyEditorPage(existingListing = null, returnView = 'my-listing
     document.getElementById('prop-beds').value = String(existingListing.bedrooms ?? 2);
     document.getElementById('prop-baths').value = String(existingListing.bathrooms ?? 2);
     document.getElementById('prop-area').value = String(existingListing.areaSqFt ?? 1200);
-    document.getElementById('prop-status').value = existingListing.status || 'Available';
     document.getElementById('prop-description').value = existingListing.description || '';
 
     const selectedAmenities = new Set(existingListing.amenities || []);
@@ -4021,28 +4755,32 @@ function openPropertyEditorPage(existingListing = null, returnView = 'my-listing
     titleEl.textContent = 'Post a Property';
     submitBtn.textContent = 'Publish Property';
     editIdEl.value = '';
-    document.getElementById('prop-status').value = 'Available';
     document.querySelectorAll('.amenity-checkbox').forEach((cb) => {
       cb.checked = false;
     });
   }
 
   renderFormPhotoPreviews();
+  renderEditorStepUI();
   switchView('property-editor');
 }
 
 async function handlePropertyFormSubmit(e) {
   e.preventDefault();
-  if (!requireVerifiedUser('publish or edit a property')) {
+  if (!requireDocumentVerifiedUser('publish or sell a property', true)) {
     return;
   }
 
-  if (state.formPhotos.length < 1) {
-    showToast('Please upload at least 1 property photo (max 5).', 'error');
+  if (!validateEditorStep(1)) {
+    setEditorStep(1);
     return;
   }
-  if (state.formPhotos.length > MAX_PROPERTY_PHOTOS) {
-    showToast(`Maximum ${MAX_PROPERTY_PHOTOS} photos allowed.`, 'error');
+  if (!validateEditorStep(2)) {
+    setEditorStep(2);
+    return;
+  }
+  if (!validateEditorStep(3)) {
+    setEditorStep(3);
     return;
   }
 
@@ -4056,7 +4794,6 @@ async function handlePropertyFormSubmit(e) {
   const bedrooms = Number(document.getElementById('prop-beds').value);
   const bathrooms = Number(document.getElementById('prop-baths').value);
   const areaSqFt = Number(document.getElementById('prop-area').value);
-  const requestedStatus = document.getElementById('prop-status').value;
   const description = document.getElementById('prop-description').value.trim();
 
   const amenities = Array.from(document.querySelectorAll('.amenity-checkbox:checked'))
@@ -4068,26 +4805,9 @@ async function handlePropertyFormSubmit(e) {
   if (submitBtn) submitBtn.disabled = true;
 
   try {
-    let targetPropId = editId;
-    let needsSoldDocsModal = false;
-    let statusToSave = requestedStatus;
-
-    if (requestedStatus === 'Sold') {
-      if (editId) {
-        const closingSnap = await getDoc(doc(db, 'properties', editId, 'soldRecords', 'closing'));
-        const isClosingDone = closingSnap.exists() && closingSnap.data()?.closingStatus === 'completed';
-        if (!isClosingDone) {
-          needsSoldDocsModal = true;
-          const existingItem = state.myListings.find((l) => l.id === editId);
-          statusToSave = existingItem?.status && existingItem.status !== 'Sold' ? existingItem.status : 'Available';
-        }
-      } else {
-        needsSoldDocsModal = true;
-        statusToSave = 'Available';
-      }
-    }
-
     if (editId) {
+      const existingItem = state.myListings.find((l) => l.id === editId) || state.listings.find((l) => l.id === editId);
+      const preservedStatus = existingItem?.status || 'Available';
       const propRef = doc(db, 'properties', editId);
       await updateDoc(propRef, {
         ownerName,
@@ -4103,15 +4823,12 @@ async function handlePropertyFormSubmit(e) {
         description,
         amenities,
         photos: state.formPhotos,
-        status: statusToSave,
+        status: preservedStatus,
         updatedAt: serverTimestamp()
       });
-      if (!needsSoldDocsModal) {
-        showToast('Property listing updated in real time.');
-      }
+      showToast('Property listing updated in real time.');
     } else {
       const newRef = doc(collection(db, 'properties'));
-      targetPropId = newRef.id;
       await setDoc(newRef, {
         ownerId: state.user.uid,
         ownerName,
@@ -4128,25 +4845,15 @@ async function handlePropertyFormSubmit(e) {
         description,
         amenities,
         photos: state.formPhotos,
-        status: statusToSave,
+        status: 'Available',
         saleVerified: false,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
-      if (!needsSoldDocsModal) {
-        showToast('Property published live!');
-      }
+      showToast('Property published live as Available!');
     }
 
-    if (needsSoldDocsModal && targetPropId) {
-      showToast('Both buyer and seller must upload documents & payment proof to mark Sold.');
-      await openSoldDocsModal(
-        { id: targetPropId, ownerId: state.user.uid, ownerName, title, price, status: statusToSave },
-        state.editorReturnView || 'my-listings'
-      );
-    } else {
-      switchView(state.editorReturnView || 'my-listings');
-    }
+    switchView(state.editorReturnView || 'my-listings');
   } catch (err) {
     showToast('Could not save property. Please check all fields.', 'error');
     handleFirestoreError(err, editId ? OperationType.UPDATE : OperationType.CREATE, editId ? `properties/${editId}` : 'properties');
@@ -4198,36 +4905,6 @@ async function toggleSaveProperty(propertyId) {
   }
 }
 
-async function handleStatusChange(propertyId, nextStatus) {
-  if (!requireVerifiedUser('update listing status')) {
-    renderMyListingsView();
-    return;
-  }
-
-  if (nextStatus === 'Sold') {
-    const item = state.myListings.find((l) => l.id === propertyId);
-    const selectEl = document.getElementById(`status-${propertyId}`);
-    if (selectEl && item) {
-      selectEl.value = item.status || 'Available';
-    }
-    if (item) {
-      await openSoldDocsModal(item);
-    }
-    return;
-  }
-
-  const path = `properties/${propertyId}`;
-  try {
-    await updateDoc(doc(db, 'properties', propertyId), {
-      status: nextStatus,
-      updatedAt: serverTimestamp()
-    });
-    showToast(`Status updated to ${nextStatus}.`);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, path);
-  }
-}
-
 function removePropertyFromLocalState(propertyId) {
   if (!propertyId) return;
   state.deletedPropertyIds.add(propertyId);
@@ -4248,8 +4925,10 @@ function removePropertyFromLocalState(propertyId) {
 
   if (state.pendingDeleteId === propertyId) state.pendingDeleteId = null;
   if (state.adminPendingDeletePropId === propertyId) state.adminPendingDeletePropId = null;
-  if (state.soldModalState?.propertyId === propertyId) {
-    closeSoldDocsModal();
+  if (state.soldModalState?.propertyId === propertyId && state.activeView === 'property-closing') {
+    state.soldModalState.propertyId = '';
+    switchView(state.soldModalState.returnViewAfterSold || 'explore', { replaceHistory: true });
+    showToast('This property has been removed.');
   }
 
   removePropertyFromAIActivity(propertyId, state.user?.uid);
@@ -4257,9 +4936,10 @@ function removePropertyFromLocalState(propertyId) {
   if (state.currentDetailProperty?.id === propertyId) {
     const wasDetailView = state.activeView === 'property-detail';
     state.currentDetailProperty = null;
+    closePropertyCommentsModal(true);
     detachPropertyCommentsListener();
     if (wasDetailView) {
-      switchView(state.detailReturnView || 'explore');
+      switchView(state.detailReturnView || 'explore', { replaceHistory: true });
       showToast('This property has been removed.');
     }
   }
@@ -4570,11 +5250,15 @@ async function handleAdminVerificationAction(targetUid, nextStatus, customNote =
 
   try {
     const batch = writeBatch(db);
-    batch.update(doc(db, 'verificationRequests', targetUid), {
-      status: nextStatus,
-      reviewNote,
-      updatedAt: serverTimestamp()
-    });
+    const vrRef = doc(db, 'verificationRequests', targetUid);
+    const vrSnap = await getDoc(vrRef);
+    if (vrSnap.exists()) {
+      batch.update(vrRef, {
+        status: nextStatus,
+        reviewNote,
+        updatedAt: serverTimestamp()
+      });
+    }
     batch.update(doc(db, 'users', targetUid), {
       verificationStatus: nextStatus,
       updatedAt: serverTimestamp()
@@ -4605,7 +5289,7 @@ async function handleAdminVerificationAction(targetUid, nextStatus, customNote =
       title: nextStatus === 'verified' ? 'Identity Document Verified' : 'Document Verification Update',
       body:
         nextStatus === 'verified'
-          ? 'Your trust verification was approved. All your listings now display Document Verified.'
+          ? 'Your account is now Document Verified. You can buy and sell properties across Gharana.'
           : `Verification update: ${reviewNote}`.slice(0, 280),
       relatedId: targetUid,
       targetView: 'verify'
@@ -4613,7 +5297,7 @@ async function handleAdminVerificationAction(targetUid, nextStatus, customNote =
     showToast(`User verification marked as ${nextStatus}.`);
   } catch (err) {
     showToast('Could not update verification status.', 'error');
-    handleFirestoreError(err, OperationType.UPDATE, `verificationRequests/${targetUid}`);
+    handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
   }
 }
 
@@ -4632,6 +5316,176 @@ function renderClosingDocPreview(elId, base64, docName, emptyText) {
   }
 }
 
+function validateClosingStep(step) {
+  const s = state.soldModalState;
+  const isSeller = s.role === 'seller';
+  const isSaleRejected = s.adminVerificationStatus === 'rejected';
+  const isCompleted = s.closingStatus === 'completed' && !isSaleRejected;
+
+  if (step === 1) {
+    const buyerNameInputVal = (document.getElementById('sold-buyer-name')?.value || '').trim().slice(0, 80);
+    const saleAmount = Number(document.getElementById('sold-amount-input')?.value);
+    const soldDate = (document.getElementById('sold-date-input')?.value || '').trim().slice(0, 32);
+
+    s.buyerName = buyerNameInputVal || s.buyerName;
+    s.saleAmount = saleAmount || 0;
+    s.soldDate = soldDate;
+
+    if (!saleAmount || saleAmount <= 0) {
+      showToast('Please enter a valid booking / sale amount.', 'error');
+      document.getElementById('sold-amount-input')?.focus();
+      return false;
+    }
+    if (soldDate.length < 4) {
+      showToast('Please choose a valid booking / closing date.', 'error');
+      document.getElementById('sold-date-input')?.focus();
+      return false;
+    }
+    if (!isSeller) {
+      if (!s.requestId) {
+        showToast('An accepted request from the seller is required to upload buyer closing docs.', 'error');
+        return false;
+      }
+      if ((s.buyerName || '').trim().length < 2) {
+        showToast('Please enter the buyer name.', 'error');
+        document.getElementById('sold-buyer-name')?.focus();
+        return false;
+      }
+    }
+  } else if (step === 2 && !isCompleted) {
+    s.sellerNotes = (document.getElementById('sold-notes-input')?.value || '').trim().slice(0, 300);
+    s.buyerNotes = (document.getElementById('sold-buyer-notes-input')?.value || '').trim().slice(0, 300);
+
+    if (isSeller) {
+      if (!s.sellerPropertyDocBase64) {
+        showToast('Please upload the Seller Property / Sale Deed document.', 'error');
+        return false;
+      }
+      if (!s.sellerPaymentDocBase64) {
+        showToast('Please upload the Seller Payment Receipt.', 'error');
+        return false;
+      }
+    } else {
+      if (!s.buyerDocBase64) {
+        showToast('Please upload the Buyer Document (ID / Signed Agreement).', 'error');
+        return false;
+      }
+      if (!s.buyerPaymentDocBase64) {
+        showToast('Please upload the Buyer Payment Proof (UTR / Receipt).', 'error');
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function renderClosingReviewSummary() {
+  const container = document.getElementById('closing-review-summary');
+  const statusTag = document.getElementById('closing-resulting-status-tag');
+  if (!container) return;
+
+  const s = state.soldModalState;
+  const isSeller = s.role === 'seller';
+  const nextSellerSubmitted = isSeller ? true : Boolean(s.sellerSubmitted);
+  const nextBuyerSubmitted = !isSeller ? true : Boolean(s.buyerSubmitted);
+  const hasSellerDocs = Boolean(s.sellerPropertyDocBase64 && s.sellerPaymentDocBase64);
+  const hasBuyerDocs = Boolean(s.buyerDocBase64 && s.buyerPaymentDocBase64);
+  const willComplete = nextSellerSubmitted && nextBuyerSubmitted && hasSellerDocs && hasBuyerDocs;
+  const anyDocsReady = hasSellerDocs || hasBuyerDocs;
+  const resultingStatus = willComplete ? 'Sold' : anyDocsReady ? 'Booked' : s.propertyStatus || 'Available';
+
+  if (statusTag) {
+    statusTag.textContent = `Auto Status: ${resultingStatus}`;
+    statusTag.style.color =
+      resultingStatus === 'Sold'
+        ? 'var(--status-verified)'
+        : resultingStatus === 'Booked'
+          ? 'var(--accent-primary)'
+          : 'var(--text-secondary)';
+  }
+
+  const docBadge = (present, label) => `
+    <div class="surface-subtle rounded-xl p-3 flex items-center justify-between gap-2 text-xs">
+      <span class="text-primary-theme font-medium truncate">${escapeHtml(label)}</span>
+      <span class="font-semibold shrink-0" style="color: ${present ? 'var(--status-verified)' : 'var(--status-pending)'};">
+        ${present ? 'Uploaded ✓' : 'Pending'}
+      </span>
+    </div>
+  `;
+
+  container.innerHTML = `
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div class="surface-subtle rounded-xl p-4 space-y-1.5 text-xs">
+        <p class="text-[11px] font-semibold text-muted-theme uppercase tracking-wide">Deal Confirmation</p>
+        <p class="text-sm font-semibold text-primary-theme">${escapeHtml(s.propertyTitle || 'Property Listing')}</p>
+        <p class="text-secondary-theme">Seller: <strong class="text-primary-theme">${escapeHtml(s.sellerName || 'Owner')}</strong></p>
+        <p class="text-secondary-theme">Buyer: <strong class="text-primary-theme">${escapeHtml(s.buyerName || 'To be linked')}</strong></p>
+        <p class="text-sm font-bold accent-text tabular-nums pt-0.5">${escapeHtml(formatINR(s.saleAmount || 0, 'Sale'))}</p>
+        <p class="text-[11px] text-muted-theme">Date: ${escapeHtml(s.soldDate || '—')}</p>
+      </div>
+      <div class="space-y-2">
+        <p class="text-[11px] font-semibold text-muted-theme uppercase tracking-wide">Document Status</p>
+        ${docBadge(Boolean(s.sellerPropertyDocBase64), '1. Seller Property Deed')}
+        ${docBadge(Boolean(s.sellerPaymentDocBase64), '2. Seller Payment Receipt')}
+        ${docBadge(Boolean(s.buyerDocBase64), '3. Buyer ID / Agreement')}
+        ${docBadge(Boolean(s.buyerPaymentDocBase64), '4. Buyer Payment Proof')}
+      </div>
+    </div>
+
+    <div class="surface-subtle rounded-xl p-4 text-xs text-secondary-theme space-y-1 border border-hairline">
+      <p class="font-semibold text-primary-theme">Automatic Status Outcome: ${escapeHtml(resultingStatus)}</p>
+      <p>
+        ${
+          willComplete
+            ? 'Both Seller and Buyer documents & payment proofs are attached. Confirming will automatically update this property status to <strong>Sold</strong> and submit it for Admin Sale Verification.'
+            : 'One party is uploading closing documents & payment proof first. Confirming will automatically mark this property as <strong>Booked</strong> until the other party uploads their documents (at which point it automatically becomes <strong>Sold</strong>).'
+        }
+      </p>
+    </div>
+  `;
+}
+
+function renderClosingStepUI() {
+  const step = Math.min(3, Math.max(1, Number(state.closingStep) || 1));
+  state.closingStep = step;
+
+  document.querySelectorAll('[data-closing-page]').forEach((pageEl) => {
+    const pNum = Number(pageEl.getAttribute('data-closing-page'));
+    pageEl.classList.toggle('hidden', pNum !== step);
+  });
+
+  document.querySelectorAll('[data-closing-step-tab]').forEach((tabEl) => {
+    const tNum = Number(tabEl.getAttribute('data-closing-step-tab'));
+    const isActive = tNum === step;
+    const isDone = tNum < step;
+    tabEl.classList.toggle('btn-accent', isActive);
+    tabEl.classList.toggle('surface-subtle', !isActive);
+    tabEl.classList.toggle('text-primary-theme', !isActive && isDone);
+    tabEl.classList.toggle('text-secondary-theme', !isActive && !isDone);
+    tabEl.setAttribute('aria-selected', isActive ? 'true' : 'false');
+  });
+
+  if (step === 3) {
+    renderClosingReviewSummary();
+  }
+}
+
+function setClosingStep(nextStep, pushHistory = true) {
+  const targetStep = Math.min(3, Math.max(1, Number(nextStep) || 1));
+  if (targetStep > state.closingStep) {
+    for (let st = state.closingStep; st < targetStep; st += 1) {
+      if (!validateClosingStep(st)) return false;
+    }
+  }
+  state.closingStep = targetStep;
+  renderClosingStepUI();
+  if (pushHistory && !isRestoringHistory && state.activeView === 'property-closing') {
+    pushAppHistory({ view: 'property-closing', closingStep: targetStep, modal: '' });
+  }
+  safeScrollToTop();
+  return true;
+}
+
 function renderSoldDocsModalUI() {
   const s = state.soldModalState;
   const isSeller = s.role === 'seller';
@@ -4642,6 +5496,7 @@ function renderSoldDocsModalUI() {
   const sellerBadge = document.getElementById('sold-seller-step-badge');
   const buyerBadge = document.getElementById('sold-buyer-step-badge');
   const overallBadge = document.getElementById('sold-overall-badge');
+  const roleIndicator = document.getElementById('closing-role-indicator');
   const infoNote = document.getElementById('sold-docs-info-note');
   const sellerTag = document.getElementById('sold-seller-role-tag');
   const buyerTag = document.getElementById('sold-buyer-role-tag');
@@ -4658,6 +5513,9 @@ function renderSoldDocsModalUI() {
   const buyerNotesInput = document.getElementById('sold-buyer-notes-input');
   const submitBtn = document.getElementById('sold-docs-submit-btn');
 
+  if (roleIndicator) {
+    roleIndicator.textContent = isSeller ? 'Acting as Seller' : 'Acting as Buyer';
+  }
   if (sellerBadge) {
     sellerBadge.textContent = s.sellerSubmitted ? '1. Seller Docs: Uploaded ✓' : '1. Seller Docs: Pending';
     sellerBadge.style.color = s.sellerSubmitted ? 'var(--status-verified)' : 'var(--text-secondary)';
@@ -4668,18 +5526,17 @@ function renderSoldDocsModalUI() {
   }
   if (overallBadge) {
     if (isSaleVerified) {
-      overallBadge.textContent = 'Completed · Sale Verified ✓';
+      overallBadge.textContent = 'Auto Status: Sold · Verified ✓';
     } else if (isSaleRejected) {
-      overallBadge.textContent = 'Rejected by Admin · Re-upload Docs';
+      overallBadge.textContent = 'Auto Status: Booked · Re-upload Docs';
     } else if (isCompleted) {
-      overallBadge.textContent = 'Completed · Pending Admin Verify';
+      overallBadge.textContent = 'Auto Status: Sold · Admin Verify Pending';
+    } else if (s.sellerSubmitted && !s.buyerSubmitted) {
+      overallBadge.textContent = 'Auto Status: Booked (Waiting for Buyer)';
+    } else if (!s.sellerSubmitted && s.buyerSubmitted) {
+      overallBadge.textContent = 'Auto Status: Booked (Waiting for Seller)';
     } else {
-      overallBadge.textContent =
-        s.sellerSubmitted && !s.buyerSubmitted
-          ? 'Waiting for Buyer Upload'
-          : !s.sellerSubmitted && s.buyerSubmitted
-            ? 'Waiting for Seller Upload'
-            : 'Awaiting Both Parties';
+      overallBadge.textContent = 'Auto Status: Available (Awaiting Docs)';
     }
   }
   if (infoNote) {
@@ -4691,7 +5548,7 @@ function renderSoldDocsModalUI() {
       infoNote.style.color = 'var(--status-verified)';
     } else {
       infoNote.textContent =
-        'Both buyer and seller documents & payment proofs are stored privately and shared only between the buyer, seller, and trust admin. Property marks Sold automatically once both sides complete their upload.';
+        'Both buyer and seller documents & payment proofs are stored privately and shared only between the buyer, seller, and trust admin. Property status updates automatically (Available → Booked → Sold) from uploaded documents.';
       infoNote.style.color = '';
     }
   }
@@ -4703,7 +5560,6 @@ function renderSoldDocsModalUI() {
     buyerTag.textContent = !isSeller ? (isCompleted ? 'Your Upload ✓' : 'Your Upload') : 'Buyer Upload (Read-Only)';
   }
 
-  // Seller buyer-picker dropdown visibility & lock
   if (buyerSelectWrap) {
     buyerSelectWrap.classList.toggle('hidden', !isSeller);
   }
@@ -4724,7 +5580,6 @@ function renderSoldDocsModalUI() {
     dateInput.readOnly = isCompleted || (!isSeller && s.sellerSubmitted);
   }
 
-  // Enable only the active user's inputs (and disable both if completed)
   const canEditSeller = isSeller && !isCompleted;
   const canEditBuyer = !isSeller && !isCompleted;
 
@@ -4772,26 +5627,29 @@ function renderSoldDocsModalUI() {
     if (!isCompleted) {
       if (isSeller) {
         submitBtn.textContent = s.buyerSubmitted
-          ? 'Upload Seller Docs & Complete Sale'
+          ? 'Confirm Seller Docs & Mark Sold'
           : s.buyerId
-            ? 'Save Seller Docs & Notify Buyer'
-            : 'Save Seller Docs (Awaiting Buyer)';
+            ? 'Confirm Booking & Notify Buyer'
+            : 'Confirm Seller Docs (Auto: Booked)';
       } else {
         submitBtn.textContent = s.sellerSubmitted
-          ? 'Upload Buyer Docs & Complete Buy'
-          : 'Upload Buyer Docs & Notify Seller';
+          ? 'Confirm Buyer Docs & Mark Sold'
+          : 'Confirm Booking & Notify Seller';
       }
     }
   }
+
+  renderClosingStepUI();
 }
 
 async function openSoldDocsModal(propertyItem, returnViewAfterSold = null, linkedRequest = null) {
-  if (!requireVerifiedUser('upload buy/sale closing documents')) return;
-  const modal = document.getElementById('sold-docs-modal');
+  if (!requireDocumentVerifiedUser('upload buy or sale closing documents', true)) return;
+  const viewSection = document.getElementById('view-property-closing');
   const form = document.getElementById('sold-docs-form');
-  if (!modal || !form || !propertyItem) return;
+  if (!viewSection || !form || !propertyItem) return;
 
   form.reset();
+  state.closingStep = 1;
   const isSeller = state.user.uid === propertyItem.ownerId;
   const todayStr = new Date().toISOString().slice(0, 10);
 
@@ -4806,6 +5664,7 @@ async function openSoldDocsModal(propertyItem, returnViewAfterSold = null, linke
   state.soldModalState = {
     propertyId: propertyItem.id,
     propertyTitle: propertyItem.title || 'Property Listing',
+    propertyStatus: propertyItem.status || 'Available',
     ownerId: propertyItem.ownerId || '',
     sellerName: propertyItem.ownerName || (isSeller ? state.profile?.displayName || state.user.displayName || 'Gharana Owner' : 'Property Owner'),
     role: isSeller ? 'seller' : 'buyer',
@@ -4832,13 +5691,12 @@ async function openSoldDocsModal(propertyItem, returnViewAfterSold = null, linke
     adminVerificationStatus: 'pending',
     adminReviewNote: '',
     existingCreatedAt: null,
-    returnViewAfterSold
+    returnViewAfterSold: returnViewAfterSold || (state.activeView !== 'property-closing' ? state.activeView : 'my-listings')
   };
 
   document.getElementById('sold-property-id').value = propertyItem.id;
-  document.getElementById('sold-docs-property-subtitle').textContent = `Listing: ${propertyItem.title || 'Property'}`;
+  document.getElementById('sold-docs-property-subtitle').textContent = `Listing: ${propertyItem.title || 'Property'} · Current Auto Status: ${propertyItem.status || 'Available'}`;
 
-  // Populate buyer dropdown for Seller
   const buyerSelect = document.getElementById('sold-buyer-select');
   const buyerSelectHint = document.getElementById('sold-buyer-select-hint');
   if (isSeller && buyerSelect) {
@@ -4849,7 +5707,7 @@ async function openSoldDocsModal(propertyItem, returnViewAfterSold = null, linke
         return score(a.status) - score(b.status);
       });
 
-    buyerSelect.innerHTML = `<option value="">-- Choose buyer from requests (optional while drafting) --</option>`;
+    buyerSelect.innerHTML = `<option value="">-- Choose buyer from requests (optional while booking) --</option>`;
     propertyReqs.forEach((req) => {
       const opt = document.createElement('option');
       opt.value = req.id;
@@ -4869,19 +5727,18 @@ async function openSoldDocsModal(propertyItem, returnViewAfterSold = null, linke
     if (buyerSelectHint) {
       buyerSelectHint.textContent =
         propertyReqs.length === 0
-          ? 'No visit/buy requests on this property yet. You can upload your seller documents now; once a buyer sends a request and you accept it, they can upload their buyer documents & payment proof.'
+          ? 'No visit/buy requests on this property yet. Uploading seller docs sets the property to Booked; once a buyer sends a request and you accept it, they can upload buyer docs to finalize Sold.'
           : 'Select the buyer to link them to this closing so they can upload their buyer document & payment proof.';
     }
   }
 
   renderSoldDocsModalUI();
-  modal.classList.remove('hidden');
+  switchView('property-closing');
 
   try {
     const existingSnap = await getDoc(doc(db, 'properties', propertyItem.id, 'soldRecords', 'closing'));
     if (existingSnap.exists() && state.soldModalState.propertyId === propertyItem.id) {
       const rec = existingSnap.data();
-      // Support both two-party format and any earlier legacy record
       const isTwoPartyRecord = typeof rec.sellerSubmitted === 'boolean';
       state.soldModalState.existingCreatedAt = isTwoPartyRecord ? rec.createdAt || null : null;
       state.soldModalState.ownerId = rec.ownerId || state.soldModalState.ownerId;
@@ -4936,7 +5793,7 @@ async function openSoldDocsModal(propertyItem, returnViewAfterSold = null, linke
 }
 
 async function openClosingForRequest(requestId, propertyId) {
-  if (!requireVerifiedUser('open property buy/sale closing')) return;
+  if (!requireDocumentVerifiedUser('open property buy or sale closing', true)) return;
   const reqObj =
     state.incomingRequests.find((r) => r.id === requestId) ||
     state.outgoingRequests.find((r) => r.id === requestId) ||
@@ -4969,7 +5826,9 @@ async function openClosingForRequest(requestId, propertyId) {
 }
 
 function closeSoldDocsModal() {
-  document.getElementById('sold-docs-modal')?.classList.add('hidden');
+  if (state.activeView === 'property-closing') {
+    switchView(state.soldModalState.returnViewAfterSold || 'property-detail', { replaceHistory: true });
+  }
 }
 
 async function handleSoldDocFileChange(e, kind) {
@@ -5005,11 +5864,20 @@ async function handleSoldDocFileChange(e, kind) {
 
 async function handleSoldDocsSubmit(e) {
   e.preventDefault();
-  if (!requireVerifiedUser('upload property closing documents')) return;
+  if (!requireDocumentVerifiedUser('upload property closing documents', true)) return;
 
   const s = state.soldModalState;
   const propertyId = s.propertyId;
   if (!propertyId) return;
+
+  if (!validateClosingStep(1)) {
+    setClosingStep(1);
+    return;
+  }
+  if (!validateClosingStep(2)) {
+    setClosingStep(2);
+    return;
+  }
 
   const isSeller = s.role === 'seller';
   const buyerNameInputVal = (document.getElementById('sold-buyer-name')?.value || '').trim().slice(0, 80);
@@ -5017,43 +5885,6 @@ async function handleSoldDocsSubmit(e) {
   const soldDate = (document.getElementById('sold-date-input')?.value || '').trim().slice(0, 32);
   const sellerNotes = (document.getElementById('sold-notes-input')?.value || '').trim().slice(0, 300);
   const buyerNotes = (document.getElementById('sold-buyer-notes-input')?.value || '').trim().slice(0, 300);
-
-  if (!saleAmount || saleAmount <= 0) {
-    showToast('Please enter a valid final sale amount.', 'error');
-    return;
-  }
-  if (soldDate.length < 4) {
-    showToast('Please choose a valid closing date.', 'error');
-    return;
-  }
-
-  if (isSeller) {
-    if (!s.sellerPropertyDocBase64) {
-      showToast('Please upload the Seller Property / Sale Deed document.', 'error');
-      return;
-    }
-    if (!s.sellerPaymentDocBase64) {
-      showToast('Please upload the Seller Payment Receipt.', 'error');
-      return;
-    }
-  } else {
-    if (!s.requestId) {
-      showToast('An accepted request from the seller is required to upload buyer closing docs.', 'error');
-      return;
-    }
-    if (!s.buyerDocBase64) {
-      showToast('Please upload the Buyer Document (ID / Signed Agreement).', 'error');
-      return;
-    }
-    if (!s.buyerPaymentDocBase64) {
-      showToast('Please upload the Buyer Payment Proof (UTR / Receipt).', 'error');
-      return;
-    }
-    if ((buyerNameInputVal || s.buyerName).trim().length < 2) {
-      showToast('Please enter the buyer name.', 'error');
-      return;
-    }
-  }
 
   const submitBtn = document.getElementById('sold-docs-submit-btn');
   if (submitBtn) submitBtn.disabled = true;
@@ -5151,7 +5982,6 @@ async function handleSoldDocsSubmit(e) {
       });
     }
 
-    // Auto-accept linked Pending request if Seller linked a buyer directly from closing modal
     if (isSeller && s.requestId) {
       const linkedReq = state.incomingRequests.find((r) => r.id === s.requestId);
       if (linkedReq && linkedReq.status === 'Pending') {
@@ -5163,27 +5993,30 @@ async function handleSoldDocsSubmit(e) {
       }
     }
 
-    // Mark property Sold ONLY when BOTH buyer & seller have uploaded; if seller starts first, set Booked
+    const currentProp =
+      state.myListings.find((l) => l.id === propertyId) ||
+      state.listings.find((l) => l.id === propertyId) ||
+      (state.currentDetailProperty?.id === propertyId ? state.currentDetailProperty : null);
+    const currentStatus = currentProp?.status || s.propertyStatus || 'Available';
+    let nextPropStatus = currentStatus;
+
+    // Document-driven status: 1 party docs = Booked | Both buyer & seller docs = Sold
     if (nextClosingStatus === 'completed') {
+      nextPropStatus = 'Sold';
       batch.update(propRef, {
         status: 'Sold',
         updatedAt: serverTimestamp()
       });
-    } else if (isSeller) {
-      const currentProp =
-        state.myListings.find((l) => l.id === propertyId) ||
-        state.listings.find((l) => l.id === propertyId);
-      if (currentProp && currentProp.status === 'Available') {
-        batch.update(propRef, {
-          status: 'Booked',
-          updatedAt: serverTimestamp()
-        });
-      }
+    } else if (currentStatus === 'Available') {
+      nextPropStatus = 'Booked';
+      batch.update(propRef, {
+        status: 'Booked',
+        updatedAt: serverTimestamp()
+      });
     }
 
     await batch.commit();
 
-    // Send real-time notification to the other party
     const targetTitle = (s.propertyTitle || 'Property').slice(0, 55);
     if (nextClosingStatus === 'completed') {
       const otherUid = isSeller ? s.buyerId : s.ownerId;
@@ -5201,50 +6034,49 @@ async function handleSoldDocsSubmit(e) {
         userId: state.user.uid,
         type: 'property_sold',
         title: `Purchase completed: ${targetTitle}`,
-        body: `All closing documents & payment proofs from both buyer and seller are verified. Listing marked Sold.`,
+        body: `All closing documents & payment proofs from both buyer and seller are submitted. Listing automatically marked Sold.`,
         relatedId: propertyId,
         targetView: 'property-detail'
       });
-      showToast('Both buyer & seller docs uploaded! Property purchase completed and marked Sold.');
+      showToast('Both buyer & seller docs uploaded! Property automatically marked Sold.');
     } else if (isSeller) {
       if (s.buyerId) {
         await createAppNotification({
           userId: s.buyerId,
           type: 'property_sold',
-          title: `Upload buyer docs: ${targetTitle}`,
-          body: `Seller uploaded property deed & payment receipt. Upload your buyer document & payment proof to complete purchase.`,
+          title: `Booked · Upload buyer docs: ${targetTitle}`,
+          body: `Seller uploaded property deed & payment receipt. Property is now Booked — upload your buyer document & payment proof to mark Sold.`,
           relatedId: propertyId,
           targetView: 'property-detail'
         });
-        showToast('Seller docs saved! Buyer notified to upload their docs & payment proof.');
+        showToast('Seller docs saved (Property Booked)! Buyer notified to upload their docs.');
       } else {
-        showToast('Seller docs saved! Accept & link a buyer request so they can upload buyer docs.');
+        showToast('Seller docs saved (Property Booked)! Link a buyer request to complete Sold.');
       }
     } else {
       if (s.ownerId) {
         await createAppNotification({
           userId: s.ownerId,
           type: 'property_sold',
-          title: `Buyer docs uploaded: ${targetTitle}`,
-          body: `${safeBuyerName} uploaded buyer document & payment proof. Upload your property deed & receipt to finalize Sold status.`,
+          title: `Booked · Buyer docs uploaded: ${targetTitle}`,
+          body: `${safeBuyerName} uploaded buyer document & payment proof. Property is now Booked — upload your property deed & receipt to mark Sold.`,
           relatedId: propertyId,
           targetView: 'property-detail'
         });
       }
-      showToast('Buyer docs & payment proof uploaded! Seller notified to complete their upload.');
+      showToast('Buyer docs uploaded (Property Booked)! Seller notified to upload their docs.');
     }
 
-    const returnView = s.returnViewAfterSold;
-    closeSoldDocsModal();
+    const returnView = s.returnViewAfterSold || 'property-detail';
     if (state.currentDetailProperty?.id === propertyId) {
       const updatedProp = {
         ...state.currentDetailProperty,
-        status: nextClosingStatus === 'completed' ? 'Sold' : state.currentDetailProperty.status
+        status: nextPropStatus
       };
       state.currentDetailProperty = updatedProp;
       renderPropertyDetailPage(updatedProp);
     }
-    if (returnView) switchView(returnView);
+    switchView(returnView, { replaceHistory: true });
   } catch (err) {
     showToast('Could not save closing documents. Please verify all inputs.', 'error');
     handleFirestoreError(err, OperationType.WRITE, `properties/${propertyId}/soldRecords/closing`);
@@ -5281,11 +6113,14 @@ function openNotificationsDrawer(initialTab = null) {
     state.activeNotifTab = initialTab;
   }
   document.getElementById('notifications-modal')?.classList.remove('hidden');
+  openOverlayModalHistory('notifications-modal');
   renderNotificationsDrawer();
 }
 
-function closeNotificationsDrawer() {
-  document.getElementById('notifications-modal')?.classList.add('hidden');
+function closeNotificationsDrawer(silent = false) {
+  const modal = document.getElementById('notifications-modal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  dismissOverlayModal('notifications-modal', silent);
 }
 
 function setNotificationsDrawerTab(tab) {
@@ -5342,7 +6177,7 @@ async function handleNotificationItemClick(notifId) {
     return;
   }
 
-  closeNotificationsDrawer();
+  closeNotificationsDrawer(true);
   if (item.targetView === 'requests') {
     state.activeRequestTab = item.type === 'visit_request' ? 'incoming' : 'outgoing';
     switchView('requests');
@@ -5382,7 +6217,7 @@ function renderNotificationsDrawer() {
       </div>
     `;
     document.getElementById('notif-signin-btn')?.addEventListener('click', () => {
-      closeNotificationsDrawer();
+      closeNotificationsDrawer(true);
       openAuthModal('signin');
     });
     return;
@@ -5464,7 +6299,7 @@ function renderNotificationsDrawer() {
         const msgId = btn.getAttribute('data-msg-id');
         const propId = btn.getAttribute('data-admin-msg-prop');
         if (msgId) await handleAdminMessageRead(msgId);
-        closeNotificationsDrawer();
+        closeNotificationsDrawer(true);
         if (propId) openPropertyDetail(propId);
       });
     });
@@ -5596,10 +6431,13 @@ function openAuthModal(mode = 'signin') {
   form?.reset();
   setAuthModalMode(mode);
   modal?.classList.remove('hidden');
+  openOverlayModalHistory('auth-modal');
 }
 
-function closeAuthModal() {
-  document.getElementById('auth-modal')?.classList.add('hidden');
+function closeAuthModal(silent = false) {
+  const modal = document.getElementById('auth-modal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  dismissOverlayModal('auth-modal', silent);
 }
 
 function handleSignInClick() {
@@ -5721,7 +6559,7 @@ async function handleSignOutClick() {
 }
 
 async function handleRequestStatusAction(requestId, nextStatus, ownerNote = '') {
-  if (!requireVerifiedUser('update visit request status')) return;
+  if (!requireDocumentVerifiedUser('accept or manage buy/visit requests', true)) return;
   const reqObj = state.incomingRequests.find((r) => r.id === requestId);
   const path = `requests/${requestId}`;
   try {
@@ -5863,6 +6701,8 @@ function attachPublicListingsListener() {
         if (refreshed) {
           state.currentDetailProperty = refreshed;
           renderPropertyDetailPage(refreshed);
+        } else {
+          renderDetailSimilarSection(state.currentDetailProperty);
         }
       }
     },
@@ -5953,6 +6793,12 @@ function attachUserListeners(user) {
         renderProfileEditView();
         renderSettingsView();
         renderVerifyView();
+        renderPropertyEditorGate();
+        renderMyListingsView();
+        renderRequestsView();
+        if (state.activeView === 'property-detail' && state.currentDetailProperty) {
+          renderPropertyDetailPage(state.currentDetailProperty);
+        }
       }
     },
     (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
@@ -6428,13 +7274,13 @@ function openAdminLockModal(mode = 'unlock') {
   };
   renderAdminLockModalUI();
   modal.classList.remove('hidden');
+  openOverlayModalHistory('admin-lock-modal');
 }
 
-function closeAdminLockModal() {
-  state.adminLockState.isDrawing = false;
-  state.adminLockState.selectedDots = [];
-  state.adminLockState.pointerPos = null;
-  document.getElementById('admin-lock-modal')?.classList.add('hidden');
+function closeAdminLockModal(silent = false) {
+  const modal = document.getElementById('admin-lock-modal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  dismissOverlayModal('admin-lock-modal', silent);
 }
 
 function completeAdminPatternStroke() {
@@ -6529,7 +7375,7 @@ function completeAdminPatternStroke() {
 
 function finalizeAdminUnlockAfterGate() {
   state.adminGateUnlocked = true;
-  closeAdminLockModal();
+  closeAdminLockModal(true);
 
   if (!state.user) {
     state.adminPendingAfterSignIn = true;
@@ -6583,7 +7429,7 @@ function lockSecretAdminDashboard(exitToExplore = true) {
   state.adminGateUnlocked = false;
   state.adminPendingAfterSignIn = false;
   if (['#admin', '#secret-admin'].includes(window.location.hash.toLowerCase())) {
-    history.replaceState(null, '', window.location.pathname + window.location.search);
+    replaceAppHistory({ modal: '' });
   }
   if (exitToExplore && state.activeView === 'admin') {
     switchView('explore');
@@ -6618,13 +7464,13 @@ function openAdminDocViewer(src, title = 'Uploaded Document', subtitle = 'Docume
   if (titleEl) titleEl.textContent = title;
   if (subEl) subEl.textContent = subtitle;
   modal.classList.remove('hidden');
+  openOverlayModalHistory('admin-doc-viewer-modal');
 }
 
-function closeAdminDocViewer() {
+function closeAdminDocViewer(silent = false) {
   const modal = document.getElementById('admin-doc-viewer-modal');
-  const imgEl = document.getElementById('admin-doc-viewer-img');
-  if (imgEl) imgEl.src = '';
-  modal?.classList.add('hidden');
+  if (!modal || modal.classList.contains('hidden')) return;
+  dismissOverlayModal('admin-doc-viewer-modal', silent);
 }
 
 function openAdminMessageModal(presetUserId = '', presetPropertyId = '') {
@@ -6672,10 +7518,13 @@ function openAdminMessageModal(presetUserId = '', presetPropertyId = '') {
   }
 
   modal.classList.remove('hidden');
+  openOverlayModalHistory('admin-message-modal');
 }
 
-function closeAdminMessageModal() {
-  document.getElementById('admin-message-modal')?.classList.add('hidden');
+function closeAdminMessageModal(silent = false) {
+  const modal = document.getElementById('admin-message-modal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  dismissOverlayModal('admin-message-modal', silent);
 }
 
 async function handleAdminSendMessage(e) {
@@ -6812,24 +7661,6 @@ async function handleAdminSaleVerification(propertyId, nextStatus, customNote = 
   } catch (err) {
     showToast('Could not update sale verification.', 'error');
     handleFirestoreError(err, OperationType.UPDATE, `properties/${propertyId}/soldRecords/closing`);
-  }
-}
-
-async function handleAdminPropertyStatusChange(propertyId, nextStatus) {
-  if (!isUserAdmin() || !propertyId) return;
-  try {
-    const payload = {
-      status: nextStatus,
-      updatedAt: serverTimestamp()
-    };
-    if (nextStatus !== 'Sold') {
-      payload.saleVerified = false;
-    }
-    await updateDoc(doc(db, 'properties', propertyId), payload);
-    showToast(`Property status set to ${nextStatus}.`);
-  } catch (err) {
-    showToast('Could not update property status.', 'error');
-    handleFirestoreError(err, OperationType.UPDATE, `properties/${propertyId}`);
   }
 }
 
@@ -7382,11 +8213,17 @@ function renderAdminDashboardView() {
                         </div>
 
                         <div class="pt-2.5 border-t border-hairline flex flex-wrap items-center justify-between gap-2">
-                          <select data-admin-prop-status="${escapeHtml(p.id)}" aria-label="Change property status" class="input-field rounded-lg px-2.5 py-1 text-[11px] font-medium">
-                            <option value="Available" ${p.status === 'Available' ? 'selected' : ''}>Available</option>
-                            <option value="Booked" ${p.status === 'Booked' ? 'selected' : ''}>Booked</option>
-                            <option value="Sold" ${p.status === 'Sold' ? 'selected' : ''}>Sold</option>
-                          </select>
+                          <span class="text-[11px] font-semibold" style="color: ${
+                            p.status === 'Sold'
+                              ? p.saleVerified
+                                ? 'var(--status-verified)'
+                                : 'var(--status-pending)'
+                              : p.status === 'Booked'
+                                ? 'var(--accent-primary)'
+                                : 'var(--text-secondary)'
+                          };">
+                            ${escapeHtml(p.status || 'Available')} · Auto
+                          </span>
 
                           <div class="flex flex-wrap items-center gap-1.5">
                             <button type="button" data-action="open-detail" data-id="${escapeHtml(p.id)}" data-return-view="admin" class="btn-outline px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer">
@@ -7464,11 +8301,16 @@ function renderAdminDashboardView() {
                               <p class="text-[11px] text-muted-theme truncate">${escapeHtml(u.role || 'Seeker')}${u.city ? ` · ${escapeHtml(u.city)}` : ''} · ${uPropsCount} ${uPropsCount === 1 ? 'listing' : 'listings'}</p>
                             </div>
                           </div>
-                          <div class="flex items-center gap-2 shrink-0">
+                          <div class="flex flex-wrap items-center gap-2 shrink-0">
+                            ${
+                              vStatus !== 'verified'
+                                ? `<button type="button" data-admin-direct-verify="${escapeHtml(uid)}" data-status="verified" class="btn-accent px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">Verify ✓</button>`
+                                : `<button type="button" data-admin-direct-verify="${escapeHtml(uid)}" data-status="unverified" class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer" style="color: var(--status-danger);">Revoke</button>`
+                            }
                             <button type="button" data-action="open-owner-profile" data-owner-id="${escapeHtml(uid)}" data-owner-name="${escapeHtml(u.displayName || 'User')}" data-owner-verified="${vStatus === 'verified' ? '1' : '0'}" class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
                               Profile
                             </button>
-                            <button type="button" data-admin-message-user="${escapeHtml(uid)}" class="btn-accent px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
+                            <button type="button" data-admin-message-user="${escapeHtml(uid)}" class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
                               ✉ Message
                             </button>
                           </div>
@@ -7614,17 +8456,21 @@ function renderAdminDashboardView() {
       );
     });
   });
+  container.querySelectorAll('[data-admin-direct-verify]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const uid = el.getAttribute('data-admin-direct-verify');
+      const status = el.getAttribute('data-status');
+      if (uid && status) {
+        const note = status === 'verified' ? 'Verified directly by Gharana Admin' : 'Verification revoked by Gharana Admin';
+        handleAdminVerificationAction(uid, status, note);
+      }
+    });
+  });
   container.querySelectorAll('[data-admin-verify-sale]').forEach((el) => {
     el.addEventListener('click', () => {
       const propId = el.getAttribute('data-admin-verify-sale');
       const status = el.getAttribute('data-sale-status');
       if (propId && status) handleAdminSaleVerification(propId, status);
-    });
-  });
-  container.querySelectorAll('[data-admin-prop-status]').forEach((sel) => {
-    sel.addEventListener('change', (e) => {
-      const propId = sel.getAttribute('data-admin-prop-status');
-      if (propId) handleAdminPropertyStatusChange(propId, e.target.value);
     });
   });
   container.querySelectorAll('[data-admin-ask-del-prop]').forEach((btn) => {
@@ -7930,6 +8776,8 @@ function wireEvents() {
     if (e.target.id === 'admin-doc-viewer-modal') closeAdminDocViewer();
   });
 
+  window.addEventListener('popstate', handleAppPopState);
+
   window.addEventListener('hashchange', () => {
     const h = window.location.hash.toLowerCase();
     if (h === '#admin' || h === '#secret-admin') {
@@ -7941,16 +8789,82 @@ function wireEvents() {
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
       e.preventDefault();
       openSecretAdminDashboard();
+    } else if (e.key === 'Escape' && state.activeModal) {
+      dismissOverlayModal(state.activeModal);
     }
+  });
+
+  // Property Comments Popup Modal Controls
+  document.getElementById('comments-modal-close-btn')?.addEventListener('click', () => closePropertyCommentsModal());
+  document.getElementById('comments-modal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'comments-modal') closePropertyCommentsModal();
+  });
+  document.getElementById('comments-modal-input')?.addEventListener('input', (e) => {
+    const val = e.target.value || '';
+    state.commentDraft = val;
+    const charCountEl = document.getElementById('comments-modal-char-count');
+    if (charCountEl) charCountEl.textContent = `${val.length} / 600`;
+  });
+  document.getElementById('comments-modal-form')?.addEventListener('submit', (e) => {
+    handlePostPropertyComment(e, state.currentDetailProperty);
   });
 
   document.getElementById('my-listings-post-btn')?.addEventListener('click', () => openPropertyEditorPage(null, 'my-listings'));
   document.getElementById('editor-signin-btn')?.addEventListener('click', handleSignInClick);
-  document.getElementById('editor-back-btn')?.addEventListener('click', () => switchView(state.editorReturnView || 'my-listings'));
-  document.getElementById('detail-back-btn')?.addEventListener('click', () => switchView(state.detailReturnView || 'explore'));
-  document.getElementById('owner-profile-back-btn')?.addEventListener('click', () => switchView(state.ownerProfileReturnView || 'property-detail'));
-  document.getElementById('settings-back-btn')?.addEventListener('click', () => switchView(state.settingsReturnView || 'explore'));
+  document.getElementById('editor-back-btn')?.addEventListener('click', () => goBackInApp(state.editorReturnView || 'my-listings'));
+  document.getElementById('closing-back-btn')?.addEventListener('click', () => goBackInApp(state.soldModalState.returnViewAfterSold || 'property-detail'));
+  document.getElementById('detail-back-btn')?.addEventListener('click', () => goBackInApp(state.detailReturnView || 'explore'));
+  document.getElementById('owner-profile-back-btn')?.addEventListener('click', () => goBackInApp(state.ownerProfileReturnView || 'property-detail'));
+  document.getElementById('settings-back-btn')?.addEventListener('click', () => goBackInApp(state.settingsReturnView || 'explore'));
   document.getElementById('cancel-property-form-btn')?.addEventListener('click', () => switchView(state.editorReturnView || 'my-listings'));
+
+  // Multi-page Property Editor Step Controls
+  document.querySelectorAll('[data-editor-next]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = Number(btn.getAttribute('data-editor-next')) || state.editorStep + 1;
+      setEditorStep(next, true);
+    });
+  });
+  document.querySelectorAll('[data-editor-prev]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const prev = Number(btn.getAttribute('data-editor-prev')) || state.editorStep - 1;
+      if (window.history.state?.view === 'property-editor' && Number(window.history.state?.editorStep) > prev && state.historyDepth > 0) {
+        window.history.back();
+      } else {
+        setEditorStep(prev, false);
+      }
+    });
+  });
+  document.querySelectorAll('[data-editor-step-tab]').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const targetStep = Number(tab.getAttribute('data-editor-step-tab')) || 1;
+      setEditorStep(targetStep, true);
+    });
+  });
+
+  // Multi-page Closing (Confirm / Book / Sold) Step Controls
+  document.querySelectorAll('[data-closing-next]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = Number(btn.getAttribute('data-closing-next')) || state.closingStep + 1;
+      setClosingStep(next, true);
+    });
+  });
+  document.querySelectorAll('[data-closing-prev]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const prev = Number(btn.getAttribute('data-closing-prev')) || state.closingStep - 1;
+      if (window.history.state?.view === 'property-closing' && Number(window.history.state?.closingStep) > prev && state.historyDepth > 0) {
+        window.history.back();
+      } else {
+        setClosingStep(prev, false);
+      }
+    });
+  });
+  document.querySelectorAll('[data-closing-step-tab]').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const targetStep = Number(tab.getAttribute('data-closing-step-tab')) || 1;
+      setClosingStep(targetStep, true);
+    });
+  });
 
   // Settings Page Controls
   document.querySelectorAll('.theme-mode-btn').forEach((btn) => {
@@ -8165,12 +9079,8 @@ function wireEvents() {
     renderPhotoResizePreview();
   });
 
-  // Sold Documents Two-Party Closing Modal
-  document.getElementById('sold-docs-close-btn')?.addEventListener('click', closeSoldDocsModal);
+  // Property Confirm / Book / Sold Two-Party Closing Page
   document.getElementById('sold-docs-cancel-btn')?.addEventListener('click', closeSoldDocsModal);
-  document.getElementById('sold-docs-modal')?.addEventListener('click', (e) => {
-    if (e.target.id === 'sold-docs-modal') closeSoldDocsModal();
-  });
   document.getElementById('sold-buyer-select')?.addEventListener('change', (e) => {
     const reqId = e.target.value;
     const reqObj = state.incomingRequests.find((r) => r.id === reqId);
@@ -8223,7 +9133,7 @@ function wireEvents() {
       if (listing) openPropertyEditorPage(listing, 'my-listings');
     } else if (action === 'open-sold-docs' && id) {
       const listing = state.myListings.find((l) => l.id === id);
-      if (listing) openSoldDocsModal(listing);
+      if (listing) openSoldDocsModal(listing, 'my-listings');
     } else if (action === 'open-closing-for-request' && id) {
       const propertyId = target.getAttribute('data-property-id') || '';
       openClosingForRequest(id, propertyId);
@@ -8251,13 +9161,6 @@ function wireEvents() {
       const status = target.getAttribute('data-status');
       if (uid && status) handleAdminVerificationAction(uid, status);
     }
-  });
-
-  document.getElementById('main-app')?.addEventListener('change', (e) => {
-    const target = e.target.closest('[data-action="change-status"]');
-    if (!target) return;
-    const id = target.getAttribute('data-id');
-    if (id) handleStatusChange(id, target.value);
   });
 }
 
@@ -8311,6 +9214,7 @@ function openInstallGuideModal() {
     `;
   }
   modal.classList.remove('hidden');
+  openOverlayModalHistory('install-guide-modal');
 }
 
 async function triggerAppInstall() {
@@ -8354,14 +9258,14 @@ function initPWAInstallAndOffline() {
   document.getElementById('header-install-app-btn')?.addEventListener('click', triggerAppInstall);
   document.getElementById('settings-install-app-btn')?.addEventListener('click', triggerAppInstall);
   document.getElementById('install-guide-close-btn')?.addEventListener('click', () => {
-    document.getElementById('install-guide-modal')?.classList.add('hidden');
+    dismissOverlayModal('install-guide-modal');
   });
   document.getElementById('install-guide-done-btn')?.addEventListener('click', () => {
-    document.getElementById('install-guide-modal')?.classList.add('hidden');
+    dismissOverlayModal('install-guide-modal');
   });
   document.getElementById('install-guide-modal')?.addEventListener('click', (e) => {
     if (e.target.id === 'install-guide-modal') {
-      document.getElementById('install-guide-modal')?.classList.add('hidden');
+      dismissOverlayModal('install-guide-modal');
     }
   });
 
@@ -8383,6 +9287,7 @@ function initPWAInstallAndOffline() {
 async function initApp() {
   initSplashScreen();
   applyTheme(state.theme, false);
+  replaceAppHistory({ view: 'explore', detailId: '', editorStep: 1, closingStep: 1, modal: '' });
   wireEvents();
   initPWAInstallAndOffline();
   initExploreSentinelObserver();
