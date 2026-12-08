@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <circle cx="256" cy="256" r="256" fill="#1f5c48"/>
-  <g transform="translate(256 256) scale(0.92) translate(-256 -256)">
-    <path d="M256 112 116 226v164c0 13.3 10.7 24 24 24h76V304c0-13.3 10.7-24 24-24h32c13.3 0 24 10.7 24 24v110h76c13.3 0 24-10.7 24-24V226L256 112Z" fill="#f8f7f4"/>
-    <circle cx="256" cy="214" r="20" fill="#1f5c48"/>
+  <circle cx="256" cy="256" r="256" fill="#f8f7f4"/>
+  <g transform="translate(256 256) scale(0.86) translate(-256 -256)">
+    <path d="M256 112 116 226v164c0 13.3 10.7 24 24 24h76V304c0-13.3 10.7-24 24-24h32c13.3 0 24 10.7 24 24v110h76c13.3 0 24-10.7 24-24V226L256 112Z" fill="#1f5c48"/>
+    <circle cx="256" cy="214" r="20" fill="#f8f7f4"/>
   </g>
 </svg>

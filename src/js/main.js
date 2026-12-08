@@ -10299,25 +10299,51 @@ function wireEvents() {
 
 // ---------- Android PWA Install & Offline Status ----------
 
+const PWA_INSTALLED_STORAGE_KEY = 'gharana_pwa_installed';
+
+function isRunningAsInstalledApp() {
+  try {
+    const matchMode = (mode) => Boolean(window.matchMedia && window.matchMedia(`(display-mode: ${mode})`).matches);
+    const inAppDisplayMode =
+      matchMode('standalone') ||
+      matchMode('fullscreen') ||
+      matchMode('minimal-ui') ||
+      matchMode('window-controls-overlay');
+    const iosStandalone = window.navigator && window.navigator.standalone === true;
+    const androidAppReferrer = typeof document !== 'undefined' && (document.referrer || '').startsWith('android-app://');
+    const savedInstalled = safeStorageGet(PWA_INSTALLED_STORAGE_KEY, '') === '1';
+    return Boolean(inAppDisplayMode || iosStandalone || androidAppReferrer || savedInstalled);
+  } catch (_) {
+    return false;
+  }
+}
+
 function updateInstallAppButtons() {
   const headerBtn = document.getElementById('header-install-app-btn');
   const settingsGroup = document.getElementById('settings-app-install-group');
   const settingsBtn = document.getElementById('settings-install-app-btn');
   const settingsSub = document.getElementById('settings-install-subtitle');
 
-  const isStandalone =
-    window.matchMedia?.('(display-mode: standalone)').matches ||
-    window.navigator?.standalone === true;
-  state.pwaInstalled = Boolean(isStandalone);
+  const isInstalled = isRunningAsInstalledApp();
+  state.pwaInstalled = isInstalled;
 
   if (state.pwaInstalled) {
-    headerBtn?.classList.add('hidden');
+    if (headerBtn) {
+      headerBtn.classList.add('hidden');
+      headerBtn.classList.remove('inline-flex');
+      headerBtn.style.display = 'none';
+    }
     settingsGroup?.classList.add('hidden');
     return;
   }
 
   settingsGroup?.classList.remove('hidden');
-  headerBtn?.classList.toggle('hidden', !state.pwaDeferredPrompt);
+  const showHeaderInstall = Boolean(state.pwaDeferredPrompt);
+  if (headerBtn) {
+    headerBtn.classList.toggle('hidden', !showHeaderInstall);
+    headerBtn.classList.toggle('inline-flex', showHeaderInstall);
+    headerBtn.style.display = showHeaderInstall ? 'inline-flex' : 'none';
+  }
   if (settingsBtn) settingsBtn.textContent = state.pwaDeferredPrompt ? 'Install App' : 'How to Install';
   if (settingsSub) {
     settingsSub.textContent = state.pwaDeferredPrompt
@@ -10357,6 +10383,8 @@ async function triggerAppInstall() {
       const choice = await state.pwaDeferredPrompt.userChoice;
       if (choice?.outcome === 'accepted') {
         state.pwaDeferredPrompt = null;
+        state.pwaInstalled = true;
+        safeStorageSet(PWA_INSTALLED_STORAGE_KEY, '1');
         showToast('Gharana installed on your home screen!');
       }
     } catch (err) {
@@ -10375,8 +10403,23 @@ function initPWAInstallAndOffline() {
 
   updateInstallAppButtons();
 
+  if (typeof navigator !== 'undefined' && typeof navigator.getInstalledRelatedApps === 'function') {
+    navigator
+      .getInstalledRelatedApps()
+      .then((apps) => {
+        if (Array.isArray(apps) && apps.length > 0) {
+          safeStorageSet(PWA_INSTALLED_STORAGE_KEY, '1');
+          state.pwaDeferredPrompt = null;
+          updateInstallAppButtons();
+        }
+      })
+      .catch(() => {});
+  }
+
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
+    // Browser fired beforeinstallprompt, so app is not currently installed on this device/browser
+    safeStorageSet(PWA_INSTALLED_STORAGE_KEY, '0');
     state.pwaDeferredPrompt = e;
     updateInstallAppButtons();
   });
@@ -10384,6 +10427,7 @@ function initPWAInstallAndOffline() {
   window.addEventListener('appinstalled', () => {
     state.pwaDeferredPrompt = null;
     state.pwaInstalled = true;
+    safeStorageSet(PWA_INSTALLED_STORAGE_KEY, '1');
     updateInstallAppButtons();
     showToast('Gharana app installed!');
   });
