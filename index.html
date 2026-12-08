@@ -305,16 +305,31 @@
       <!-- VIEW 3: CLEAN MY LISTINGS (MINI GRID ITEMS) -->
       <section id="view-my-listings" class="view-section hidden">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
+          <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-6 border-b border-hairline">
             <div>
               <p class="text-xs font-semibold text-muted-theme mb-1">Owner Inventory</p>
               <h2 class="font-display text-3xl font-semibold text-primary-theme">My Listings</h2>
               <p id="my-listings-subtitle" class="text-xs text-secondary-theme mt-1 tabular-nums">Manage your published properties</p>
             </div>
-            <button id="my-listings-post-btn" type="button" class="btn-accent px-4 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
-              + Upload Property
-            </button>
+            <div class="flex flex-wrap items-center gap-3">
+              <div class="inline-flex items-center p-1 rounded-xl surface-subtle shrink-0" role="tablist" aria-label="Filter My Listings by type">
+                <button type="button" data-mylist-tab="all" class="mylist-tab-btn px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer btn-accent">
+                  All (<span id="mylist-count-all" class="tabular-nums">0</span>)
+                </button>
+                <button type="button" data-mylist-tab="rent" class="mylist-tab-btn px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer text-secondary-theme inline-flex items-center gap-1.5">
+                  <span>Rent &amp; PG (<span id="mylist-count-rent" class="tabular-nums">0</span>)</span>
+                  <span id="mylist-rent-warn-badge" class="hidden px-1.5 py-0.5 rounded-full text-[10px] font-bold text-white tabular-nums" style="background-color: #c2410c;">0</span>
+                </button>
+                <button type="button" data-mylist-tab="sale" class="mylist-tab-btn px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer text-secondary-theme">
+                  Sale &amp; Sold (<span id="mylist-count-sale" class="tabular-nums">0</span>)
+                </button>
+              </div>
+              <button id="my-listings-post-btn" type="button" class="btn-accent px-4 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+                + Upload Property
+              </button>
+            </div>
           </div>
+          <div id="my-listings-rent-alerts" class="hidden mt-5 space-y-3"></div>
           <div id="my-listings-container" class="mt-7">
             <!-- Populated dynamically -->
           </div>
@@ -598,11 +613,11 @@
 
               <div class="surface-subtle rounded-xl p-4 text-xs text-secondary-theme space-y-1">
                 <p class="font-semibold text-primary-theme">How Status Updates Automatically</p>
-                <p>No closing documents = <strong>Available</strong> · Seller OR Buyer uploads documents &amp; payment proof = <strong>Booked</strong> · Both Seller &amp; Buyer upload documents &amp; payment proofs = <strong>Sold</strong>.</p>
+                <p id="closing-status-rule-note">No closing documents = <strong>Available</strong> · Seller OR Buyer uploads documents &amp; payment proof = <strong>Booked</strong> · Both Seller &amp; Buyer upload documents &amp; payment proofs = <strong>Sold</strong>.</p>
               </div>
 
               <div id="sold-buyer-select-wrap" class="hidden surface-subtle rounded-xl p-4 space-y-2">
-                <label for="sold-buyer-select" class="block text-xs font-semibold text-primary-theme">Select Buyer from Property Requests</label>
+                <label id="sold-buyer-select-label" for="sold-buyer-select" class="block text-xs font-semibold text-primary-theme">Select Buyer from Property Requests</label>
                 <select id="sold-buyer-select" class="input-field w-full rounded-xl px-3.5 py-2.5 text-xs">
                   <option value="">-- Choose buyer request --</option>
                 </select>
@@ -613,16 +628,49 @@
 
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label for="sold-buyer-name" class="block text-xs font-semibold text-secondary-theme mb-1.5">Buyer Name</label>
+                  <label id="sold-buyer-name-label" for="sold-buyer-name" class="block text-xs font-semibold text-secondary-theme mb-1.5">Buyer Name</label>
                   <input id="sold-buyer-name" type="text" maxlength="80" placeholder="Buyer full name" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm" />
                 </div>
                 <div>
-                  <label for="sold-amount-input" class="block text-xs font-semibold text-secondary-theme mb-1.5">Final Amount (₹)</label>
+                  <label id="sold-amount-label" for="sold-amount-input" class="block text-xs font-semibold text-secondary-theme mb-1.5">Final Amount (₹)</label>
                   <input id="sold-amount-input" type="number" required min="1" max="1000000000" placeholder="8500000" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums" />
                 </div>
                 <div>
-                  <label for="sold-date-input" class="block text-xs font-semibold text-secondary-theme mb-1.5">Booking / Closing Date</label>
+                  <label id="sold-date-label" for="sold-date-input" class="block text-xs font-semibold text-secondary-theme mb-1.5">Booking / Closing Date</label>
                   <input id="sold-date-input" type="date" required class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm" />
+                </div>
+              </div>
+
+              <!-- Rental Agreement Time & Deposit Block (Visible for Rent / PG) -->
+              <div id="closing-rental-fields" class="hidden surface-subtle rounded-2xl p-4 sm:p-5 border border-hairline space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p class="text-xs font-semibold text-primary-theme">Rental Agreement Period &amp; Timer</p>
+                    <p class="text-[11px] text-muted-theme">Tracks agreement duration and shows automatic warnings before completion.</p>
+                  </div>
+                  <span id="closing-agreement-duration-preview" class="text-xs font-semibold accent-text tabular-nums">11 Months</span>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label for="closing-agreement-months" class="block text-xs font-semibold text-secondary-theme mb-1.5">Agreement Duration</label>
+                    <select id="closing-agreement-months" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm">
+                      <option value="1">1 Month</option>
+                      <option value="3">3 Months</option>
+                      <option value="6">6 Months</option>
+                      <option value="11" selected>11 Months (Standard)</option>
+                      <option value="12">12 Months (1 Year)</option>
+                      <option value="24">24 Months (2 Years)</option>
+                      <option value="0">Custom End Date</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="closing-agreement-end-date" class="block text-xs font-semibold text-secondary-theme mb-1.5">Agreement End Date</label>
+                    <input id="closing-agreement-end-date" type="date" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm" />
+                  </div>
+                  <div>
+                    <label for="closing-security-deposit" class="block text-xs font-semibold text-secondary-theme mb-1.5">Security Deposit (₹, Optional)</label>
+                    <input id="closing-security-deposit" type="number" min="0" max="100000000" placeholder="50000" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums" />
+                  </div>
                 </div>
               </div>
 
@@ -1757,6 +1805,40 @@
             </button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- Official Booking / Rent / Sold Receipt Modal -->
+    <div id="receipt-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="receipt-modal-title">
+      <div class="surface-card rounded-t-2xl sm:rounded-2xl w-full sm:max-w-xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
+        <div class="px-5 py-4 border-b border-hairline flex items-start justify-between gap-3 shrink-0">
+          <div class="min-w-0">
+            <p id="receipt-modal-subtitle" class="text-xs font-medium text-muted-theme truncate">Official Gharana Receipt</p>
+            <h3 id="receipt-modal-title" class="font-display text-xl font-semibold text-primary-theme">Download &amp; Share Receipt</h3>
+          </div>
+          <button type="button" id="receipt-modal-close-btn" aria-label="Close receipt" class="btn-outline w-10 h-10 rounded-full flex items-center justify-center text-sm shrink-0 cursor-pointer">✕</button>
+        </div>
+
+        <div class="flex-1 overflow-y-auto p-4 sm:p-5 surface-subtle">
+          <div id="receipt-loading-state" class="hidden py-12 text-center text-xs text-secondary-theme">
+            Generating official receipt...
+          </div>
+          <canvas id="receipt-preview-canvas" class="w-full h-auto rounded-xl border border-hairline shadow-sm bg-white"></canvas>
+        </div>
+
+        <div class="p-4 sm:p-5 border-t border-hairline flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+          <button type="button" id="receipt-copy-btn" class="btn-outline px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px]">
+            Copy Summary
+          </button>
+          <div class="flex flex-wrap items-center gap-2.5 ml-auto">
+            <button type="button" id="receipt-share-btn" class="btn-outline px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px]">
+              Share Receipt
+            </button>
+            <button type="button" id="receipt-download-btn" class="btn-accent px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px]">
+              Download PNG
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 

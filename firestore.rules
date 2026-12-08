@@ -134,7 +134,9 @@ service cloud.firestore {
           'ownerId', 'ownerName', 'ownerVerified', 'title', 'listingType',
           'category', 'price', 'city', 'locality', 'bedrooms', 'bathrooms',
           'areaSqFt', 'description', 'amenities', 'photos', 'status',
-          'saleVerified', 'createdAt', 'updatedAt'
+          'saleVerified', 'rentalAgreementStart', 'rentalAgreementEnd',
+          'rentalAgreementMonths', 'rentalTenantId', 'rentalTenantName',
+          'rentalDeposit', 'createdAt', 'updatedAt'
         ]) &&
         data.ownerId is string && isValidId(data.ownerId) &&
         data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 80 &&
@@ -155,6 +157,12 @@ service cloud.firestore {
         data.photos[0] is string && data.photos[0].size() >= 10 && data.photos[0].size() <= 180000 &&
         data.status in ['Available', 'Booked', 'Sold'] &&
         (!('saleVerified' in data) || data.saleVerified is bool) &&
+        (!('rentalAgreementStart' in data) || (data.rentalAgreementStart is string && data.rentalAgreementStart.size() <= 32)) &&
+        (!('rentalAgreementEnd' in data) || (data.rentalAgreementEnd is string && data.rentalAgreementEnd.size() <= 32)) &&
+        (!('rentalAgreementMonths' in data) || ((data.rentalAgreementMonths is int || data.rentalAgreementMonths is float) && data.rentalAgreementMonths >= 0 && data.rentalAgreementMonths <= 120)) &&
+        (!('rentalTenantId' in data) || (data.rentalTenantId is string && (data.rentalTenantId == '' || isValidId(data.rentalTenantId)))) &&
+        (!('rentalTenantName' in data) || (data.rentalTenantName is string && data.rentalTenantName.size() <= 80)) &&
+        (!('rentalDeposit' in data) || ((data.rentalDeposit is int || data.rentalDeposit is float) && data.rentalDeposit >= 0 && data.rentalDeposit <= 100000000)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -225,6 +233,7 @@ service cloud.firestore {
           'sellerNotes', 'buyerSubmitted', 'buyerDocBase64', 'buyerDocName',
           'buyerPaymentDocBase64', 'buyerPaymentDocName', 'buyerNotes',
           'closingStatus', 'adminVerificationStatus', 'adminReviewNote',
+          'listingType', 'agreementStartDate', 'agreementEndDate', 'agreementMonths', 'securityDeposit',
           'createdAt', 'updatedAt'
         ]) &&
         data.propertyId is string && data.propertyId == propertyId && isValidId(data.propertyId) &&
@@ -271,6 +280,11 @@ service cloud.firestore {
         data.closingStatus in ['awaiting_buyer', 'awaiting_seller', 'completed'] &&
         (!('adminVerificationStatus' in data) || data.adminVerificationStatus in ['pending', 'verified', 'rejected']) &&
         (!('adminReviewNote' in data) || (data.adminReviewNote is string && data.adminReviewNote.size() <= 250)) &&
+        (!('listingType' in data) || data.listingType in ['Rent', 'Sale', 'PG']) &&
+        (!('agreementStartDate' in data) || (data.agreementStartDate is string && data.agreementStartDate.size() <= 32)) &&
+        (!('agreementEndDate' in data) || (data.agreementEndDate is string && data.agreementEndDate.size() <= 32)) &&
+        (!('agreementMonths' in data) || ((data.agreementMonths is int || data.agreementMonths is float) && data.agreementMonths >= 0 && data.agreementMonths <= 120)) &&
+        (!('securityDeposit' in data) || ((data.securityDeposit is int || data.securityDeposit is float) && data.securityDeposit >= 0 && data.securityDeposit <= 100000000)) &&
         (
           (data.sellerSubmitted == true && data.buyerSubmitted == true && data.closingStatus == 'completed') ||
           (data.sellerSubmitted == true && data.buyerSubmitted == false && data.closingStatus == 'awaiting_buyer') ||
@@ -324,7 +338,7 @@ service cloud.firestore {
         data.userId is string && isValidId(data.userId) &&
         data.actorId is string && isValidId(data.actorId) &&
         data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
-        data.type in ['visit_request', 'request_update', 'property_sold', 'verification_update', 'property_comment', 'admin_message'] &&
+        data.type in ['visit_request', 'request_update', 'property_sold', 'verification_update', 'property_comment', 'admin_message', 'rent_expiry'] &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
         data.body is string && data.body.size() >= 2 && data.body.size() <= 300 &&
         data.relatedId is string && data.relatedId.size() <= 128 &&
@@ -512,6 +526,12 @@ service cloud.firestore {
         incoming().ownerVerified == true &&
         incoming().status == 'Available' &&
         (!('saleVerified' in incoming()) || incoming().saleVerified == false) &&
+        (!('rentalAgreementStart' in incoming()) || incoming().rentalAgreementStart == '') &&
+        (!('rentalAgreementEnd' in incoming()) || incoming().rentalAgreementEnd == '') &&
+        (!('rentalAgreementMonths' in incoming()) || incoming().rentalAgreementMonths == 0) &&
+        (!('rentalTenantId' in incoming()) || incoming().rentalTenantId == '') &&
+        (!('rentalTenantName' in incoming()) || incoming().rentalTenantName == '') &&
+        (!('rentalDeposit' in incoming()) || incoming().rentalDeposit == 0) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         isDocumentVerifiedUser();
@@ -525,29 +545,67 @@ service cloud.firestore {
         (
           (isOwner(existing().ownerId) &&
             isDocumentVerifiedUser() &&
+            (existing().status == 'Available' || incoming().listingType == existing().listingType) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'ownerName', 'title', 'listingType', 'category', 'price',
               'city', 'locality', 'bedrooms', 'bathrooms', 'areaSqFt',
-              'description', 'amenities', 'photos', 'status', 'updatedAt'
+              'description', 'amenities', 'photos', 'status',
+              'rentalAgreementStart', 'rentalAgreementEnd', 'rentalAgreementMonths',
+              'rentalTenantId', 'rentalTenantName', 'rentalDeposit', 'updatedAt'
             ]) &&
             (
-              incoming().status == existing().status ||
+              (
+                incoming().status == existing().status &&
+                (
+                  (
+                    !incoming().diff(existing()).affectedKeys().hasAny([
+                      'rentalAgreementStart', 'rentalAgreementEnd', 'rentalAgreementMonths',
+                      'rentalTenantId', 'rentalTenantName', 'rentalDeposit'
+                    ])
+                  ) ||
+                  (
+                    existing().status == 'Booked' &&
+                    existing().listingType in ['Rent', 'PG']
+                  )
+                )
+              ) ||
               (
                 existing().status != 'Sold' &&
                 incoming().status == 'Booked' &&
                 existsAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing) &&
-                getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.closingStatus in ['awaiting_buyer', 'awaiting_seller']
+                (
+                  getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.closingStatus in ['awaiting_buyer', 'awaiting_seller'] ||
+                  (
+                    existing().listingType in ['Rent', 'PG'] &&
+                    getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.closingStatus == 'completed'
+                  )
+                )
               ) ||
               (
+                existing().listingType == 'Sale' &&
                 incoming().status == 'Sold' &&
                 existsAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing) &&
                 getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.closingStatus == 'completed'
+              ) ||
+              (
+                existing().status == 'Booked' &&
+                existing().listingType in ['Rent', 'PG'] &&
+                incoming().status == 'Available' &&
+                (!('rentalAgreementStart' in incoming()) || incoming().rentalAgreementStart == '') &&
+                (!('rentalAgreementEnd' in incoming()) || incoming().rentalAgreementEnd == '') &&
+                (!('rentalAgreementMonths' in incoming()) || incoming().rentalAgreementMonths == 0) &&
+                (!('rentalTenantId' in incoming()) || incoming().rentalTenantId == '') &&
+                (!('rentalTenantName' in incoming()) || incoming().rentalTenantName == '') &&
+                (!('rentalDeposit' in incoming()) || incoming().rentalDeposit == 0)
               )
             )
           ) ||
           (
             isDocumentVerifiedUser() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'rentalAgreementStart', 'rentalAgreementEnd', 'rentalAgreementMonths',
+              'rentalTenantId', 'rentalTenantName', 'rentalDeposit', 'updatedAt'
+            ]) &&
             existsAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing) &&
             getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.buyerId == request.auth.uid &&
             getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.buyerSubmitted == true &&
@@ -559,6 +617,14 @@ service cloud.firestore {
                 getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.sellerSubmitted == false
               ) ||
               (
+                existing().listingType in ['Rent', 'PG'] &&
+                existing().status in ['Available', 'Booked'] &&
+                incoming().status == 'Booked' &&
+                getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.closingStatus == 'completed' &&
+                getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.sellerSubmitted == true
+              ) ||
+              (
+                existing().listingType == 'Sale' &&
                 existing().status in ['Available', 'Booked'] &&
                 incoming().status == 'Sold' &&
                 getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.closingStatus == 'completed' &&
@@ -646,7 +712,12 @@ service cloud.firestore {
           (
             existing().closingStatus != 'completed' ||
             ('adminVerificationStatus' in existing() && existing().adminVerificationStatus == 'rejected') ||
-            isAdmin()
+            isAdmin() ||
+            (
+              isOwner(existing().ownerId) &&
+              exists(/databases/$(database)/documents/properties/$(propertyId)) &&
+              get(/databases/$(database)/documents/properties/$(propertyId)).data.listingType in ['Rent', 'PG']
+            )
           ) &&
           (
             (
@@ -682,6 +753,7 @@ service cloud.firestore {
                 'buyerId', 'requestId', 'buyerName', 'sellerName', 'saleAmount', 'soldDate',
                 'sellerSubmitted', 'sellerPropertyDocBase64', 'sellerPropertyDocName',
                 'sellerPaymentDocBase64', 'sellerPaymentDocName', 'sellerNotes',
+                'listingType', 'agreementStartDate', 'agreementEndDate', 'agreementMonths', 'securityDeposit',
                 'closingStatus', 'adminVerificationStatus', 'adminReviewNote', 'updatedAt'
               ])
             ) ||
@@ -711,6 +783,7 @@ service cloud.firestore {
                 'buyerId', 'requestId', 'buyerName',
                 'buyerSubmitted', 'buyerDocBase64', 'buyerDocName',
                 'buyerPaymentDocBase64', 'buyerPaymentDocName', 'buyerNotes',
+                'listingType', 'agreementStartDate', 'agreementEndDate', 'agreementMonths', 'securityDeposit',
                 'closingStatus', 'adminVerificationStatus', 'adminReviewNote', 'updatedAt'
               ])
             ) ||

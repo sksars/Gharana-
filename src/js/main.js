@@ -49,6 +49,18 @@ import {
   runAISearchAndRecommendations,
   scorePropertyForUser
 } from './aiEngine.js';
+import {
+  getPropertyShareUrl,
+  getTodayIsoDate,
+  parseIsoDateMidnight,
+  addMonthsToIsoDate,
+  formatShortDisplayDate,
+  getRentalAgreementStats,
+  buildReceiptDescriptor,
+  renderReceiptToCanvas,
+  buildReceiptTextSummary,
+  downloadReceiptPng
+} from './receiptUtils.js';
 
 const MAX_PROPERTY_PHOTOS = 5;
 const EXPLORE_PAGE_STEP = 6;
@@ -145,6 +157,10 @@ const state = {
   viewedOwner: null,
   publicProfileSyncedUid: null,
   profileTab: 'listings',
+  myListingsTab: 'all',
+  pendingReleaseId: null,
+  rentExpiryNotifiedIds: new Set(),
+  activeReceiptContext: null,
   authModalMode: 'signin',
   authCooldowns: {
     verifyEmailUntil: 0,
@@ -154,6 +170,8 @@ const state = {
   soldModalState: {
     propertyId: '',
     propertyTitle: '',
+    propertyStatus: 'Available',
+    listingType: 'Sale',
     ownerId: '',
     sellerName: '',
     role: 'seller',
@@ -162,6 +180,11 @@ const state = {
     buyerName: '',
     saleAmount: 0,
     soldDate: '',
+    agreementStartDate: '',
+    agreementEndDate: '',
+    agreementMonths: 11,
+    agreementEndEdited: false,
+    securityDeposit: 0,
     sellerSubmitted: false,
     sellerPropertyDocBase64: '',
     sellerPropertyDocName: '',
@@ -395,7 +418,8 @@ function updateNotificationsBadge() {
   if (!badge) return;
   const unreadAlerts = state.notifications.filter((n) => !n.isRead).length;
   const unreadAdminMsgs = state.adminMessages.filter((m) => !m.isRead).length;
-  const unreadCount = unreadAlerts + unreadAdminMsgs;
+  const rentalWarnCount = typeof getUserRentalWarnings === 'function' ? getUserRentalWarnings().length : 0;
+  const unreadCount = unreadAlerts + unreadAdminMsgs + rentalWarnCount;
   if (!state.user || unreadCount === 0) {
     badge.classList.add('hidden');
     badge.textContent = '0';
@@ -609,6 +633,9 @@ function hideModalDomById(modalId) {
     document.getElementById('admin-message-modal')?.classList.add('hidden');
   } else if (modalId === 'install-guide-modal') {
     document.getElementById('install-guide-modal')?.classList.add('hidden');
+  } else if (modalId === 'receipt-modal') {
+    state.activeReceiptContext = null;
+    document.getElementById('receipt-modal')?.classList.add('hidden');
   }
   if (state.activeModal === modalId) {
     state.activeModal = '';
@@ -624,7 +651,8 @@ function hideAllOverlayModalsDom() {
     'admin-lock-modal',
     'admin-doc-viewer-modal',
     'admin-message-modal',
-    'install-guide-modal'
+    'install-guide-modal',
+    'receipt-modal'
   ].forEach(hideModalDomById);
   state.activeModal = '';
 }
@@ -845,6 +873,192 @@ function renderLoadMoreFooterHtml({ shownCount, totalCount, hasMoreInDb = false,
   `;
 }
 
+function isRentalListingType(listingType) {
+  return listingType === 'Rent' || listingType === 'PG';
+}
+
+function findPropertyById(propertyId) {
+  if (!propertyId) return null;
+  return (
+    state.myListings.find((l) => l.id === propertyId) ||
+    state.listings.find((l) => l.id === propertyId) ||
+    (state.currentDetailProperty?.id === propertyId ? state.currentDetailProperty : null) ||
+    state.viewedOwner?.listings?.find((l) => l.id === propertyId) ||
+    null
+  );
+}
+
+function getTenantActiveRentals() {
+  if (!state.user) return [];
+  const uid = state.user.uid;
+  const acceptedPropIds = new Set(
+    state.outgoingRequests
+      .filter((r) => r.status === 'Accepted' || r.status === 'Completed')
+      .map((r) => r.propertyId)
+  );
+  const seen = new Set();
+  const matches = [];
+  state.listings.forEach((item) => {
+    if (!item || seen.has(item.id) || state.deletedPropertyIds.has(item.id)) return;
+    if (!isRentalListingType(item.listingType) || item.status !== 'Booked') return;
+    if (item.ownerId === uid) return;
+    if (item.rentalTenantId === uid || acceptedPropIds.has(item.id)) {
+      seen.add(item.id);
+      matches.push(item);
+    }
+  });
+  return matches;
+}
+
+function getUserRentalWarnings() {
+  if (!state.user) return [];
+  const warnings = [];
+  const seenIds = new Set();
+
+  state.myListings.forEach((item) => {
+    if (!item || state.deletedPropertyIds.has(item.id)) return;
+    if (!isRentalListingType(item.listingType) || item.status !== 'Booked') return;
+    const stats = getRentalAgreementStats(item);
+    if (stats.hasDates && (stats.urgency === 'expiring_soon' || stats.urgency === 'expired')) {
+      seenIds.add(item.id);
+      warnings.push({ item, role: 'Owner', stats });
+    }
+  });
+
+  getTenantActiveRentals().forEach((item) => {
+    if (seenIds.has(item.id)) return;
+    const stats = getRentalAgreementStats(item);
+    if (stats.hasDates && (stats.urgency === 'expiring_soon' || stats.urgency === 'expired')) {
+      seenIds.add(item.id);
+      warnings.push({ item, role: 'Tenant', stats });
+    }
+  });
+
+  warnings.sort((a, b) => a.stats.remainingDays - b.stats.remainingDays);
+  return warnings;
+}
+
+function checkAndWarnRentalExpiry() {
+  if (!state.user) return;
+  const warnings = getUserRentalWarnings();
+  updateNotificationsBadge();
+  warnings.forEach(({ item, stats }) => {
+    const key = `${item.id}:${stats.urgency}`;
+    if (state.rentExpiryNotifiedIds.has(key)) return;
+    state.rentExpiryNotifiedIds.add(key);
+    const shortTitle = (item.title || 'Rental property').slice(0, 42);
+    if (stats.urgency === 'expired') {
+      showToast(`Agreement Completed: "${shortTitle}" (${stats.label}). Renew or mark Available.`, 'error');
+    } else {
+      showToast(`Rental Expiring Soon: "${shortTitle}" — ${stats.label}.`);
+    }
+  });
+}
+
+function renderRentalTimerHtml(item, compact = false) {
+  if (!item || !isRentalListingType(item.listingType) || item.status !== 'Booked') return '';
+  const stats = getRentalAgreementStats(item);
+  if (!stats.hasDates) {
+    return `
+      <div class="surface-subtle rounded-xl p-2.5 text-[11px] text-secondary-theme border border-hairline">
+        <span class="font-semibold text-primary-theme">Active Rental</span> · Set agreement dates to track duration &amp; expiry warnings.
+      </div>
+    `;
+  }
+
+  let statusColor = 'var(--accent-primary)';
+  let barColor = 'var(--accent-primary)';
+  let statusBadge = 'Active Rental';
+  let boxClass = 'surface-subtle border-hairline';
+
+  if (stats.urgency === 'expired') {
+    statusColor = '#b42318';
+    barColor = '#b42318';
+    statusBadge = 'Time Completed ⚠';
+    boxClass = 'border-[#b42318]/40 bg-[#b42318]/10';
+  } else if (stats.urgency === 'expiring_soon') {
+    statusColor = '#c2410c';
+    barColor = '#c2410c';
+    statusBadge = 'Expiring Soon ⚠';
+    boxClass = 'border-[#c2410c]/40 bg-[#c2410c]/10';
+  }
+
+  return `
+    <div class="rounded-xl ${compact ? 'p-2.5' : 'p-3.5'} border ${boxClass} space-y-1.5">
+      <div class="flex items-center justify-between gap-2 text-[11px]">
+        <span class="font-bold" style="color: ${statusColor};">${escapeHtml(statusBadge)}</span>
+        <span class="font-semibold tabular-nums" style="color: ${statusColor};">${escapeHtml(stats.label)}</span>
+      </div>
+      <div class="w-full h-1.5 rounded-full overflow-hidden bg-black/10 dark:bg-white/10">
+        <div class="h-full rounded-full transition-all" style="width: ${stats.progressPercent}%; background-color: ${barColor};"></div>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] text-secondary-theme tabular-nums">
+        <span>${escapeHtml(formatShortDisplayDate(stats.startDate))} → ${escapeHtml(formatShortDisplayDate(stats.endDate))}</span>
+        ${
+          item.rentalTenantName
+            ? `<span class="truncate max-w-[140px]">Tenant: ${escapeHtml(item.rentalTenantName)}</span>`
+            : stats.months > 0
+              ? `<span>${stats.months} mo term</span>`
+              : ''
+        }
+      </div>
+      ${
+        !compact && stats.warningText
+          ? `<p class="text-[11px] font-medium pt-0.5" style="color: ${statusColor};">${escapeHtml(stats.warningText)}</p>`
+          : ''
+      }
+    </div>
+  `;
+}
+
+async function sharePropertyListing(propertyItem) {
+  if (!propertyItem?.id) return;
+  const shareUrl = getPropertyShareUrl(propertyItem.id);
+  const priceText = formatINR(propertyItem.price, propertyItem.listingType);
+  const title = `${propertyItem.title || 'Property'} · Gharana`;
+  const text = `${propertyItem.title} (${priceText}) in ${propertyItem.locality}, ${propertyItem.city} — View on Gharana:`;
+
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title, text, url: shareUrl });
+      return;
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+    }
+  }
+
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast(`Property link copied: ${shareUrl}`);
+      return;
+    }
+  } catch (_) {}
+  showToast(`Share link: ${shareUrl}`);
+}
+
+function handleDeepLinkPropertyFromUrl() {
+  const hash = (window.location.hash || '').trim();
+  let propId = '';
+  const hashMatch = hash.match(/^#property-(.+)$/i);
+  if (hashMatch && hashMatch[1]) {
+    try {
+      propId = decodeURIComponent(hashMatch[1]).trim();
+    } catch (_) {
+      propId = hashMatch[1].trim();
+    }
+  }
+  if (!propId) {
+    try {
+      const qs = new URLSearchParams(window.location.search || '');
+      propId = (qs.get('property') || '').trim();
+    } catch (_) {}
+  }
+  if (propId && state.currentDetailProperty?.id !== propId) {
+    openPropertyDetail(propId, 'explore', false);
+  }
+}
+
 function buildPropertyCardHtml(item, options = {}) {
   const isSaved = state.savedMap.has(item.id);
   const coverPhoto = (item.photos && item.photos[0]) || './src/assets/images/listing_city_apartment_1796656292130.jpg';
@@ -871,7 +1085,7 @@ function buildPropertyCardHtml(item, options = {}) {
           <div class="flex items-start justify-between gap-4">
             <div class="min-w-0">
               <p class="text-xs text-muted-theme mb-1">
-                ${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)}${aiBadge ? ` &middot; <span class="font-semibold accent-text">${escapeHtml(aiBadge)}</span>` : ''}
+                ${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)}${item.status && item.status !== 'Available' ? ` &middot; <span class="font-semibold accent-text">${escapeHtml(item.status)}</span>` : ''}${aiBadge ? ` &middot; <span class="font-semibold accent-text">${escapeHtml(aiBadge)}</span>` : ''}
               </p>
               <h3 class="font-display text-lg font-semibold text-primary-theme cursor-pointer hover:underline truncate" data-action="open-detail" data-id="${escapeHtml(item.id)}">
                 ${escapeHtml(item.title)}
@@ -890,6 +1104,9 @@ function buildPropertyCardHtml(item, options = {}) {
               ${renderTrustLabel(Boolean(item.ownerVerified))}
             </div>
             <div class="flex items-center gap-2">
+              <button type="button" data-action="share-property" data-id="${escapeHtml(item.id)}" class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer" title="Share property link">
+                Share
+              </button>
               <button type="button" data-action="toggle-save" data-id="${escapeHtml(item.id)}" class="btn-outline px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
                 ${isSaved ? 'Saved ♥' : 'Save ♡'}
               </button>
@@ -920,7 +1137,7 @@ function buildPropertyCardHtml(item, options = {}) {
       <div class="p-3.5 flex-1 flex flex-col justify-between gap-2.5">
         <div>
           <p class="text-[11px] text-muted-theme mb-0.5 truncate">
-            ${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)}${aiBadge ? ` &middot; <span class="font-semibold accent-text">${escapeHtml(aiBadge)}</span>` : ''}
+            ${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)}${item.status && item.status !== 'Available' ? ` &middot; <span class="font-semibold accent-text">${escapeHtml(item.status)}</span>` : ''}${aiBadge ? ` &middot; <span class="font-semibold accent-text">${escapeHtml(aiBadge)}</span>` : ''}
           </p>
           <h3 class="font-display text-base font-semibold leading-snug text-primary-theme cursor-pointer hover:underline truncate" data-action="open-detail" data-id="${escapeHtml(item.id)}">
             ${escapeHtml(item.title)}
@@ -936,14 +1153,25 @@ function buildPropertyCardHtml(item, options = {}) {
               ${Number(item.bedrooms)} BHK &middot; ${Number(item.areaSqFt).toLocaleString('en-IN')} sq.ft
             </p>
           </div>
-          <button
-            type="button"
-            data-action="toggle-save"
-            data-id="${escapeHtml(item.id)}"
-            class="px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${isSaved ? 'btn-accent' : 'btn-outline'}"
-          >
-            ${isSaved ? 'Saved ♥' : 'Save ♡'}
-          </button>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-action="share-property"
+              data-id="${escapeHtml(item.id)}"
+              title="Share property link"
+              class="btn-outline px-2 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Share
+            </button>
+            <button
+              type="button"
+              data-action="toggle-save"
+              data-id="${escapeHtml(item.id)}"
+              class="px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${isSaved ? 'btn-accent' : 'btn-outline'}"
+            >
+              ${isSaved ? 'Saved ♥' : 'Save ♡'}
+            </button>
+          </div>
         </div>
       </div>
     </article>
@@ -1565,11 +1793,92 @@ function renderSavedView() {
 function renderMyListingsView() {
   const container = document.getElementById('my-listings-container');
   const subtitleEl = document.getElementById('my-listings-subtitle');
+  const alertsEl = document.getElementById('my-listings-rent-alerts');
+
+  const allItems = state.myListings;
+  const rentItems = allItems.filter((item) => isRentalListingType(item.listingType));
+  const saleItems = allItems.filter((item) => !isRentalListingType(item.listingType));
+  const userWarnings = getUserRentalWarnings();
+  const ownerRentWarnCount = rentItems.filter((item) => {
+    if (item.status !== 'Booked') return false;
+    const stats = getRentalAgreementStats(item);
+    return stats.hasDates && (stats.urgency === 'expiring_soon' || stats.urgency === 'expired');
+  }).length;
+
+  const countAllEl = document.getElementById('mylist-count-all');
+  const countRentEl = document.getElementById('mylist-count-rent');
+  const countSaleEl = document.getElementById('mylist-count-sale');
+  const rentWarnBadge = document.getElementById('mylist-rent-warn-badge');
+  if (countAllEl) countAllEl.textContent = String(allItems.length);
+  if (countRentEl) countRentEl.textContent = String(rentItems.length);
+  if (countSaleEl) countSaleEl.textContent = String(saleItems.length);
+  if (rentWarnBadge) {
+    rentWarnBadge.textContent = String(userWarnings.length);
+    rentWarnBadge.classList.toggle('hidden', userWarnings.length === 0);
+  }
+
+  document.querySelectorAll('.mylist-tab-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-mylist-tab') === state.myListingsTab;
+    btn.classList.toggle('btn-accent', active);
+    btn.classList.toggle('text-secondary-theme', !active);
+  });
+
   if (subtitleEl) {
     subtitleEl.textContent = state.user
-      ? `${state.myListings.length} published ${state.myListings.length === 1 ? 'property' : 'properties'}`
+      ? `${allItems.length} published (${rentItems.length} Rent/PG · ${saleItems.length} Sale)`
       : 'Manage your published properties';
   }
+
+  if (alertsEl) {
+    if (state.user && userWarnings.length > 0 && state.myListingsTab !== 'sale') {
+      alertsEl.classList.remove('hidden');
+      alertsEl.innerHTML = userWarnings
+        .map(({ item, role, stats }) => {
+          const isExpired = stats.urgency === 'expired';
+          const borderCol = isExpired ? '#b42318' : '#c2410c';
+          const isOwnerRole = role === 'Owner';
+          return `
+            <div class="rounded-2xl p-4 border flex flex-col sm:flex-row sm:items-center justify-between gap-3" style="border-color: ${borderCol}; background-color: ${isExpired ? 'rgba(180, 35, 24, 0.08)' : 'rgba(194, 65, 12, 0.08)'};">
+              <div class="min-w-0 space-y-1">
+                <div class="flex flex-wrap items-center gap-2 text-xs">
+                  <span class="font-bold" style="color: ${borderCol};">${isExpired ? 'Rental Time Completed ⚠' : 'Rental Expiring Soon ⚠'}</span>
+                  <span class="text-muted-theme">&middot;</span>
+                  <span class="font-semibold text-primary-theme truncate">${escapeHtml(item.title)}</span>
+                  <span class="text-[11px] text-secondary-theme">(${escapeHtml(role)})</span>
+                </div>
+                <p class="text-xs text-secondary-theme">${escapeHtml(stats.warningText)}</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <button type="button" data-action="open-receipt" data-id="${escapeHtml(item.id)}" class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[36px]">
+                  Receipt
+                </button>
+                ${
+                  isOwnerRole
+                    ? `
+                      <button type="button" data-action="renew-rental" data-id="${escapeHtml(item.id)}" class="btn-accent px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[36px]">
+                        Renew Agreement
+                      </button>
+                      <button type="button" data-action="ask-release" data-id="${escapeHtml(item.id)}" class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[36px]">
+                        Mark Available
+                      </button>
+                    `
+                    : `
+                      <button type="button" data-action="open-detail" data-id="${escapeHtml(item.id)}" class="btn-accent px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[36px]">
+                        View Property
+                      </button>
+                    `
+                }
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    } else {
+      alertsEl.classList.add('hidden');
+      alertsEl.innerHTML = '';
+    }
+  }
+
   if (!container) return;
 
   if (!state.user) {
@@ -1614,7 +1923,9 @@ function renderMyListingsView() {
       })()
     : '';
 
-  if (state.myListings.length === 0) {
+  const tenantRentals = state.myListingsTab === 'rent' ? getTenantActiveRentals() : [];
+
+  if (allItems.length === 0 && tenantRentals.length === 0) {
     container.innerHTML = `
       ${unverifiedSellNoticeHtml}
       <div class="surface-card rounded-2xl p-10 text-center max-w-xl mx-auto">
@@ -1642,107 +1953,272 @@ function renderMyListingsView() {
     return;
   }
 
-  const visibleListings = state.myListings.slice(0, state.myListingsVisibleCount);
-  const hasMoreInDb = state.myListings.length >= state.myListingsQueryLimit && state.myListingsQueryLimit < 200;
-  const footerHtml = renderLoadMoreFooterHtml({
-    shownCount: visibleListings.length,
-    totalCount: state.myListings.length,
-    hasMoreInDb,
-    isLoading: state.loadingMoreViews.has('my-listings'),
-    btnId: 'mylist-load-more-btn',
-    entityLabel: 'listings'
-  });
+  let filteredListings =
+    state.myListingsTab === 'rent' ? [...rentItems] : state.myListingsTab === 'sale' ? [...saleItems] : [...allItems];
+
+  if (state.myListingsTab === 'rent') {
+    filteredListings.sort((a, b) => {
+      const score = (x) => {
+        if (x.status !== 'Booked') return 2;
+        const st = getRentalAgreementStats(x);
+        if (st.urgency === 'expired') return 0;
+        if (st.urgency === 'expiring_soon') return 1;
+        return 1.5;
+      };
+      return score(a) - score(b);
+    });
+  }
+
+  const rentSummaryStripHtml =
+    state.myListingsTab === 'rent'
+      ? `
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+          <div class="surface-card rounded-xl p-3.5">
+            <p class="text-[11px] text-muted-theme">Total Rent &amp; PG</p>
+            <p class="font-display text-xl font-semibold text-primary-theme tabular-nums mt-0.5">${rentItems.length}</p>
+          </div>
+          <div class="surface-card rounded-xl p-3.5">
+            <p class="text-[11px] text-muted-theme">Active Rented</p>
+            <p class="font-display text-xl font-semibold accent-text tabular-nums mt-0.5">${rentItems.filter((x) => x.status === 'Booked').length}</p>
+          </div>
+          <div class="surface-card rounded-xl p-3.5">
+            <p class="text-[11px] text-muted-theme">Available for Rent</p>
+            <p class="font-display text-xl font-semibold text-primary-theme tabular-nums mt-0.5">${rentItems.filter((x) => x.status === 'Available').length}</p>
+          </div>
+          <div class="surface-card rounded-xl p-3.5">
+            <p class="text-[11px] text-muted-theme">Expiring / Due</p>
+            <p class="font-display text-xl font-semibold tabular-nums mt-0.5" style="color: ${ownerRentWarnCount > 0 ? '#c2410c' : 'var(--text-primary)'};">${ownerRentWarnCount}</p>
+          </div>
+        </div>
+      `
+      : '';
+
+  const visibleListings =
+    state.myListingsTab === 'all' ? filteredListings.slice(0, state.myListingsVisibleCount) : filteredListings;
+  const hasMoreInDb =
+    state.myListingsTab === 'all' &&
+    state.myListings.length >= state.myListingsQueryLimit &&
+    state.myListingsQueryLimit < 200;
+  const footerHtml =
+    state.myListingsTab === 'all'
+      ? renderLoadMoreFooterHtml({
+          shownCount: visibleListings.length,
+          totalCount: filteredListings.length,
+          hasMoreInDb,
+          isLoading: state.loadingMoreViews.has('my-listings'),
+          btnId: 'mylist-load-more-btn',
+          entityLabel: 'listings'
+        })
+      : '';
+
+  const emptyFilteredHtml =
+    visibleListings.length === 0
+      ? `
+        <div class="surface-card rounded-2xl p-8 text-center">
+          <p class="font-display text-lg font-semibold text-primary-theme mb-1">
+            ${state.myListingsTab === 'rent' ? 'No Rent or PG listings published yet' : 'No Sale listings published yet'}
+          </p>
+          <p class="text-xs text-secondary-theme mb-4">
+            ${state.myListingsTab === 'rent' ? 'Upload a Rent or PG property to track agreement dates, expiry warnings, and rental receipts.' : 'Upload a Sale property to track buyer closing and sale receipts.'}
+          </p>
+          <button type="button" id="mylist-tab-empty-post-btn" class="btn-accent px-5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+            + Upload Property
+          </button>
+        </div>
+      `
+      : '';
+
+  const tenantSectionHtml =
+    tenantRentals.length > 0
+      ? `
+        <div class="mt-8 pt-6 border-t border-hairline space-y-3">
+          <div>
+            <p class="text-xs font-semibold text-muted-theme">Tenant View</p>
+            <h3 class="font-display text-xl font-semibold text-primary-theme">Homes You Currently Rent (${tenantRentals.length})</h3>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            ${tenantRentals
+              .map((item) => {
+                const cover = (item.photos && item.photos[0]) || './src/assets/images/listing_city_apartment_1796656292130.jpg';
+                return `
+                  <article class="surface-card rounded-xl p-3.5 flex flex-col justify-between gap-3">
+                    <div class="flex items-center gap-3.5 min-w-0">
+                      <div class="w-16 h-16 rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}">
+                        <img src="${escapeHtml(cover)}" alt="${escapeHtml(item.title)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
+                      </div>
+                      <div class="flex-1 min-w-0">
+                        <p class="text-[11px] text-muted-theme truncate">${escapeHtml(item.listingType)} &middot; Host: ${escapeHtml(item.ownerName || 'Owner')}</p>
+                        <h4 class="font-display text-sm font-semibold text-primary-theme truncate cursor-pointer hover:underline" data-action="open-detail" data-id="${escapeHtml(item.id)}">${escapeHtml(item.title)}</h4>
+                        <p class="text-xs font-bold accent-text tabular-nums mt-0.5">${escapeHtml(formatINR(item.price, item.listingType))}</p>
+                      </div>
+                    </div>
+                    ${renderRentalTimerHtml(item, true)}
+                    <div class="flex items-center justify-end gap-2 pt-1">
+                      <button type="button" data-action="open-receipt" data-id="${escapeHtml(item.id)}" class="btn-accent px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
+                        Receipt
+                      </button>
+                      <button type="button" data-action="open-detail" data-id="${escapeHtml(item.id)}" class="btn-outline px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
+                        Open
+                      </button>
+                    </div>
+                  </article>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+      `
+      : '';
 
   container.innerHTML = `
     ${unverifiedSellNoticeHtml}
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-      ${visibleListings
-        .map((item) => {
-          const cover = (item.photos && item.photos[0]) || './src/assets/images/listing_city_apartment_1796656292130.jpg';
-          const isPendingDelete = state.pendingDeleteId === item.id;
-          return `
-            <article class="surface-card rounded-xl p-3.5 flex flex-col justify-between gap-3">
-              <div class="flex items-center gap-3.5 min-w-0">
-                <div class="w-20 h-20 rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}">
-                  <img src="${escapeHtml(cover)}" alt="${escapeHtml(item.title)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
-                </div>
+    ${rentSummaryStripHtml}
+    ${emptyFilteredHtml}
+    ${
+      visibleListings.length > 0
+        ? `
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            ${visibleListings
+              .map((item) => {
+                const cover = (item.photos && item.photos[0]) || './src/assets/images/listing_city_apartment_1796656292130.jpg';
+                const isPendingDelete = state.pendingDeleteId === item.id;
+                const isPendingRelease = state.pendingReleaseId === item.id;
+                const isRental = isRentalListingType(item.listingType);
+                const canReceipt = item.status === 'Booked' || item.status === 'Sold';
+                const rentalTimerHtml = isRental && item.status === 'Booked' ? renderRentalTimerHtml(item, true) : '';
 
-                <div class="flex-1 min-w-0">
-                  <p class="text-[11px] text-muted-theme truncate">
-                    ${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)} &middot; ${(item.photos || []).length}/5
-                  </p>
-                  <h3 class="font-display text-sm font-semibold text-primary-theme mt-0.5 cursor-pointer hover:underline truncate" data-action="open-detail" data-id="${escapeHtml(item.id)}">
-                    ${escapeHtml(item.title)}
-                  </h3>
-                  <p class="text-xs text-secondary-theme mt-0.5 truncate">${escapeHtml(item.locality)}, ${escapeHtml(item.city)}</p>
-                  <div class="flex items-center gap-2 mt-1">
-                    <p class="text-sm font-bold text-primary-theme tabular-nums">${escapeHtml(formatINR(item.price, item.listingType))}</p>
-                    ${
-                      item.status === 'Sold' && item.saleVerified
-                        ? `<span class="text-[10px] font-semibold" style="color: var(--status-verified);">Sale Verified ✓</span>`
-                        : item.status === 'Sold'
-                          ? `<span class="text-[10px] font-semibold" style="color: var(--status-pending);">Admin Verify Pending</span>`
-                          : ''
-                    }
-                  </div>
-                </div>
-              </div>
+                return `
+                  <article class="surface-card rounded-xl p-3.5 flex flex-col justify-between gap-3">
+                    <div class="flex items-center gap-3.5 min-w-0">
+                      <div class="w-20 h-20 rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}">
+                        <img src="${escapeHtml(cover)}" alt="${escapeHtml(item.title)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
+                      </div>
 
-              <div class="pt-2.5 border-t border-hairline flex items-center justify-between gap-2 flex-wrap">
-                <span class="text-[11px] font-semibold" style="color: ${
-                  item.status === 'Sold'
-                    ? item.saleVerified
-                      ? 'var(--status-verified)'
-                      : 'var(--status-pending)'
-                    : item.status === 'Booked'
-                      ? 'var(--accent-primary)'
-                      : 'var(--text-secondary)'
-                };">
-                  ${
-                    item.status === 'Sold'
-                      ? item.saleVerified
-                        ? 'Sold · Docs Verified ✓'
-                        : 'Sold · Docs Uploaded'
-                      : item.status === 'Booked'
-                        ? 'Booked · Docs Uploaded'
-                        : 'Available · Auto'
-                  }
-                </span>
+                      <div class="flex-1 min-w-0">
+                        <p class="text-[11px] text-muted-theme truncate">
+                          ${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)} &middot; ${(item.photos || []).length}/5
+                        </p>
+                        <h3 class="font-display text-sm font-semibold text-primary-theme mt-0.5 cursor-pointer hover:underline truncate" data-action="open-detail" data-id="${escapeHtml(item.id)}">
+                          ${escapeHtml(item.title)}
+                        </h3>
+                        <p class="text-xs text-secondary-theme mt-0.5 truncate">${escapeHtml(item.locality)}, ${escapeHtml(item.city)}</p>
+                        <div class="flex items-center gap-2 mt-1">
+                          <p class="text-sm font-bold text-primary-theme tabular-nums">${escapeHtml(formatINR(item.price, item.listingType))}</p>
+                          ${
+                            item.status === 'Sold' && item.saleVerified
+                              ? `<span class="text-[10px] font-semibold" style="color: var(--status-verified);">Sale Verified ✓</span>`
+                              : item.status === 'Sold'
+                                ? `<span class="text-[10px] font-semibold" style="color: var(--status-pending);">Admin Verify Pending</span>`
+                                : ''
+                          }
+                        </div>
+                      </div>
+                    </div>
 
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <button type="button" data-action="open-sold-docs" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1.5 rounded-lg text-[11px] font-semibold accent-text cursor-pointer min-h-[34px]">
-                    ${item.status === 'Sold' ? 'Sale Docs' : item.status === 'Booked' ? 'Closing Docs' : 'Book / Close Sale'}
-                  </button>
-                  <button type="button" data-action="edit-listing" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
-                    Edit
-                  </button>
-                  ${
-                    isPendingDelete
-                      ? `
-                        <button type="button" data-action="confirm-delete" data-id="${escapeHtml(item.id)}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-white cursor-pointer min-h-[34px]" style="background-color: var(--status-danger);">
-                          Confirm
+                    ${rentalTimerHtml}
+
+                    <div class="pt-2.5 border-t border-hairline flex items-center justify-between gap-2 flex-wrap">
+                      <span class="text-[11px] font-semibold" style="color: ${
+                        item.status === 'Sold'
+                          ? item.saleVerified
+                            ? 'var(--status-verified)'
+                            : 'var(--status-pending)'
+                          : item.status === 'Booked'
+                            ? 'var(--accent-primary)'
+                            : 'var(--text-secondary)'
+                      };">
+                        ${
+                          item.status === 'Sold'
+                            ? item.saleVerified
+                              ? 'Sold · Docs Verified ✓'
+                              : 'Sold · Docs Uploaded'
+                            : item.status === 'Booked'
+                              ? isRental
+                                ? 'Booked · Active Rental'
+                                : 'Booked · Docs Uploaded'
+                              : 'Available · Auto'
+                        }
+                      </span>
+
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <button type="button" data-action="open-sold-docs" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1.5 rounded-lg text-[11px] font-semibold accent-text cursor-pointer min-h-[34px]">
+                          ${
+                            isRental
+                              ? item.status === 'Booked'
+                                ? 'Renew / Docs'
+                                : 'Book / Agreement'
+                              : item.status === 'Sold'
+                                ? 'Sale Docs'
+                                : item.status === 'Booked'
+                                  ? 'Closing Docs'
+                                  : 'Book / Close Sale'
+                          }
                         </button>
-                        <button type="button" data-action="cancel-delete" class="btn-outline px-2 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
-                          Cancel
+                        ${
+                          canReceipt
+                            ? `
+                              <button type="button" data-action="open-receipt" data-id="${escapeHtml(item.id)}" class="btn-accent px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
+                                Receipt
+                              </button>
+                            `
+                            : ''
+                        }
+                        ${
+                          isRental && item.status === 'Booked'
+                            ? isPendingRelease
+                              ? `
+                                <button type="button" data-action="confirm-release" data-id="${escapeHtml(item.id)}" class="btn-accent px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
+                                  Set Available
+                                </button>
+                                <button type="button" data-action="cancel-release" class="btn-outline px-2 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
+                                  Cancel
+                                </button>
+                              `
+                              : `
+                                <button type="button" data-action="ask-release" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
+                                  Mark Available
+                                </button>
+                              `
+                            : ''
+                        }
+                        <button type="button" data-action="share-property" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
+                          Share
                         </button>
-                      `
-                      : `
-                        <button type="button" data-action="ask-delete" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]" style="color: var(--status-danger);">
-                          Delete
+                        <button type="button" data-action="edit-listing" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
+                          Edit
                         </button>
-                      `
-                  }
-                </div>
-              </div>
-            </article>
-          `;
-        })
-        .join('')}
-      ${footerHtml}
-    </div>
+                        ${
+                          isPendingDelete
+                            ? `
+                              <button type="button" data-action="confirm-delete" data-id="${escapeHtml(item.id)}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-white cursor-pointer min-h-[34px]" style="background-color: var(--status-danger);">
+                                Confirm
+                              </button>
+                              <button type="button" data-action="cancel-delete" class="btn-outline px-2 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
+                                Cancel
+                              </button>
+                            `
+                            : `
+                              <button type="button" data-action="ask-delete" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]" style="color: var(--status-danger);">
+                                Delete
+                              </button>
+                            `
+                        }
+                      </div>
+                    </div>
+                  </article>
+                `;
+              })
+              .join('')}
+            ${footerHtml}
+          </div>
+        `
+        : ''
+    }
+    ${tenantSectionHtml}
   `;
   document.getElementById('mylist-verify-now-btn')?.addEventListener('click', () => switchView('verify'));
   document.getElementById('mylist-load-more-btn')?.addEventListener('click', loadMoreMyListings);
+  document.getElementById('mylist-tab-empty-post-btn')?.addEventListener('click', () => openPropertyEditorPage(null, 'my-listings'));
 }
 
 function renderVerifyView() {
@@ -2557,11 +3033,25 @@ function renderRequestsView() {
                       }
                       ${
                         req.status === 'Accepted' || req.status === 'Completed'
-                          ? `
-                            <button type="button" data-action="open-closing-for-request" data-id="${escapeHtml(req.id)}" data-property-id="${escapeHtml(req.propertyId)}" class="btn-accent px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
-                              Sale Closing
-                            </button>
-                          `
+                          ? (() => {
+                              const linkedProp = findPropertyById(req.propertyId);
+                              const isRentalReq = linkedProp && isRentalListingType(linkedProp.listingType);
+                              const canReceipt = linkedProp && (linkedProp.status === 'Booked' || linkedProp.status === 'Sold');
+                              return `
+                                <button type="button" data-action="open-closing-for-request" data-id="${escapeHtml(req.id)}" data-property-id="${escapeHtml(req.propertyId)}" class="btn-accent px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
+                                  ${isRentalReq ? 'Rent Agreement' : 'Sale Closing'}
+                                </button>
+                                ${
+                                  canReceipt
+                                    ? `
+                                      <button type="button" data-action="open-receipt" data-id="${escapeHtml(req.propertyId)}" class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold accent-text cursor-pointer">
+                                        Receipt
+                                      </button>
+                                    `
+                                    : ''
+                                }
+                              `;
+                            })()
                           : ''
                       }
                       ${
@@ -2643,11 +3133,25 @@ function renderRequestsView() {
                     </button>
                     ${
                       req.status === 'Accepted' || req.status === 'Completed'
-                        ? `
-                          <button type="button" data-action="open-closing-for-request" data-id="${escapeHtml(req.id)}" data-property-id="${escapeHtml(req.propertyId)}" class="btn-accent px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
-                            Complete Buy / Docs
-                          </button>
-                        `
+                        ? (() => {
+                            const linkedProp = findPropertyById(req.propertyId);
+                            const isRentalReq = linkedProp && isRentalListingType(linkedProp.listingType);
+                            const canReceipt = linkedProp && (linkedProp.status === 'Booked' || linkedProp.status === 'Sold');
+                            return `
+                              <button type="button" data-action="open-closing-for-request" data-id="${escapeHtml(req.id)}" data-property-id="${escapeHtml(req.propertyId)}" class="btn-accent px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
+                                ${isRentalReq ? 'Rent Agreement / Docs' : 'Complete Buy / Docs'}
+                              </button>
+                              ${
+                                canReceipt
+                                  ? `
+                                    <button type="button" data-action="open-receipt" data-id="${escapeHtml(req.propertyId)}" class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold accent-text cursor-pointer">
+                                      Receipt
+                                    </button>
+                                  `
+                                  : ''
+                              }
+                            `;
+                          })()
                         : ''
                     }
                     ${
@@ -3395,16 +3899,20 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
           </div>
 
           <div class="surface-card rounded-2xl p-5 sm:p-6 space-y-4">
-            <div class="grid grid-cols-2 gap-2.5">
-              <button type="button" id="detail-save-btn" data-id="${escapeHtml(item.id)}" class="${isSaved ? 'btn-accent' : 'btn-outline'} w-full py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[44px]">
+            <div class="grid grid-cols-3 gap-2">
+              <button type="button" id="detail-save-btn" data-id="${escapeHtml(item.id)}" class="${isSaved ? 'btn-accent' : 'btn-outline'} w-full py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[44px]">
                 ${isSaved ? 'Saved ♥' : 'Save ♡'}
               </button>
-              <button type="button" id="detail-action-comments-btn" class="btn-outline w-full py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[44px]">
+              <button type="button" id="detail-action-comments-btn" class="btn-outline w-full py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[44px]">
                 Comments (<span id="detail-comments-btn-count" class="tabular-nums">${state.propertyComments.length}</span>)
+              </button>
+              <button type="button" id="detail-share-btn" data-id="${escapeHtml(item.id)}" class="btn-outline w-full py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[44px]">
+                Share ↗
               </button>
             </div>
 
             ${(() => {
+              const isRental = isRentalListingType(item.listingType);
               const matchingBuyerReq =
                 !isOwnerSelf && state.user
                   ? state.outgoingRequests.find(
@@ -3415,11 +3923,27 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
                 !isOwnerSelf && state.user && !matchingBuyerReq
                   ? state.outgoingRequests.find((r) => r.propertyId === item.id && r.status === 'Pending')
                   : null;
+              const isLinkedTenant = Boolean(state.user && item.rentalTenantId === state.user.uid);
+              const canViewReceipt =
+                (item.status === 'Booked' || item.status === 'Sold') &&
+                (isOwnerSelf || Boolean(matchingBuyerReq) || isLinkedTenant || isUserAdmin());
+              const rentalTimerBlock =
+                isRental && item.status === 'Booked' && (isOwnerSelf || Boolean(matchingBuyerReq) || isLinkedTenant)
+                  ? `<div class="pt-3 border-t border-hairline">${renderRentalTimerHtml(item, false)}</div>`
+                  : '';
+              const receiptBtnHtml = canViewReceipt
+                ? `
+                  <button type="button" id="detail-receipt-btn" class="btn-outline w-full py-2.5 rounded-xl text-xs sm:text-sm font-semibold accent-text cursor-pointer min-h-[42px]">
+                    Download / Share Receipt
+                  </button>
+                `
+                : '';
 
               if (isOwnerSelf) {
                 if (!isUserDocumentVerified()) {
                   const sellerGate = getVerificationGateDetails('manage or close property sales');
                   return `
+                    ${rentalTimerBlock}
                     <div class="pt-3 border-t border-hairline space-y-2.5">
                       <div class="surface-subtle rounded-xl p-3.5 space-y-2">
                         <p class="text-xs font-semibold text-primary-theme">${escapeHtml(sellerGate.title)}</p>
@@ -3432,10 +3956,29 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
                   `;
                 }
                 return `
+                  ${rentalTimerBlock}
                   <div class="pt-3 border-t border-hairline space-y-2.5">
                     <button type="button" id="detail-seller-closing-btn" class="btn-accent w-full py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
-                      ${item.status === 'Sold' ? 'View Buy/Sale Closing Docs' : 'Sale Closing (Seller & Buyer Docs)'}
+                      ${
+                        isRental
+                          ? item.status === 'Booked'
+                            ? 'Renew / Manage Rental Agreement'
+                            : 'Book Rental & Agreement Docs'
+                          : item.status === 'Sold'
+                            ? 'View Buy/Sale Closing Docs'
+                            : 'Sale Closing (Seller & Buyer Docs)'
+                      }
                     </button>
+                    ${receiptBtnHtml}
+                    ${
+                      isRental && item.status === 'Booked'
+                        ? `
+                          <button type="button" id="detail-release-rental-btn" class="btn-outline w-full py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer min-h-[42px]">
+                            Mark Rental Available Again
+                          </button>
+                        `
+                        : ''
+                    }
                     <button type="button" id="detail-edit-own-btn" class="btn-outline w-full py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
                       Edit This Property
                     </button>
@@ -3460,34 +4003,54 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
 
               const buyerClosingCard = matchingBuyerReq
                 ? `
+                  ${rentalTimerBlock}
                   <div class="pt-3 border-t border-hairline space-y-2.5">
                     <div class="accent-soft-bg rounded-xl p-3.5 space-y-2">
                       <p class="text-xs font-semibold text-primary-theme">
-                        ${item.status === 'Sold' ? 'Property Purchase Completed' : 'Approved for Purchase Closing'}
+                        ${
+                          isRental
+                            ? item.status === 'Booked'
+                              ? 'Rental Agreement Active'
+                              : 'Approved for Rental Booking'
+                            : item.status === 'Sold'
+                              ? 'Property Purchase Completed'
+                              : 'Approved for Purchase Closing'
+                        }
                       </p>
                       <p class="text-[11px] text-secondary-theme">
                         ${
-                          item.status === 'Sold'
-                            ? 'View the uploaded buyer & seller documents and payment proofs.'
-                            : 'Upload your buyer document and payment proof alongside the seller to complete buying this property.'
+                          isRental
+                            ? 'Upload your tenant ID & payment proof or review your rental agreement details.'
+                            : item.status === 'Sold'
+                              ? 'View the uploaded buyer & seller documents and payment proofs.'
+                              : 'Upload your buyer document and payment proof alongside the seller to complete buying this property.'
                         }
                       </p>
                       <button type="button" id="detail-buyer-closing-btn" class="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px]">
-                        ${item.status === 'Sold' ? 'View Closing Docs & Proofs' : 'Upload Buyer Docs & Payment'}
+                        ${
+                          isRental
+                            ? 'Upload / View Rental Docs'
+                            : item.status === 'Sold'
+                              ? 'View Closing Docs & Proofs'
+                              : 'Upload Buyer Docs & Payment'
+                        }
                       </button>
+                      ${receiptBtnHtml}
                     </div>
                   </div>
                 `
                 : matchingPendingReq && item.status !== 'Sold'
                   ? `
-                    <div class="pt-3 border-t border-hairline">
+                    ${rentalTimerBlock}
+                    <div class="pt-3 border-t border-hairline space-y-2.5">
                       <div class="surface-subtle rounded-xl p-3.5 text-xs text-secondary-theme space-y-1.5">
                         <p class="font-semibold text-primary-theme">Request Sent (Pending Host Approval)</p>
-                        <p class="text-[11px]">Once the seller accepts your request, you can upload your buyer document &amp; payment proof here to complete the purchase.</p>
+                        <p class="text-[11px]">Once the host accepts your request, you can upload your ${isRental ? 'tenant' : 'buyer'} document &amp; payment proof here.</p>
                       </div>
+                      ${receiptBtnHtml}
                     </div>
                   `
-                  : '';
+                  : `${rentalTimerBlock}${receiptBtnHtml ? `<div class="pt-3 border-t border-hairline">${receiptBtnHtml}</div>` : ''}`;
 
               if (item.status === 'Sold') {
                 return `
@@ -3509,7 +4072,7 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
                 ${buyerClosingCard}
                 <form id="detail-visit-form" class="pt-3 border-t border-hairline space-y-3">
                   <div class="flex items-center justify-between gap-2">
-                    <p class="text-xs font-semibold text-primary-theme">${item.listingType === 'Sale' ? 'Schedule Visit or Buy Inquiry' : 'Request a Property Visit'}</p>
+                    <p class="text-xs font-semibold text-primary-theme">${item.listingType === 'Sale' ? 'Schedule Visit or Buy Inquiry' : 'Request Rental Visit / Booking'}</p>
                     <span class="text-[10px] font-medium text-muted-theme">Verified Users Only</span>
                   </div>
                   <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3">
@@ -3524,10 +4087,10 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
                   </div>
                   <div>
                     <label for="detail-visit-message" class="block text-[11px] font-medium text-muted-theme mb-1">Message to Host</label>
-                    <textarea id="detail-visit-message" rows="3" required minlength="3" maxlength="500" placeholder="${item.listingType === 'Sale' ? 'Hi, I am interested in buying this property and would like to schedule a visit.' : 'Hi, I would love to visit this home this weekend.'}" class="input-field w-full rounded-xl px-3 py-2 text-xs"></textarea>
+                    <textarea id="detail-visit-message" rows="3" required minlength="3" maxlength="500" placeholder="${item.listingType === 'Sale' ? 'Hi, I am interested in buying this property and would like to schedule a visit.' : 'Hi, I would love to visit and rent this home.'}" class="input-field w-full rounded-xl px-3 py-2 text-xs"></textarea>
                   </div>
                   <button type="submit" id="detail-inquire-btn" class="btn-accent w-full py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
-                    ${item.listingType === 'Sale' ? 'Send Buy / Visit Request' : 'Send Visit Request'}
+                    ${item.listingType === 'Sale' ? 'Send Buy / Visit Request' : 'Send Rent / Visit Request'}
                   </button>
                 </form>
 
@@ -3586,13 +4149,25 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
   document.getElementById('detail-open-comments-btn')?.addEventListener('click', openPropertyCommentsModal);
   document.getElementById('detail-action-comments-btn')?.addEventListener('click', openPropertyCommentsModal);
 
+  document.getElementById('detail-share-btn')?.addEventListener('click', () => {
+    sharePropertyListing(item);
+  });
+
+  document.getElementById('detail-receipt-btn')?.addEventListener('click', () => {
+    openReceiptModal(item);
+  });
+
+  document.getElementById('detail-release-rental-btn')?.addEventListener('click', () => {
+    releaseRentalProperty(item);
+  });
+
   document.getElementById('detail-save-btn')?.addEventListener('click', async () => {
     await toggleSaveProperty(item.id);
     const nowSaved = state.savedMap.has(item.id);
     const btn = document.getElementById('detail-save-btn');
     if (btn) {
       btn.textContent = nowSaved ? 'Saved ♥' : 'Save ♡';
-      btn.className = `${nowSaved ? 'btn-accent' : 'btn-outline'} w-full py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[44px]`;
+      btn.className = `${nowSaved ? 'btn-accent' : 'btn-outline'} w-full py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[44px]`;
     }
   });
 
@@ -4731,12 +5306,18 @@ function openPropertyEditorPage(existingListing = null, returnView = 'my-listing
     backBtn.textContent = labelMap[returnView] || '← Back';
   }
 
+  const typeSelect = document.getElementById('prop-type');
+  if (typeSelect) typeSelect.disabled = false;
+
   if (existingListing) {
     titleEl.textContent = 'Edit Property Listing';
     submitBtn.textContent = 'Save Property Changes';
     editIdEl.value = existingListing.id;
     document.getElementById('prop-title').value = existingListing.title || '';
-    document.getElementById('prop-type').value = existingListing.listingType || 'Rent';
+    if (typeSelect) {
+      typeSelect.value = existingListing.listingType || 'Rent';
+      typeSelect.disabled = existingListing.status === 'Booked' || existingListing.status === 'Sold';
+    }
     document.getElementById('prop-category').value = existingListing.category || 'Apartment';
     document.getElementById('prop-price').value = String(existingListing.price || '');
     document.getElementById('prop-city').value = existingListing.city || '';
@@ -4785,8 +5366,14 @@ async function handlePropertyFormSubmit(e) {
   }
 
   const editId = document.getElementById('prop-edit-id').value.trim();
+  const existingForType = editId
+    ? state.myListings.find((l) => l.id === editId) || state.listings.find((l) => l.id === editId)
+    : null;
   const title = document.getElementById('prop-title').value.trim();
-  const listingType = document.getElementById('prop-type').value;
+  const listingType =
+    existingForType && (existingForType.status === 'Booked' || existingForType.status === 'Sold')
+      ? existingForType.listingType
+      : document.getElementById('prop-type').value;
   const category = document.getElementById('prop-category').value;
   const price = Number(document.getElementById('prop-price').value);
   const city = document.getElementById('prop-city').value.trim();
@@ -5319,8 +5906,10 @@ function renderClosingDocPreview(elId, base64, docName, emptyText) {
 function validateClosingStep(step) {
   const s = state.soldModalState;
   const isSeller = s.role === 'seller';
+  const isRental = isRentalListingType(s.listingType);
   const isSaleRejected = s.adminVerificationStatus === 'rejected';
   const isCompleted = s.closingStatus === 'completed' && !isSaleRejected;
+  const canRenewRental = isRental && isSeller;
 
   if (step === 1) {
     const buyerNameInputVal = (document.getElementById('sold-buyer-name')?.value || '').trim().slice(0, 80);
@@ -5332,46 +5921,64 @@ function validateClosingStep(step) {
     s.soldDate = soldDate;
 
     if (!saleAmount || saleAmount <= 0) {
-      showToast('Please enter a valid booking / sale amount.', 'error');
+      showToast(isRental ? 'Please enter a valid monthly rent amount.' : 'Please enter a valid booking / sale amount.', 'error');
       document.getElementById('sold-amount-input')?.focus();
       return false;
     }
     if (soldDate.length < 4) {
-      showToast('Please choose a valid booking / closing date.', 'error');
+      showToast(isRental ? 'Please choose a valid agreement start date.' : 'Please choose a valid booking / closing date.', 'error');
       document.getElementById('sold-date-input')?.focus();
       return false;
     }
+    if (isRental) {
+      const monthsVal = Number(document.getElementById('closing-agreement-months')?.value ?? s.agreementMonths ?? 11);
+      const endDateVal = (document.getElementById('closing-agreement-end-date')?.value || s.agreementEndDate || '').trim().slice(0, 32);
+      const depositVal = Math.max(0, Math.round(Number(document.getElementById('closing-security-deposit')?.value || 0)));
+      const computedEnd = monthsVal > 0 && !s.agreementEndEdited ? addMonthsToIsoDate(soldDate, monthsVal) : endDateVal;
+      s.agreementMonths = monthsVal;
+      s.agreementStartDate = soldDate;
+      s.agreementEndDate = computedEnd;
+      s.securityDeposit = depositVal;
+
+      const startDt = parseIsoDateMidnight(soldDate);
+      const endDt = parseIsoDateMidnight(computedEnd);
+      if (!startDt || !endDt || endDt.getTime() <= startDt.getTime()) {
+        showToast('Please select an Agreement End Date after the Start Date.', 'error');
+        document.getElementById('closing-agreement-end-date')?.focus();
+        return false;
+      }
+    }
     if (!isSeller) {
       if (!s.requestId) {
-        showToast('An accepted request from the seller is required to upload buyer closing docs.', 'error');
+        showToast('An accepted request from the host is required to upload closing docs.', 'error');
         return false;
       }
       if ((s.buyerName || '').trim().length < 2) {
-        showToast('Please enter the buyer name.', 'error');
+        showToast(isRental ? 'Please enter the tenant name.' : 'Please enter the buyer name.', 'error');
         document.getElementById('sold-buyer-name')?.focus();
         return false;
       }
     }
-  } else if (step === 2 && !isCompleted) {
+  } else if (step === 2 && (!isCompleted || canRenewRental)) {
     s.sellerNotes = (document.getElementById('sold-notes-input')?.value || '').trim().slice(0, 300);
     s.buyerNotes = (document.getElementById('sold-buyer-notes-input')?.value || '').trim().slice(0, 300);
 
     if (isSeller) {
       if (!s.sellerPropertyDocBase64) {
-        showToast('Please upload the Seller Property / Sale Deed document.', 'error');
+        showToast(isRental ? 'Please upload the Rental Agreement / Property document.' : 'Please upload the Seller Property / Sale Deed document.', 'error');
         return false;
       }
       if (!s.sellerPaymentDocBase64) {
-        showToast('Please upload the Seller Payment Receipt.', 'error');
+        showToast(isRental ? 'Please upload the Rent / Deposit Receipt.' : 'Please upload the Seller Payment Receipt.', 'error');
         return false;
       }
-    } else {
+    } else if (!isCompleted) {
       if (!s.buyerDocBase64) {
-        showToast('Please upload the Buyer Document (ID / Signed Agreement).', 'error');
+        showToast(isRental ? 'Please upload Tenant ID / Signed Rental Agreement.' : 'Please upload the Buyer Document (ID / Signed Agreement).', 'error');
         return false;
       }
       if (!s.buyerPaymentDocBase64) {
-        showToast('Please upload the Buyer Payment Proof (UTR / Receipt).', 'error');
+        showToast(isRental ? 'Please upload Tenant Rent / Deposit Proof.' : 'Please upload the Buyer Payment Proof (UTR / Receipt).', 'error');
         return false;
       }
     }
@@ -5385,6 +5992,7 @@ function renderClosingReviewSummary() {
   if (!container) return;
 
   const s = state.soldModalState;
+  const isRental = isRentalListingType(s.listingType);
   const isSeller = s.role === 'seller';
   const nextSellerSubmitted = isSeller ? true : Boolean(s.sellerSubmitted);
   const nextBuyerSubmitted = !isSeller ? true : Boolean(s.buyerSubmitted);
@@ -5392,10 +6000,18 @@ function renderClosingReviewSummary() {
   const hasBuyerDocs = Boolean(s.buyerDocBase64 && s.buyerPaymentDocBase64);
   const willComplete = nextSellerSubmitted && nextBuyerSubmitted && hasSellerDocs && hasBuyerDocs;
   const anyDocsReady = hasSellerDocs || hasBuyerDocs;
-  const resultingStatus = willComplete ? 'Sold' : anyDocsReady ? 'Booked' : s.propertyStatus || 'Available';
+  const resultingStatus = isRental
+    ? anyDocsReady
+      ? 'Booked'
+      : s.propertyStatus || 'Available'
+    : willComplete
+      ? 'Sold'
+      : anyDocsReady
+        ? 'Booked'
+        : s.propertyStatus || 'Available';
 
   if (statusTag) {
-    statusTag.textContent = `Auto Status: ${resultingStatus}`;
+    statusTag.textContent = isRental && resultingStatus === 'Booked' ? 'Auto Status: Booked (Active Rental)' : `Auto Status: ${resultingStatus}`;
     statusTag.style.color =
       resultingStatus === 'Sold'
         ? 'var(--status-verified)'
@@ -5416,19 +6032,26 @@ function renderClosingReviewSummary() {
   container.innerHTML = `
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <div class="surface-subtle rounded-xl p-4 space-y-1.5 text-xs">
-        <p class="text-[11px] font-semibold text-muted-theme uppercase tracking-wide">Deal Confirmation</p>
+        <p class="text-[11px] font-semibold text-muted-theme uppercase tracking-wide">${isRental ? 'Rental Agreement Summary' : 'Deal Confirmation'}</p>
         <p class="text-sm font-semibold text-primary-theme">${escapeHtml(s.propertyTitle || 'Property Listing')}</p>
-        <p class="text-secondary-theme">Seller: <strong class="text-primary-theme">${escapeHtml(s.sellerName || 'Owner')}</strong></p>
-        <p class="text-secondary-theme">Buyer: <strong class="text-primary-theme">${escapeHtml(s.buyerName || 'To be linked')}</strong></p>
-        <p class="text-sm font-bold accent-text tabular-nums pt-0.5">${escapeHtml(formatINR(s.saleAmount || 0, 'Sale'))}</p>
-        <p class="text-[11px] text-muted-theme">Date: ${escapeHtml(s.soldDate || '—')}</p>
+        <p class="text-secondary-theme">${isRental ? 'Landlord' : 'Seller'}: <strong class="text-primary-theme">${escapeHtml(s.sellerName || 'Owner')}</strong></p>
+        <p class="text-secondary-theme">${isRental ? 'Tenant' : 'Buyer'}: <strong class="text-primary-theme">${escapeHtml(s.buyerName || 'To be linked')}</strong></p>
+        <p class="text-sm font-bold accent-text tabular-nums pt-0.5">${escapeHtml(formatINR(s.saleAmount || 0, s.listingType || 'Sale'))}</p>
+        ${
+          isRental
+            ? `
+              <p class="text-[11px] text-secondary-theme">Agreement: <strong>${escapeHtml(formatShortDisplayDate(s.soldDate))}</strong> → <strong>${escapeHtml(formatShortDisplayDate(s.agreementEndDate))}</strong>${s.agreementMonths > 0 ? ` (${s.agreementMonths} mo)` : ''}</p>
+              ${s.securityDeposit > 0 ? `<p class="text-[11px] text-muted-theme">Security Deposit: ₹${Number(s.securityDeposit).toLocaleString('en-IN')}</p>` : ''}
+            `
+            : `<p class="text-[11px] text-muted-theme">Date: ${escapeHtml(s.soldDate || '—')}</p>`
+        }
       </div>
       <div class="space-y-2">
         <p class="text-[11px] font-semibold text-muted-theme uppercase tracking-wide">Document Status</p>
-        ${docBadge(Boolean(s.sellerPropertyDocBase64), '1. Seller Property Deed')}
-        ${docBadge(Boolean(s.sellerPaymentDocBase64), '2. Seller Payment Receipt')}
-        ${docBadge(Boolean(s.buyerDocBase64), '3. Buyer ID / Agreement')}
-        ${docBadge(Boolean(s.buyerPaymentDocBase64), '4. Buyer Payment Proof')}
+        ${docBadge(Boolean(s.sellerPropertyDocBase64), isRental ? '1. Owner Rental Agreement' : '1. Seller Property Deed')}
+        ${docBadge(Boolean(s.sellerPaymentDocBase64), isRental ? '2. Owner Rent / Deposit Receipt' : '2. Seller Payment Receipt')}
+        ${docBadge(Boolean(s.buyerDocBase64), isRental ? '3. Tenant ID / Signed Agreement' : '3. Buyer ID / Agreement')}
+        ${docBadge(Boolean(s.buyerPaymentDocBase64), isRental ? '4. Tenant Payment Proof' : '4. Buyer Payment Proof')}
       </div>
     </div>
 
@@ -5436,9 +6059,11 @@ function renderClosingReviewSummary() {
       <p class="font-semibold text-primary-theme">Automatic Status Outcome: ${escapeHtml(resultingStatus)}</p>
       <p>
         ${
-          willComplete
-            ? 'Both Seller and Buyer documents & payment proofs are attached. Confirming will automatically update this property status to <strong>Sold</strong> and submit it for Admin Sale Verification.'
-            : 'One party is uploading closing documents & payment proof first. Confirming will automatically mark this property as <strong>Booked</strong> until the other party uploads their documents (at which point it automatically becomes <strong>Sold</strong>).'
+          isRental
+            ? 'Rental properties move to <strong>Booked (Active Rental)</strong> with live agreement countdown tracking and automatic expiry warnings. You can renew the agreement or mark the property Available again anytime from Rent &amp; PG Manager.'
+            : willComplete
+              ? 'Both Seller and Buyer documents & payment proofs are attached. Confirming will automatically update this property status to <strong>Sold</strong> and submit it for Admin Sale Verification.'
+              : 'One party is uploading closing documents & payment proof first. Confirming will automatically mark this property as <strong>Booked</strong> until the other party uploads their documents (at which point it automatically becomes <strong>Sold</strong>).'
         }
       </p>
     </div>
@@ -5486,12 +6111,41 @@ function setClosingStep(nextStep, pushHistory = true) {
   return true;
 }
 
+function updateClosingRentalPreviewLabel() {
+  const s = state.soldModalState;
+  const previewEl = document.getElementById('closing-agreement-duration-preview');
+  if (!previewEl) return;
+  const start = s.soldDate || getTodayIsoDate();
+  const end = s.agreementEndDate || addMonthsToIsoDate(start, s.agreementMonths || 11);
+  const startDt = parseIsoDateMidnight(start);
+  const endDt = parseIsoDateMidnight(end);
+  if (startDt && endDt && endDt > startDt) {
+    const days = Math.round((endDt.getTime() - startDt.getTime()) / 86400000);
+    previewEl.textContent = `${formatShortDisplayDate(start)} → ${formatShortDisplayDate(end)} · ${days} days`;
+  } else {
+    previewEl.textContent = s.agreementMonths > 0 ? `${s.agreementMonths} Months` : 'Select End Date';
+  }
+}
+
 function renderSoldDocsModalUI() {
   const s = state.soldModalState;
+  const isRental = isRentalListingType(s.listingType);
   const isSeller = s.role === 'seller';
   const isSaleVerified = s.adminVerificationStatus === 'verified';
   const isSaleRejected = s.adminVerificationStatus === 'rejected';
   const isCompleted = s.closingStatus === 'completed' && !isSaleRejected;
+  const isLockedForParty = isCompleted && !(isRental && isSeller);
+
+  const titleEl = document.getElementById('sold-docs-title');
+  const ruleNoteEl = document.getElementById('closing-status-rule-note');
+  const buyerSelectLabel = document.getElementById('sold-buyer-select-label');
+  const buyerNameLabel = document.getElementById('sold-buyer-name-label');
+  const amountLabel = document.getElementById('sold-amount-label');
+  const dateLabel = document.getElementById('sold-date-label');
+  const rentalFieldsWrap = document.getElementById('closing-rental-fields');
+  const monthsSelect = document.getElementById('closing-agreement-months');
+  const endDateInput = document.getElementById('closing-agreement-end-date');
+  const depositInput = document.getElementById('closing-security-deposit');
 
   const sellerBadge = document.getElementById('sold-seller-step-badge');
   const buyerBadge = document.getElementById('sold-buyer-step-badge');
@@ -5513,19 +6167,81 @@ function renderSoldDocsModalUI() {
   const buyerNotesInput = document.getElementById('sold-buyer-notes-input');
   const submitBtn = document.getElementById('sold-docs-submit-btn');
 
+  if (titleEl) {
+    titleEl.textContent = isRental ? 'Rental Agreement & Booking' : 'Confirm Property Booking / Sale';
+  }
+  if (ruleNoteEl) {
+    ruleNoteEl.innerHTML = isRental
+      ? 'For <strong>Rent / PG</strong>: uploading booking &amp; agreement documents sets status to <strong>Booked</strong> and tracks your agreement end date with automatic warnings.'
+      : 'No closing documents = <strong>Available</strong> · Seller OR Buyer uploads documents &amp; payment proof = <strong>Booked</strong> · Both Seller &amp; Buyer upload documents &amp; payment proofs = <strong>Sold</strong>.';
+  }
+  if (buyerSelectLabel) {
+    buyerSelectLabel.textContent = isRental ? 'Select Tenant from Property Requests' : 'Select Buyer from Property Requests';
+  }
+  if (buyerNameLabel) {
+    buyerNameLabel.textContent = isRental ? 'Tenant Name' : 'Buyer Name';
+  }
+  if (amountLabel) {
+    amountLabel.textContent = isRental ? 'Monthly Rent (₹)' : 'Final Amount (₹)';
+  }
+  if (dateLabel) {
+    dateLabel.textContent = isRental ? 'Agreement Start Date' : 'Booking / Closing Date';
+  }
+  if (rentalFieldsWrap) {
+    rentalFieldsWrap.classList.toggle('hidden', !isRental);
+  }
+  if (isRental) {
+    if (monthsSelect) {
+      monthsSelect.value = String(s.agreementMonths ?? 11);
+      monthsSelect.disabled = isLockedForParty || (!isSeller && s.sellerSubmitted);
+    }
+    if (endDateInput) {
+      endDateInput.value = s.agreementEndDate || addMonthsToIsoDate(s.soldDate || getTodayIsoDate(), s.agreementMonths || 11);
+      endDateInput.readOnly = isLockedForParty || (!isSeller && s.sellerSubmitted);
+    }
+    if (depositInput) {
+      depositInput.value = s.securityDeposit ? String(s.securityDeposit) : '';
+      depositInput.readOnly = isLockedForParty || (!isSeller && s.sellerSubmitted);
+    }
+    updateClosingRentalPreviewLabel();
+  }
+
   if (roleIndicator) {
-    roleIndicator.textContent = isSeller ? 'Acting as Seller' : 'Acting as Buyer';
+    roleIndicator.textContent = isSeller
+      ? isRental
+        ? 'Acting as Landlord'
+        : 'Acting as Seller'
+      : isRental
+        ? 'Acting as Tenant'
+        : 'Acting as Buyer';
   }
   if (sellerBadge) {
-    sellerBadge.textContent = s.sellerSubmitted ? '1. Seller Docs: Uploaded ✓' : '1. Seller Docs: Pending';
+    sellerBadge.textContent = s.sellerSubmitted
+      ? isRental
+        ? '1. Owner Agreement: Uploaded ✓'
+        : '1. Seller Docs: Uploaded ✓'
+      : isRental
+        ? '1. Owner Agreement: Pending'
+        : '1. Seller Docs: Pending';
     sellerBadge.style.color = s.sellerSubmitted ? 'var(--status-verified)' : 'var(--text-secondary)';
   }
   if (buyerBadge) {
-    buyerBadge.textContent = s.buyerSubmitted ? '2. Buyer Docs: Uploaded ✓' : '2. Buyer Docs: Pending';
+    buyerBadge.textContent = s.buyerSubmitted
+      ? isRental
+        ? '2. Tenant Docs: Uploaded ✓'
+        : '2. Buyer Docs: Uploaded ✓'
+      : isRental
+        ? '2. Tenant Docs: Pending'
+        : '2. Buyer Docs: Pending';
     buyerBadge.style.color = s.buyerSubmitted ? 'var(--status-verified)' : 'var(--text-secondary)';
   }
   if (overallBadge) {
-    if (isSaleVerified) {
+    if (isRental) {
+      overallBadge.textContent =
+        s.sellerSubmitted || s.buyerSubmitted
+          ? 'Auto Status: Booked · Active Rental'
+          : 'Auto Status: Available (Awaiting Agreement)';
+    } else if (isSaleVerified) {
       overallBadge.textContent = 'Auto Status: Sold · Verified ✓';
     } else if (isSaleRejected) {
       overallBadge.textContent = 'Auto Status: Booked · Re-upload Docs';
@@ -5540,12 +6256,16 @@ function renderSoldDocsModalUI() {
     }
   }
   if (infoNote) {
-    if (isSaleRejected && s.adminReviewNote) {
+    if (isSaleRejected && s.adminReviewNote && !isRental) {
       infoNote.textContent = `Admin Review Note: ${s.adminReviewNote} — Re-upload corrected documents below to re-submit for sale verification.`;
       infoNote.style.color = 'var(--status-danger)';
-    } else if (isSaleVerified) {
+    } else if (isSaleVerified && !isRental) {
       infoNote.textContent = `Sale Verified by Gharana Admin${s.adminReviewNote ? `: ${s.adminReviewNote}` : '.'}`;
       infoNote.style.color = 'var(--status-verified)';
+    } else if (isRental) {
+      infoNote.textContent =
+        'Rental agreement docs & deposit proofs are shared only between landlord, tenant, and trust admin. You can download or share your official rental receipt after confirming.';
+      infoNote.style.color = '';
     } else {
       infoNote.textContent =
         'Both buyer and seller documents & payment proofs are stored privately and shared only between the buyer, seller, and trust admin. Property status updates automatically (Available → Booked → Sold) from uploaded documents.';
@@ -5554,33 +6274,33 @@ function renderSoldDocsModalUI() {
   }
 
   if (sellerTag) {
-    sellerTag.textContent = isSeller ? (isCompleted ? 'Your Upload ✓' : 'Your Upload') : 'Seller Upload (Read-Only)';
+    sellerTag.textContent = isSeller ? (s.sellerSubmitted ? 'Your Upload ✓' : 'Your Upload') : 'Owner Upload (Read-Only)';
   }
   if (buyerTag) {
-    buyerTag.textContent = !isSeller ? (isCompleted ? 'Your Upload ✓' : 'Your Upload') : 'Buyer Upload (Read-Only)';
+    buyerTag.textContent = !isSeller ? (s.buyerSubmitted ? 'Your Upload ✓' : 'Your Upload') : isRental ? 'Tenant Upload (Read-Only)' : 'Buyer Upload (Read-Only)';
   }
 
   if (buyerSelectWrap) {
     buyerSelectWrap.classList.toggle('hidden', !isSeller);
   }
   if (buyerSelect) {
-    buyerSelect.disabled = !isSeller || isCompleted || s.buyerSubmitted;
+    buyerSelect.disabled = !isSeller || isLockedForParty || s.buyerSubmitted;
   }
 
   if (buyerNameInput) {
     buyerNameInput.value = s.buyerName || '';
-    buyerNameInput.readOnly = !isSeller || isCompleted || s.buyerSubmitted;
+    buyerNameInput.readOnly = !isSeller || isLockedForParty || s.buyerSubmitted;
   }
   if (amountInput) {
     amountInput.value = s.saleAmount ? String(s.saleAmount) : '';
-    amountInput.readOnly = isCompleted || (!isSeller && s.sellerSubmitted);
+    amountInput.readOnly = isLockedForParty || (!isSeller && s.sellerSubmitted);
   }
   if (dateInput) {
-    dateInput.value = s.soldDate || new Date().toISOString().slice(0, 10);
-    dateInput.readOnly = isCompleted || (!isSeller && s.sellerSubmitted);
+    dateInput.value = s.soldDate || getTodayIsoDate();
+    dateInput.readOnly = isLockedForParty || (!isSeller && s.sellerSubmitted);
   }
 
-  const canEditSeller = isSeller && !isCompleted;
+  const canEditSeller = isSeller && (!isCompleted || isRental);
   const canEditBuyer = !isSeller && !isCompleted;
 
   if (sellerPropInput) sellerPropInput.classList.toggle('hidden', !canEditSeller);
@@ -5601,31 +6321,47 @@ function renderSoldDocsModalUI() {
     'sold-property-doc-preview',
     s.sellerPropertyDocBase64,
     s.sellerPropertyDocName,
-    canEditSeller ? 'Upload registry, sale deed, or allotment copy' : 'Seller has not uploaded property deed yet'
+    canEditSeller
+      ? isRental
+        ? 'Upload rental agreement or ownership copy'
+        : 'Upload registry, sale deed, or allotment copy'
+      : 'Owner has not uploaded property document yet'
   );
   renderClosingDocPreview(
     'sold-payment-doc-preview',
     s.sellerPaymentDocBase64,
     s.sellerPaymentDocName,
-    canEditSeller ? 'Upload payment acknowledgment or bank credit proof' : 'Seller has not uploaded payment receipt yet'
+    canEditSeller ? 'Upload payment acknowledgment or bank credit proof' : 'Owner has not uploaded payment receipt yet'
   );
   renderClosingDocPreview(
     'sold-buyer-doc-preview',
     s.buyerDocBase64,
     s.buyerDocName,
-    canEditBuyer ? 'Upload buyer Aadhaar/PAN or signed sale agreement' : 'Buyer has not uploaded document yet'
+    canEditBuyer
+      ? isRental
+        ? 'Upload tenant ID or signed rental agreement'
+        : 'Upload buyer Aadhaar/PAN or signed sale agreement'
+      : isRental
+        ? 'Tenant has not uploaded document yet'
+        : 'Buyer has not uploaded document yet'
   );
   renderClosingDocPreview(
     'sold-buyer-payment-preview',
     s.buyerPaymentDocBase64,
     s.buyerPaymentDocName,
-    canEditBuyer ? 'Upload RTGS/NEFT/UPI/cheque payment proof' : 'Buyer has not uploaded payment proof yet'
+    canEditBuyer ? 'Upload RTGS/NEFT/UPI/cheque payment proof' : 'Payment proof not uploaded yet'
   );
 
   if (submitBtn) {
-    submitBtn.classList.toggle('hidden', isCompleted);
-    if (!isCompleted) {
-      if (isSeller) {
+    submitBtn.classList.toggle('hidden', isLockedForParty);
+    if (!isLockedForParty) {
+      if (isRental) {
+        submitBtn.textContent = isSeller
+          ? s.sellerSubmitted
+            ? 'Update / Renew Rental Agreement'
+            : 'Confirm Rental Booking & Timer'
+          : 'Confirm Tenant Docs & Booking';
+      } else if (isSeller) {
         submitBtn.textContent = s.buyerSubmitted
           ? 'Confirm Seller Docs & Mark Sold'
           : s.buyerId
@@ -5643,7 +6379,7 @@ function renderSoldDocsModalUI() {
 }
 
 async function openSoldDocsModal(propertyItem, returnViewAfterSold = null, linkedRequest = null) {
-  if (!requireDocumentVerifiedUser('upload buy or sale closing documents', true)) return;
+  if (!requireDocumentVerifiedUser('upload buy, rent, or sale closing documents', true)) return;
   const viewSection = document.getElementById('view-property-closing');
   const form = document.getElementById('sold-docs-form');
   if (!viewSection || !form || !propertyItem) return;
@@ -5651,7 +6387,12 @@ async function openSoldDocsModal(propertyItem, returnViewAfterSold = null, linke
   form.reset();
   state.closingStep = 1;
   const isSeller = state.user.uid === propertyItem.ownerId;
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const listingType = propertyItem.listingType || 'Sale';
+  const isRental = isRentalListingType(listingType);
+  const todayStr = getTodayIsoDate();
+  const initialMonths = Number(propertyItem.rentalAgreementMonths || 11) || 11;
+  const initialStart = propertyItem.rentalAgreementStart || todayStr;
+  const initialEnd = propertyItem.rentalAgreementEnd || addMonthsToIsoDate(initialStart, initialMonths);
 
   let activeRequest = linkedRequest;
   if (!isSeller && !activeRequest) {
@@ -5665,16 +6406,22 @@ async function openSoldDocsModal(propertyItem, returnViewAfterSold = null, linke
     propertyId: propertyItem.id,
     propertyTitle: propertyItem.title || 'Property Listing',
     propertyStatus: propertyItem.status || 'Available',
+    listingType,
     ownerId: propertyItem.ownerId || '',
     sellerName: propertyItem.ownerName || (isSeller ? state.profile?.displayName || state.user.displayName || 'Gharana Owner' : 'Property Owner'),
     role: isSeller ? 'seller' : 'buyer',
-    buyerId: isSeller ? (activeRequest?.requesterId || '') : state.user.uid,
+    buyerId: isSeller ? (activeRequest?.requesterId || propertyItem.rentalTenantId || '') : state.user.uid,
     requestId: activeRequest?.id || '',
     buyerName: isSeller
-      ? activeRequest?.requesterName || ''
-      : (state.profile?.displayName || state.user.displayName || 'Gharana Buyer').slice(0, 80),
+      ? activeRequest?.requesterName || propertyItem.rentalTenantName || ''
+      : (state.profile?.displayName || state.user.displayName || 'Gharana Member').slice(0, 80),
     saleAmount: Number(propertyItem.price) || 0,
-    soldDate: todayStr,
+    soldDate: isRental ? initialStart : todayStr,
+    agreementStartDate: isRental ? initialStart : '',
+    agreementEndDate: isRental ? initialEnd : '',
+    agreementMonths: isRental ? initialMonths : 0,
+    agreementEndEdited: Boolean(propertyItem.rentalAgreementEnd),
+    securityDeposit: Number(propertyItem.rentalDeposit || 0),
     sellerSubmitted: false,
     sellerPropertyDocBase64: '',
     sellerPropertyDocName: '',
@@ -5695,7 +6442,7 @@ async function openSoldDocsModal(propertyItem, returnViewAfterSold = null, linke
   };
 
   document.getElementById('sold-property-id').value = propertyItem.id;
-  document.getElementById('sold-docs-property-subtitle').textContent = `Listing: ${propertyItem.title || 'Property'} · Current Auto Status: ${propertyItem.status || 'Available'}`;
+  document.getElementById('sold-docs-property-subtitle').textContent = `Listing: ${propertyItem.title || 'Property'} (${listingType}) · Current Auto Status: ${propertyItem.status || 'Available'}`;
 
   const buyerSelect = document.getElementById('sold-buyer-select');
   const buyerSelectHint = document.getElementById('sold-buyer-select-hint');
@@ -5707,7 +6454,7 @@ async function openSoldDocsModal(propertyItem, returnViewAfterSold = null, linke
         return score(a.status) - score(b.status);
       });
 
-    buyerSelect.innerHTML = `<option value="">-- Choose buyer from requests (optional while booking) --</option>`;
+    buyerSelect.innerHTML = `<option value="">-- Choose ${isRental ? 'tenant' : 'buyer'} from requests (optional while booking) --</option>`;
     propertyReqs.forEach((req) => {
       const opt = document.createElement('option');
       opt.value = req.id;
@@ -5727,8 +6474,10 @@ async function openSoldDocsModal(propertyItem, returnViewAfterSold = null, linke
     if (buyerSelectHint) {
       buyerSelectHint.textContent =
         propertyReqs.length === 0
-          ? 'No visit/buy requests on this property yet. Uploading seller docs sets the property to Booked; once a buyer sends a request and you accept it, they can upload buyer docs to finalize Sold.'
-          : 'Select the buyer to link them to this closing so they can upload their buyer document & payment proof.';
+          ? isRental
+            ? 'No visit requests yet. Uploading agreement docs still marks the rental Booked and starts your timer; you can type the tenant name manually below.'
+            : 'No visit/buy requests on this property yet. Uploading seller docs sets the property to Booked; once a buyer sends a request and you accept it, they can upload buyer docs to finalize Sold.'
+          : `Select the ${isRental ? 'tenant' : 'buyer'} to link them to this booking so they can upload their document & payment proof.`;
     }
   }
 
@@ -5747,7 +6496,11 @@ async function openSoldDocsModal(propertyItem, returnViewAfterSold = null, linke
       state.soldModalState.requestId = rec.requestId || state.soldModalState.requestId;
       state.soldModalState.buyerName = rec.buyerName || state.soldModalState.buyerName;
       state.soldModalState.saleAmount = Number(rec.saleAmount || state.soldModalState.saleAmount || 0);
-      state.soldModalState.soldDate = rec.soldDate || todayStr;
+      state.soldModalState.soldDate = rec.soldDate || state.soldModalState.soldDate || todayStr;
+      state.soldModalState.agreementStartDate = rec.agreementStartDate || state.soldModalState.soldDate;
+      state.soldModalState.agreementEndDate = rec.agreementEndDate || state.soldModalState.agreementEndDate;
+      state.soldModalState.agreementMonths = Number(rec.agreementMonths ?? state.soldModalState.agreementMonths ?? 11);
+      state.soldModalState.securityDeposit = Number(rec.securityDeposit ?? state.soldModalState.securityDeposit ?? 0);
       state.soldModalState.adminVerificationStatus = rec.adminVerificationStatus || 'pending';
       state.soldModalState.adminReviewNote = rec.adminReviewNote || '';
 
@@ -5780,30 +6533,26 @@ async function openSoldDocsModal(propertyItem, returnViewAfterSold = null, linke
       renderSoldDocsModalUI();
     } else if (!isSeller && !activeRequest) {
       closeSoldDocsModal();
-      showToast('Ask the seller to accept your visit/buy request first before uploading closing docs.', 'error');
+      showToast('Ask the host to accept your visit request first before uploading closing docs.', 'error');
       return;
     }
   } catch (err) {
     console.warn('Could not load existing closing record:', err);
     if (!isSeller && !activeRequest) {
       closeSoldDocsModal();
-      showToast('You need an accepted request or seller invitation to open buyer closing.', 'error');
+      showToast('You need an accepted request or host invitation to open closing.', 'error');
     }
   }
 }
 
 async function openClosingForRequest(requestId, propertyId) {
-  if (!requireDocumentVerifiedUser('open property buy or sale closing', true)) return;
+  if (!requireDocumentVerifiedUser('open property buy, rent, or sale closing', true)) return;
   const reqObj =
     state.incomingRequests.find((r) => r.id === requestId) ||
     state.outgoingRequests.find((r) => r.id === requestId) ||
     null;
 
-  let item =
-    state.listings.find((l) => l.id === propertyId) ||
-    state.myListings.find((l) => l.id === propertyId) ||
-    state.viewedOwner?.listings?.find((l) => l.id === propertyId) ||
-    null;
+  let item = findPropertyById(propertyId);
 
   if (!item && propertyId) {
     try {
@@ -5880,11 +6629,16 @@ async function handleSoldDocsSubmit(e) {
   }
 
   const isSeller = s.role === 'seller';
+  const isRental = isRentalListingType(s.listingType);
   const buyerNameInputVal = (document.getElementById('sold-buyer-name')?.value || '').trim().slice(0, 80);
   const saleAmount = Number(document.getElementById('sold-amount-input')?.value);
   const soldDate = (document.getElementById('sold-date-input')?.value || '').trim().slice(0, 32);
   const sellerNotes = (document.getElementById('sold-notes-input')?.value || '').trim().slice(0, 300);
   const buyerNotes = (document.getElementById('sold-buyer-notes-input')?.value || '').trim().slice(0, 300);
+  const agreementMonths = isRental ? Math.max(0, Math.round(Number(s.agreementMonths || 0))) : 0;
+  const agreementStartDate = isRental ? soldDate : '';
+  const agreementEndDate = isRental ? (s.agreementEndDate || '').trim().slice(0, 32) : '';
+  const securityDeposit = isRental ? Math.max(0, Math.round(Number(s.securityDeposit || 0))) : 0;
 
   const submitBtn = document.getElementById('sold-docs-submit-btn');
   if (submitBtn) submitBtn.disabled = true;
@@ -5914,18 +6668,24 @@ async function handleSoldDocsSubmit(e) {
 
     const resolvedBuyerName = (buyerNameInputVal || s.buyerName || '').trim().slice(0, 80);
     const safeBuyerName =
-      nextBuyerSubmitted && resolvedBuyerName.length < 2 ? 'Property Buyer' : resolvedBuyerName;
+      nextBuyerSubmitted && resolvedBuyerName.length < 2 ? (isRental ? 'Property Tenant' : 'Property Buyer') : resolvedBuyerName;
+    const resolvedBuyerId = isSeller ? s.buyerId || '' : state.user.uid;
 
     if (!s.existingCreatedAt) {
       const createPayload = {
         propertyId,
         ownerId: s.ownerId || (isSeller ? state.user.uid : ''),
-        buyerId: isSeller ? s.buyerId || '' : state.user.uid,
+        buyerId: resolvedBuyerId,
         requestId: s.requestId || '',
         sellerName: safeSellerName,
         buyerName: safeBuyerName,
         saleAmount,
         soldDate,
+        listingType: s.listingType || 'Sale',
+        agreementStartDate,
+        agreementEndDate,
+        agreementMonths,
+        securityDeposit,
         sellerSubmitted: nextSellerSubmitted,
         sellerPropertyDocBase64: isSeller ? s.sellerPropertyDocBase64 : '',
         sellerPropertyDocName: isSeller ? (s.sellerPropertyDocName || 'Property Deed').slice(0, 100) : '',
@@ -5953,6 +6713,11 @@ async function handleSoldDocsSubmit(e) {
         sellerName: safeSellerName,
         saleAmount,
         soldDate,
+        listingType: s.listingType || 'Sale',
+        agreementStartDate,
+        agreementEndDate,
+        agreementMonths,
+        securityDeposit,
         sellerSubmitted: true,
         sellerPropertyDocBase64: s.sellerPropertyDocBase64,
         sellerPropertyDocName: (s.sellerPropertyDocName || 'Property Deed').slice(0, 100),
@@ -5965,10 +6730,15 @@ async function handleSoldDocsSubmit(e) {
         updatedAt: serverTimestamp()
       });
     } else {
-      batch.update(closingRef, {
+      const buyerUpdatePayload = {
         buyerId: state.user.uid,
         requestId: s.requestId,
         buyerName: safeBuyerName,
+        listingType: s.listingType || 'Sale',
+        agreementStartDate: s.sellerSubmitted ? (s.agreementStartDate || soldDate) : agreementStartDate,
+        agreementEndDate: s.sellerSubmitted ? s.agreementEndDate : agreementEndDate,
+        agreementMonths: s.sellerSubmitted ? Number(s.agreementMonths || 0) : agreementMonths,
+        securityDeposit: s.sellerSubmitted ? Number(s.securityDeposit || 0) : securityDeposit,
         buyerSubmitted: true,
         buyerDocBase64: s.buyerDocBase64,
         buyerDocName: (s.buyerDocName || 'Buyer Document').slice(0, 100),
@@ -5979,7 +6749,8 @@ async function handleSoldDocsSubmit(e) {
         adminVerificationStatus: 'pending',
         adminReviewNote: '',
         updatedAt: serverTimestamp()
-      });
+      };
+      batch.update(closingRef, buyerUpdatePayload);
     }
 
     if (isSeller && s.requestId) {
@@ -5987,21 +6758,30 @@ async function handleSoldDocsSubmit(e) {
       if (linkedReq && linkedReq.status === 'Pending') {
         batch.update(doc(db, 'requests', s.requestId), {
           status: 'Accepted',
-          ownerNote: linkedReq.ownerNote || 'Selected for property purchase closing',
+          ownerNote: linkedReq.ownerNote || (isRental ? 'Selected for rental booking' : 'Selected for property purchase closing'),
           updatedAt: serverTimestamp()
         });
       }
     }
 
-    const currentProp =
-      state.myListings.find((l) => l.id === propertyId) ||
-      state.listings.find((l) => l.id === propertyId) ||
-      (state.currentDetailProperty?.id === propertyId ? state.currentDetailProperty : null);
+    const currentProp = findPropertyById(propertyId);
     const currentStatus = currentProp?.status || s.propertyStatus || 'Available';
     let nextPropStatus = currentStatus;
 
-    // Document-driven status: 1 party docs = Booked | Both buyer & seller docs = Sold
-    if (nextClosingStatus === 'completed') {
+    if (isRental) {
+      nextPropStatus = 'Booked';
+      const propRentalUpdate = {
+        status: 'Booked',
+        rentalAgreementStart: s.sellerSubmitted && !isSeller ? (s.agreementStartDate || soldDate) : agreementStartDate,
+        rentalAgreementEnd: s.sellerSubmitted && !isSeller ? s.agreementEndDate : agreementEndDate,
+        rentalAgreementMonths: s.sellerSubmitted && !isSeller ? Number(s.agreementMonths || 0) : agreementMonths,
+        rentalTenantId: resolvedBuyerId,
+        rentalTenantName: safeBuyerName,
+        rentalDeposit: s.sellerSubmitted && !isSeller ? Number(s.securityDeposit || 0) : securityDeposit,
+        updatedAt: serverTimestamp()
+      };
+      batch.update(propRef, propRentalUpdate);
+    } else if (nextClosingStatus === 'completed') {
       nextPropStatus = 'Sold';
       batch.update(propRef, {
         status: 'Sold',
@@ -6018,7 +6798,20 @@ async function handleSoldDocsSubmit(e) {
     await batch.commit();
 
     const targetTitle = (s.propertyTitle || 'Property').slice(0, 55);
-    if (nextClosingStatus === 'completed') {
+    if (isRental) {
+      const otherUid = isSeller ? resolvedBuyerId : s.ownerId;
+      if (otherUid) {
+        await createAppNotification({
+          userId: otherUid,
+          type: 'property_sold',
+          title: `Rental booked: ${targetTitle}`,
+          body: `Agreement active from ${formatShortDisplayDate(agreementStartDate)} to ${formatShortDisplayDate(agreementEndDate)} (${formatINR(saleAmount, s.listingType)}). Download your receipt anytime.`,
+          relatedId: propertyId,
+          targetView: 'property-detail'
+        });
+      }
+      showToast('Rental booking & agreement timer saved! You can download/share the receipt now.');
+    } else if (nextClosingStatus === 'completed') {
       const otherUid = isSeller ? s.buyerId : s.ownerId;
       if (otherUid) {
         await createAppNotification({
@@ -6071,7 +6864,17 @@ async function handleSoldDocsSubmit(e) {
     if (state.currentDetailProperty?.id === propertyId) {
       const updatedProp = {
         ...state.currentDetailProperty,
-        status: nextPropStatus
+        status: nextPropStatus,
+        ...(isRental
+          ? {
+              rentalAgreementStart: agreementStartDate,
+              rentalAgreementEnd: agreementEndDate,
+              rentalAgreementMonths: agreementMonths,
+              rentalTenantId: resolvedBuyerId,
+              rentalTenantName: safeBuyerName,
+              rentalDeposit: securityDeposit
+            }
+          : {})
       };
       state.currentDetailProperty = updatedProp;
       renderPropertyDetailPage(updatedProp);
@@ -6083,6 +6886,138 @@ async function handleSoldDocsSubmit(e) {
   } finally {
     if (submitBtn) submitBtn.disabled = false;
   }
+}
+
+async function releaseRentalProperty(propertyItem) {
+  if (!propertyItem?.id || !state.user || state.user.uid !== propertyItem.ownerId) return;
+  if (!requireDocumentVerifiedUser('release rental property back to Available', true)) return;
+
+  try {
+    const closingRef = doc(db, 'properties', propertyItem.id, 'soldRecords', 'closing');
+    const propRef = doc(db, 'properties', propertyItem.id);
+    const closingSnap = await getDoc(closingRef);
+    const batch = writeBatch(db);
+    batch.update(propRef, {
+      status: 'Available',
+      rentalAgreementStart: '',
+      rentalAgreementEnd: '',
+      rentalAgreementMonths: 0,
+      rentalTenantId: '',
+      rentalTenantName: '',
+      rentalDeposit: 0,
+      updatedAt: serverTimestamp()
+    });
+    if (closingSnap.exists()) {
+      batch.delete(closingRef);
+    }
+    await batch.commit();
+
+    state.pendingReleaseId = null;
+    if (state.currentDetailProperty?.id === propertyItem.id) {
+      state.currentDetailProperty = {
+        ...state.currentDetailProperty,
+        status: 'Available',
+        rentalAgreementStart: '',
+        rentalAgreementEnd: '',
+        rentalAgreementMonths: 0,
+        rentalTenantId: '',
+        rentalTenantName: '',
+        rentalDeposit: 0
+      };
+      renderPropertyDetailPage(state.currentDetailProperty);
+    }
+    renderMyListingsView();
+    updateNotificationsBadge();
+    showToast('Rental property marked Available again.');
+  } catch (err) {
+    showToast('Could not update rental availability.', 'error');
+    handleFirestoreError(err, OperationType.UPDATE, `properties/${propertyItem.id}`);
+  }
+}
+
+async function openReceiptModal(propertyItem, closingRecOverride = null) {
+  if (!propertyItem) return;
+  const modal = document.getElementById('receipt-modal');
+  const canvas = document.getElementById('receipt-preview-canvas');
+  const loadingEl = document.getElementById('receipt-loading-state');
+  const titleEl = document.getElementById('receipt-modal-title');
+  const subtitleEl = document.getElementById('receipt-modal-subtitle');
+  if (!modal || !canvas) return;
+
+  modal.classList.remove('hidden');
+  openOverlayModalHistory('receipt-modal');
+  loadingEl?.classList.remove('hidden');
+  canvas.classList.add('hidden');
+
+  let closingRec = closingRecOverride;
+  if (!closingRec && state.user) {
+    try {
+      const snap = await getDoc(doc(db, 'properties', propertyItem.id, 'soldRecords', 'closing'));
+      if (snap.exists()) {
+        closingRec = snap.data();
+      }
+    } catch (_) {
+      // Fall back gracefully to property fields if closing record is restricted or absent
+    }
+  }
+
+  const receipt = buildReceiptDescriptor(propertyItem, closingRec);
+  state.activeReceiptContext = { property: propertyItem, receipt };
+
+  if (titleEl) titleEl.textContent = receipt.docTitle;
+  if (subtitleEl) subtitleEl.textContent = `${receipt.receiptNumber} · ${receipt.propertyTitle}`;
+
+  renderReceiptToCanvas(canvas, receipt);
+  loadingEl?.classList.add('hidden');
+  canvas.classList.remove('hidden');
+}
+
+async function shareCurrentReceipt() {
+  const ctx = state.activeReceiptContext;
+  const canvas = document.getElementById('receipt-preview-canvas');
+  if (!ctx?.receipt) return;
+  const receipt = ctx.receipt;
+  const summary = buildReceiptTextSummary(receipt);
+
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    if (canvas && typeof canvas.toBlob === 'function' && typeof File !== 'undefined') {
+      try {
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+        if (blob) {
+          const file = new File([blob], `${receipt.receiptNumber.toLowerCase()}.png`, { type: 'image/png' });
+          if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+            await navigator.share({
+              files: [file],
+              title: `${receipt.docTitle} (${receipt.receiptNumber})`,
+              text: summary
+            });
+            return;
+          }
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.share({
+        title: `${receipt.docTitle} (${receipt.receiptNumber})`,
+        text: summary,
+        url: receipt.shareUrl
+      });
+      return;
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+    }
+  }
+
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(summary);
+      showToast('Receipt summary & link copied to clipboard.');
+      return;
+    }
+  } catch (_) {}
+  showToast('Use Download PNG to save your official receipt.');
 }
 
 // ---------- In-App Notifications System ----------
@@ -6309,47 +7244,96 @@ function renderNotificationsDrawer() {
   const visibleNotifications = state.notifications.filter(
     (n) => !n.relatedId || !state.deletedPropertyIds.has(n.relatedId)
   );
+  const rentalWarnings = getUserRentalWarnings();
+  const rentalWarningsHtml =
+    rentalWarnings.length > 0
+      ? `
+        <div class="space-y-2 mb-3">
+          <p class="text-[10px] font-semibold uppercase tracking-wide" style="color: #c2410c;">Rental Agreement Time Alerts (${rentalWarnings.length})</p>
+          ${rentalWarnings
+            .map(({ item, role, stats }) => {
+              const isExpired = stats.urgency === 'expired';
+              const col = isExpired ? '#b42318' : '#c2410c';
+              return `
+                <div class="rounded-xl p-3 border space-y-2" style="border-color: ${col}; background-color: ${isExpired ? 'rgba(180,35,24,0.08)' : 'rgba(194,65,12,0.08)'};">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                      <p class="text-xs font-bold truncate" style="color: ${col};">${isExpired ? 'Agreement Completed ⚠' : 'Ending Soon ⚠'} · ${escapeHtml(item.title)}</p>
+                      <p class="text-[11px] text-secondary-theme mt-0.5">${escapeHtml(stats.warningText)}</p>
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" data-notif-rental-action="open" data-prop-id="${escapeHtml(item.id)}" class="btn-accent px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer">
+                      ${role === 'Owner' ? 'Manage / Renew' : 'View Rental'}
+                    </button>
+                    <button type="button" data-notif-rental-action="receipt" data-prop-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer">
+                      Receipt
+                    </button>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      `
+      : '';
 
-  if (visibleNotifications.length === 0) {
+  if (visibleNotifications.length === 0 && rentalWarnings.length === 0) {
     container.innerHTML = `
       <div class="surface-subtle rounded-2xl p-8 text-center mt-4">
         <p class="font-display text-lg font-semibold text-primary-theme mb-1">All caught up</p>
-        <p class="text-xs text-secondary-theme">New visit requests, replies, sale closures, and verification updates will appear here in real time.</p>
+        <p class="text-xs text-secondary-theme">New visit requests, replies, sale closures, rental alerts, and verification updates will appear here in real time.</p>
       </div>
     `;
     return;
   }
 
-  container.innerHTML = visibleNotifications
-    .map((n) => {
-      const timeLabel = formatRequestTime(n.createdAt);
-      const unreadDot = !n.isRead
-        ? `<span class="w-2 h-2 rounded-full shrink-0 mt-1.5" style="background-color: var(--accent-primary);"></span>`
-        : '';
-      return `
-        <button
-          type="button"
-          data-notification-id="${escapeHtml(n.id)}"
-          class="w-full text-left rounded-xl p-3.5 border transition-colors cursor-pointer ${
-            n.isRead
-              ? 'border-hairline bg-transparent hover:bg-[var(--bg-subtle)]'
-              : 'border-[var(--accent-primary)]/40 accent-soft-bg'
-          }"
-        >
-          <div class="flex items-start justify-between gap-2.5">
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2">
-                <p class="text-xs font-semibold text-primary-theme truncate">${escapeHtml(n.title)}</p>
+  container.innerHTML =
+    rentalWarningsHtml +
+    visibleNotifications
+      .map((n) => {
+        const timeLabel = formatRequestTime(n.createdAt);
+        const unreadDot = !n.isRead
+          ? `<span class="w-2 h-2 rounded-full shrink-0 mt-1.5" style="background-color: var(--accent-primary);"></span>`
+          : '';
+        return `
+          <button
+            type="button"
+            data-notification-id="${escapeHtml(n.id)}"
+            class="w-full text-left rounded-xl p-3.5 border transition-colors cursor-pointer ${
+              n.isRead
+                ? 'border-hairline bg-transparent hover:bg-[var(--bg-subtle)]'
+                : 'border-[var(--accent-primary)]/40 accent-soft-bg'
+            }"
+          >
+            <div class="flex items-start justify-between gap-2.5">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2">
+                  <p class="text-xs font-semibold text-primary-theme truncate">${escapeHtml(n.title)}</p>
+                </div>
+                <p class="text-xs text-secondary-theme mt-1 leading-relaxed">${escapeHtml(n.body)}</p>
+                <p class="text-[10px] text-muted-theme mt-1.5">${escapeHtml(timeLabel)}</p>
               </div>
-              <p class="text-xs text-secondary-theme mt-1 leading-relaxed">${escapeHtml(n.body)}</p>
-              <p class="text-[10px] text-muted-theme mt-1.5">${escapeHtml(timeLabel)}</p>
+              ${unreadDot}
             </div>
-            ${unreadDot}
-          </div>
-        </button>
-      `;
-    })
-    .join('');
+          </button>
+        `;
+      })
+      .join('');
+
+  container.querySelectorAll('[data-notif-rental-action]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const action = btn.getAttribute('data-notif-rental-action');
+      const propId = btn.getAttribute('data-prop-id');
+      const prop = findPropertyById(propId);
+      closeNotificationsDrawer(true);
+      if (action === 'receipt' && prop) {
+        openReceiptModal(prop);
+      } else if (propId) {
+        openPropertyDetail(propId);
+      }
+    });
+  });
 
   container.querySelectorAll('[data-notification-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -6696,6 +7680,8 @@ function attachPublicListingsListener() {
       renderSavedView();
       renderProfileView();
       renderRequestsView();
+      renderMyListingsView();
+      checkAndWarnRentalExpiry();
       if (state.activeView === 'property-detail' && state.currentDetailProperty) {
         const refreshed = docs.find((d) => d.id === state.currentDetailProperty.id);
         if (refreshed) {
@@ -6749,6 +7735,14 @@ function attachMyListingsListener(uid) {
       renderMyListingsView();
       renderProfileView();
       renderSettingsView();
+      checkAndWarnRentalExpiry();
+      if (state.activeView === 'property-detail' && state.currentDetailProperty) {
+        const refreshedOwned = state.myListings.find((d) => d.id === state.currentDetailProperty.id);
+        if (refreshedOwned) {
+          state.currentDetailProperty = refreshedOwned;
+          renderPropertyDetailPage(refreshedOwned);
+        }
+      }
     },
     (err) => {
       state.myListingsLoaded = true;
@@ -6826,7 +7820,9 @@ function attachUserListeners(user) {
       items.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
       state.outgoingRequests = items;
       renderRequestsView();
+      renderMyListingsView();
       renderProfileView();
+      checkAndWarnRentalExpiry();
       if (state.activeView === 'property-detail' && state.currentDetailProperty) {
         renderPropertyDetailPage(state.currentDetailProperty);
       }
@@ -8782,6 +9778,8 @@ function wireEvents() {
     const h = window.location.hash.toLowerCase();
     if (h === '#admin' || h === '#secret-admin') {
       openSecretAdminDashboard();
+    } else if (h.startsWith('#property-')) {
+      handleDeepLinkPropertyFromUrl();
     }
   });
 
@@ -8887,6 +9885,42 @@ function wireEvents() {
       state.activeRequestTab = btn.getAttribute('data-request-tab') || 'incoming';
       renderRequestsView();
     });
+  });
+
+  // My Listings Tabs (All, Rent & PG Manager, Sale & Sold)
+  document.querySelectorAll('.mylist-tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.myListingsTab = btn.getAttribute('data-mylist-tab') || 'all';
+      renderMyListingsView();
+    });
+  });
+
+  // Official Receipt Modal Controls
+  document.getElementById('receipt-modal-close-btn')?.addEventListener('click', () => dismissOverlayModal('receipt-modal'));
+  document.getElementById('receipt-modal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'receipt-modal') dismissOverlayModal('receipt-modal');
+  });
+  document.getElementById('receipt-download-btn')?.addEventListener('click', () => {
+    const canvas = document.getElementById('receipt-preview-canvas');
+    const receipt = state.activeReceiptContext?.receipt;
+    if (canvas && receipt) {
+      downloadReceiptPng(canvas, receipt);
+      showToast('Official receipt downloaded.');
+    }
+  });
+  document.getElementById('receipt-share-btn')?.addEventListener('click', shareCurrentReceipt);
+  document.getElementById('receipt-copy-btn')?.addEventListener('click', async () => {
+    const receipt = state.activeReceiptContext?.receipt;
+    if (!receipt) return;
+    const summary = buildReceiptTextSummary(receipt);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(summary);
+        showToast('Receipt summary copied to clipboard.');
+        return;
+      }
+    } catch (_) {}
+    showToast('Copy is not supported on this browser.', 'error');
   });
 
   // Dedicated Search Property Page Controls (AI Search + Activity Learning)
@@ -9096,7 +10130,44 @@ function wireEvents() {
     state.soldModalState.saleAmount = Number(e.target.value) || 0;
   });
   document.getElementById('sold-date-input')?.addEventListener('input', (e) => {
-    state.soldModalState.soldDate = e.target.value;
+    const val = e.target.value;
+    state.soldModalState.soldDate = val;
+    state.soldModalState.agreementStartDate = val;
+    if (
+      isRentalListingType(state.soldModalState.listingType) &&
+      state.soldModalState.agreementMonths > 0 &&
+      !state.soldModalState.agreementEndEdited
+    ) {
+      const nextEnd = addMonthsToIsoDate(val, state.soldModalState.agreementMonths);
+      state.soldModalState.agreementEndDate = nextEnd;
+      const endInput = document.getElementById('closing-agreement-end-date');
+      if (endInput) endInput.value = nextEnd;
+    }
+    updateClosingRentalPreviewLabel();
+  });
+  document.getElementById('closing-agreement-months')?.addEventListener('change', (e) => {
+    const months = Number(e.target.value) || 0;
+    state.soldModalState.agreementMonths = months;
+    if (months > 0) {
+      state.soldModalState.agreementEndEdited = false;
+      const baseStart = state.soldModalState.soldDate || getTodayIsoDate();
+      const nextEnd = addMonthsToIsoDate(baseStart, months);
+      state.soldModalState.agreementEndDate = nextEnd;
+      const endInput = document.getElementById('closing-agreement-end-date');
+      if (endInput) endInput.value = nextEnd;
+    }
+    updateClosingRentalPreviewLabel();
+  });
+  document.getElementById('closing-agreement-end-date')?.addEventListener('input', (e) => {
+    state.soldModalState.agreementEndDate = e.target.value;
+    state.soldModalState.agreementEndEdited = true;
+    const monthsSelect = document.getElementById('closing-agreement-months');
+    if (monthsSelect) monthsSelect.value = '0';
+    state.soldModalState.agreementMonths = 0;
+    updateClosingRentalPreviewLabel();
+  });
+  document.getElementById('closing-security-deposit')?.addEventListener('input', (e) => {
+    state.soldModalState.securityDeposit = Math.max(0, Number(e.target.value) || 0);
   });
   document.getElementById('sold-notes-input')?.addEventListener('input', (e) => {
     state.soldModalState.sellerNotes = e.target.value;
@@ -9128,6 +10199,36 @@ function wireEvents() {
       openOwnerProfile(ownerId, ownerName, ownerVerified, null, profileContext);
     } else if (action === 'toggle-save' && id) {
       toggleSaveProperty(id);
+    } else if (action === 'share-property' && id) {
+      const prop = findPropertyById(id);
+      if (prop) sharePropertyListing(prop);
+    } else if (action === 'open-receipt' && id) {
+      const prop = findPropertyById(id);
+      if (prop) {
+        openReceiptModal(prop);
+      } else {
+        getDoc(doc(db, 'properties', id))
+          .then((snap) => {
+            if (snap.exists()) {
+              openReceiptModal({ id: snap.id, ...snap.data() });
+            } else {
+              showToast('Property record not found for receipt.', 'error');
+            }
+          })
+          .catch(() => showToast('Could not load property for receipt.', 'error'));
+      }
+    } else if (action === 'renew-rental' && id) {
+      const listing = state.myListings.find((l) => l.id === id);
+      if (listing) openSoldDocsModal(listing, 'my-listings');
+    } else if (action === 'ask-release' && id) {
+      state.pendingReleaseId = id;
+      renderMyListingsView();
+    } else if (action === 'cancel-release') {
+      state.pendingReleaseId = null;
+      renderMyListingsView();
+    } else if (action === 'confirm-release' && id) {
+      const listing = state.myListings.find((l) => l.id === id);
+      if (listing) releaseRentalProperty(listing);
     } else if (action === 'edit-listing' && id) {
       const listing = state.myListings.find((l) => l.id === id);
       if (listing) openPropertyEditorPage(listing, 'my-listings');
@@ -9299,6 +10400,7 @@ async function initApp() {
     await auth.authStateReady();
   }
   attachPublicListingsListener();
+  handleDeepLinkPropertyFromUrl();
 
   onAuthStateChanged(auth, async (user) => {
     state.user = user;

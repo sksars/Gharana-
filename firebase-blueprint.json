@@ -266,6 +266,28 @@
         "saleVerified": {
           "type": "boolean"
         },
+        "rentalAgreementStart": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "rentalAgreementEnd": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "rentalAgreementMonths": {
+          "type": "number"
+        },
+        "rentalTenantId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "rentalTenantName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "rentalDeposit": {
+          "type": "number"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -545,6 +567,24 @@
           "type": "string",
           "maxLength": 250
         },
+        "listingType": {
+          "type": "string",
+          "enum": ["Rent", "Sale", "PG"]
+        },
+        "agreementStartDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "agreementEndDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "agreementMonths": {
+          "type": "number"
+        },
+        "securityDeposit": {
+          "type": "number"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -604,7 +644,7 @@
         },
         "type": {
           "type": "string",
-          "enum": ["visit_request", "request_update", "property_sold", "verification_update", "property_comment", "admin_message"]
+          "enum": ["visit_request", "request_update", "property_sold", "verification_update", "property_comment", "admin_message", "rent_expiry"]
         },
         "title": {
           "type": "string",
