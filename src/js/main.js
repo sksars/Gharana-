@@ -1,7 +1,10 @@
+import { registerSW } from 'virtual:pwa-register';
 import {
   auth,
   db,
   isAdminEmail,
+  isEmbeddedAndroidWebView,
+  checkGoogleRedirectResult,
   OperationType,
   handleFirestoreError,
   testConnection,
@@ -44,6 +47,28 @@ const DB_QUERY_STEP = 8;
 const DEFAULT_ADMIN_PATTERN = '1-4-7-8-9';
 const ADMIN_PATTERN_STORAGE_KEY = 'gharana_admin_pattern';
 const ADMIN_PASSCODE = '0852';
+
+function safeStorageGet(key, fallback = '') {
+  try {
+    return localStorage.getItem(key) ?? fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function safeStorageSet(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch (_) {}
+}
+
+function safeScrollToTop() {
+  try {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } catch (_) {
+    window.scrollTo(0, 0);
+  }
+}
 
 const state = {
   user: null,
@@ -167,10 +192,12 @@ const state = {
   isLoadingMore: false,
   loadingMoreViews: new Set(),
   theme: {
-    mode: localStorage.getItem('gharana_theme_mode') || localStorage.getItem('aangan_theme_mode') || 'light',
-    accent: localStorage.getItem('gharana_theme_accent') || localStorage.getItem('aangan_theme_accent') || 'sage',
-    fontScale: localStorage.getItem('gharana_font_scale') || localStorage.getItem('aangan_font_scale') || 'standard'
+    mode: safeStorageGet('gharana_theme_mode') || safeStorageGet('aangan_theme_mode') || 'light',
+    accent: safeStorageGet('gharana_theme_accent') || safeStorageGet('aangan_theme_accent') || 'sage',
+    fontScale: safeStorageGet('gharana_font_scale') || safeStorageGet('aangan_font_scale') || 'standard'
   },
+  pwaDeferredPrompt: null,
+  pwaInstalled: false,
   formPhotos: [],
   pendingDeleteId: null,
   propertyComments: [],
@@ -256,7 +283,7 @@ function requireVerifiedUser(actionText = 'continue') {
   if (!state.user.emailVerified) {
     showToast('Verify your email via the link in your inbox, then click "I\'ve Verified — Refresh".', 'error');
     updateEmailVerifyBanner();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    safeScrollToTop();
     return false;
   }
   return true;
@@ -382,9 +409,14 @@ function applyTheme(nextTheme, persistToFirestore = false) {
   root.setAttribute('data-accent', state.theme.accent);
   root.setAttribute('data-font-scale', state.theme.fontScale);
 
-  localStorage.setItem('gharana_theme_mode', state.theme.mode);
-  localStorage.setItem('gharana_theme_accent', state.theme.accent);
-  localStorage.setItem('gharana_font_scale', state.theme.fontScale);
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.setAttribute('content', state.theme.mode === 'dark' ? '#111311' : '#f8f7f4');
+  }
+
+  safeStorageSet('gharana_theme_mode', state.theme.mode);
+  safeStorageSet('gharana_theme_accent', state.theme.accent);
+  safeStorageSet('gharana_font_scale', state.theme.fontScale);
 
   updateSettingsPageControls();
 
@@ -454,7 +486,7 @@ function switchView(viewName) {
     }
   });
 
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  safeScrollToTop();
   renderAllViews();
 }
 
@@ -5160,6 +5192,13 @@ function getFriendlyAuthError(err) {
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
     return 'Google sign-in popup was closed before finishing.';
   }
+  if (
+    code === 'auth/popup-blocked' ||
+    code === 'auth/operation-not-supported-in-this-environment' ||
+    isEmbeddedAndroidWebView()
+  ) {
+    return 'This Android WebView or browser blocked Google popup login. Please use Email & Password above or open Gharana in Chrome.';
+  }
   return err instanceof Error ? err.message : 'Authentication failed. Please try again.';
 }
 
@@ -5209,7 +5248,11 @@ function handleSignInClick() {
 async function handleGoogleSignInAction() {
   const errEl = document.getElementById('auth-modal-error');
   try {
-    await signInWithGoogle();
+    const cred = await signInWithGoogle();
+    if (!cred) {
+      showToast('Continuing Google sign-in...');
+      return;
+    }
     closeAuthModal();
     showToast('Signed in with Google.');
   } catch (err) {
@@ -7281,22 +7324,29 @@ function wireEvents() {
   // Navigation (+ Secret 5-tap or 900ms long-press logo admin shortcut)
   const headerLogoLink = document.querySelector('header a[data-nav="explore"]');
   if (headerLogoLink) {
+    let logoPressing = false;
     const startLogoPress = () => {
       clearTimeout(state.logoPressTimer);
+      logoPressing = true;
       state.logoLongPressTriggered = false;
       state.logoPressTimer = setTimeout(() => {
+        logoPressing = false;
         state.logoLongPressTriggered = true;
         state.logoTapCount = 0;
         openSecretAdminDashboard();
       }, 900);
     };
     const cancelLogoPress = () => {
+      logoPressing = false;
       clearTimeout(state.logoPressTimer);
     };
     headerLogoLink.addEventListener('pointerdown', startLogoPress);
     headerLogoLink.addEventListener('pointerup', cancelLogoPress);
     headerLogoLink.addEventListener('pointerleave', cancelLogoPress);
     headerLogoLink.addEventListener('pointercancel', cancelLogoPress);
+    headerLogoLink.addEventListener('contextmenu', (e) => {
+      if (logoPressing || state.logoLongPressTriggered) e.preventDefault();
+    });
   }
 
   document.querySelectorAll('[data-nav]').forEach((el) => {
@@ -7333,9 +7383,10 @@ function wireEvents() {
     });
   });
 
-  // Secret Admin Pattern & Password Gate Controls
+  // Secret Admin Pattern & Password Gate Controls (Pointer + Touch fallback for all Android WebViews)
   const patternPad = document.getElementById('admin-pattern-pad');
   if (patternPad) {
+    let activeTouchDraw = false;
     const updatePointerAndHitDot = (clientX, clientY) => {
       const rect = patternPad.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
@@ -7352,6 +7403,7 @@ function wireEvents() {
     };
 
     patternPad.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') return;
       e.preventDefault();
       try {
         patternPad.setPointerCapture(e.pointerId);
@@ -7362,13 +7414,13 @@ function wireEvents() {
     });
 
     patternPad.addEventListener('pointermove', (e) => {
-      if (!state.adminLockState.isDrawing) return;
+      if (e.pointerType === 'touch' || !state.adminLockState.isDrawing) return;
       e.preventDefault();
       updatePointerAndHitDot(e.clientX, e.clientY);
     });
 
     const finishPatternStroke = (e) => {
-      if (!state.adminLockState.isDrawing) return;
+      if (e.pointerType === 'touch' || !state.adminLockState.isDrawing) return;
       try {
         if (e.pointerId !== undefined) patternPad.releasePointerCapture(e.pointerId);
       } catch (_) {}
@@ -7376,6 +7428,37 @@ function wireEvents() {
     };
     patternPad.addEventListener('pointerup', finishPatternStroke);
     patternPad.addEventListener('pointercancel', finishPatternStroke);
+
+    patternPad.addEventListener(
+      'touchstart',
+      (e) => {
+        if (!e.touches || e.touches.length === 0) return;
+        e.preventDefault();
+        activeTouchDraw = true;
+        state.adminLockState.isDrawing = true;
+        state.adminLockState.selectedDots = [];
+        updatePointerAndHitDot(e.touches[0].clientX, e.touches[0].clientY);
+      },
+      { passive: false }
+    );
+
+    patternPad.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!activeTouchDraw || !state.adminLockState.isDrawing || !e.touches || e.touches.length === 0) return;
+        e.preventDefault();
+        updatePointerAndHitDot(e.touches[0].clientX, e.touches[0].clientY);
+      },
+      { passive: false }
+    );
+
+    const finishTouchStroke = () => {
+      if (!activeTouchDraw || !state.adminLockState.isDrawing) return;
+      activeTouchDraw = false;
+      completeAdminPatternStroke();
+    };
+    patternPad.addEventListener('touchend', finishTouchStroke);
+    patternPad.addEventListener('touchcancel', finishTouchStroke);
   }
 
   document.getElementById('admin-lock-close-btn')?.addEventListener('click', closeAdminLockModal);
@@ -7782,16 +7865,135 @@ function wireEvents() {
   });
 }
 
+// ---------- Android PWA Install & Offline Status ----------
+
+function updateInstallAppButtons() {
+  const headerBtn = document.getElementById('header-install-app-btn');
+  const settingsGroup = document.getElementById('settings-app-install-group');
+  const settingsBtn = document.getElementById('settings-install-app-btn');
+  const settingsSub = document.getElementById('settings-install-subtitle');
+
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    window.navigator?.standalone === true;
+  state.pwaInstalled = Boolean(isStandalone);
+
+  if (state.pwaInstalled) {
+    headerBtn?.classList.add('hidden');
+    settingsGroup?.classList.add('hidden');
+    return;
+  }
+
+  settingsGroup?.classList.remove('hidden');
+  headerBtn?.classList.toggle('hidden', !state.pwaDeferredPrompt);
+  if (settingsBtn) settingsBtn.textContent = state.pwaDeferredPrompt ? 'Install App' : 'How to Install';
+  if (settingsSub) {
+    settingsSub.textContent = state.pwaDeferredPrompt
+      ? 'Tap to install Gharana directly on your Android device'
+      : 'Add Gharana to your Android or iOS home screen';
+  }
+}
+
+function openInstallGuideModal() {
+  const modal = document.getElementById('install-guide-modal');
+  const body = document.getElementById('install-guide-body');
+  if (!modal || !body) return;
+
+  const ua = (navigator.userAgent || '').toLowerCase();
+  const isIOS = /iphone|ipad|ipod/.test(ua);
+  if (isIOS) {
+    body.innerHTML = `
+      <p>1. Tap the <strong>Share</strong> icon in Safari's toolbar.</p>
+      <p>2. Scroll down and tap <strong>Add to Home Screen</strong>.</p>
+      <p>3. Tap <strong>Add</strong> to use Gharana like a native app.</p>
+    `;
+  } else {
+    body.innerHTML = `
+      <p>1. Tap your browser menu (<strong>⋮</strong> or <strong>≡</strong> in Chrome, Samsung Internet, or MIUI Browser).</p>
+      <p>2. Select <strong>Install app</strong> or <strong>Add to Home screen</strong>.</p>
+      <p>3. Gharana will launch full-screen with offline-ready caching.</p>
+    `;
+  }
+  modal.classList.remove('hidden');
+}
+
+async function triggerAppInstall() {
+  if (state.pwaDeferredPrompt) {
+    try {
+      await state.pwaDeferredPrompt.prompt();
+      const choice = await state.pwaDeferredPrompt.userChoice;
+      if (choice?.outcome === 'accepted') {
+        state.pwaDeferredPrompt = null;
+        showToast('Gharana installed on your home screen!');
+      }
+    } catch (err) {
+      openInstallGuideModal();
+    }
+    updateInstallAppButtons();
+    return;
+  }
+  openInstallGuideModal();
+}
+
+function initPWAInstallAndOffline() {
+  try {
+    registerSW({ immediate: true });
+  } catch (_) {}
+
+  updateInstallAppButtons();
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    state.pwaDeferredPrompt = e;
+    updateInstallAppButtons();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    state.pwaDeferredPrompt = null;
+    state.pwaInstalled = true;
+    updateInstallAppButtons();
+    showToast('Gharana app installed!');
+  });
+
+  document.getElementById('header-install-app-btn')?.addEventListener('click', triggerAppInstall);
+  document.getElementById('settings-install-app-btn')?.addEventListener('click', triggerAppInstall);
+  document.getElementById('install-guide-close-btn')?.addEventListener('click', () => {
+    document.getElementById('install-guide-modal')?.classList.add('hidden');
+  });
+  document.getElementById('install-guide-done-btn')?.addEventListener('click', () => {
+    document.getElementById('install-guide-modal')?.classList.add('hidden');
+  });
+  document.getElementById('install-guide-modal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'install-guide-modal') {
+      document.getElementById('install-guide-modal')?.classList.add('hidden');
+    }
+  });
+
+  const syncOnlineBanner = () => {
+    const offlineBanner = document.getElementById('offline-status-banner');
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    offlineBanner?.classList.toggle('hidden', !isOffline);
+  };
+  syncOnlineBanner();
+  window.addEventListener('online', () => {
+    syncOnlineBanner();
+    showToast('Back online — syncing live properties.');
+  });
+  window.addEventListener('offline', syncOnlineBanner);
+}
+
 // ---------- Boot ----------
 
 async function initApp() {
   initSplashScreen();
   applyTheme(state.theme, false);
   wireEvents();
+  initPWAInstallAndOffline();
   initExploreSentinelObserver();
   renderAllViews();
 
   await testConnection();
+  await checkGoogleRedirectResult();
   if (typeof auth.authStateReady === 'function') {
     await auth.authStateReady();
   }

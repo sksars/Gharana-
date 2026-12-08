@@ -111,6 +111,10 @@ body {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
   line-height: 1.55;
+  min-height: 100vh;
+  min-height: 100dvh;
+  overscroll-behavior-y: contain;
+  -webkit-tap-highlight-color: transparent;
   -webkit-font-smoothing: antialiased;
   transition: background-color 180ms ease, color 180ms ease;
 }
@@ -265,6 +269,7 @@ body {
 /* Modal & Drawer Backdrop */
 .modal-backdrop {
   background-color: rgba(15, 18, 15, 0.56);
+  -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
 }
 
@@ -275,15 +280,32 @@ body {
   box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
 }
 
-/* Mobile bottom nav safe height <= 15% viewport */
+/* Mobile bottom nav safe height <= 15% viewport + Android gesture bar safe area */
 .mobile-bottom-nav {
   background-color: var(--bg-surface);
   border-top: 1px solid var(--border-hairline);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  height: calc(4rem + env(safe-area-inset-bottom, 0px));
+}
+
+.android-safe-header {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.android-safe-main {
+  padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 768px) {
+  .android-safe-main {
+    padding-bottom: 4rem;
+  }
 }
 
 /* Secret Admin Pattern Lock & Passcode Shake */
 .pattern-lock-pad {
   touch-action: none;
+  overscroll-behavior: none;
   user-select: none;
   -webkit-user-select: none;
 }
