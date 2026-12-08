@@ -1,5 +1,5 @@
 @import "tailwindcss";
-@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant dark (.dark &);
 
 /* ==========================================================================
    Gharana Housing App — Semantic Theme Tokens & Friendly Mood Presets
@@ -231,6 +231,10 @@ body {
 /* Flash / Splash Screen */
 .splash-screen {
   position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   z-index: 100;
   background-color: var(--bg-canvas);
@@ -284,6 +288,7 @@ body {
 .mobile-bottom-nav {
   background-color: var(--bg-surface);
   border-top: 1px solid var(--border-hairline);
+  height: 4rem;
   padding-bottom: env(safe-area-inset-bottom, 0px);
   height: calc(4rem + env(safe-area-inset-bottom, 0px));
 }
@@ -293,6 +298,7 @@ body {
 }
 
 .android-safe-main {
+  padding-bottom: 6rem;
   padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
 }
 

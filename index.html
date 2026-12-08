@@ -185,8 +185,6 @@
             if (!window.CSS.supports('display', 'grid')) return false;
             if (!window.CSS.supports('display', 'flex')) return false;
             if (!window.CSS.supports('--gharana-probe', '1')) return false;
-            if (typeof window.CSSLayerBlockRule === 'undefined') return false;
-            if (!window.CSS.supports('color', 'oklch(0.7 0.1 150)')) return false;
             return true;
           } catch (e) {
             return false;
