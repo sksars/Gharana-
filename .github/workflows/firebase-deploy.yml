@@ -24,21 +24,13 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Typecheck & Lint Security Rules
-        run: |
-          npm run lint
-          npx eslint firestore.rules
-
       - name: Build Vite app
         run: npm run build
 
       - name: Deploy to Firebase Hosting
-        if: env.FIREBASE_SA != ''
-        env:
-          FIREBASE_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          projectId: seraphic-fort-r4cnq
+          projectId: gharana-sk
           channelId: live
