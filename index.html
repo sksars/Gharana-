@@ -43,6 +43,225 @@
     </script>
   </head>
   <body class="min-h-screen flex flex-col">
+    <!-- CSS Compatibility Probes (removed automatically when CSS passes) -->
+    <div id="gharana-css-probe" class="hidden" aria-hidden="true"></div>
+    <div id="gharana-css-layout-probe" class="grid p-4 rounded-xl surface-card" style="position:fixed;left:-9999px;top:-9999px;visibility:hidden;pointer-events:none;" aria-hidden="true"></div>
+
+    <!-- Unsupported Browser / Broken CSS Fallback Screen (100% inline styles so it works without external CSS) -->
+    <div
+      id="browser-unsupported-screen"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="unsupported-browser-title"
+      style="display:none;position:fixed;top:0;right:0;bottom:0;left:0;z-index:99999;background-color:#f8f7f4;color:#171916;padding:24px 16px;overflow-y:auto;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;text-align:center;"
+    >
+      <div style="max-width:440px;margin:48px auto 24px auto;background-color:#ffffff;border:1px solid #dcd9d0;border-radius:16px;padding:28px 22px;box-shadow:0 12px 30px rgba(0,0,0,0.08);text-align:center;">
+        <div style="width:56px;height:56px;margin:0 auto 16px auto;border-radius:14px;background-color:#fef3e2;border:1px solid #f2d5a7;line-height:56px;font-size:26px;font-weight:700;color:#b45309;">
+          !
+        </div>
+        <h2 id="unsupported-browser-title" style="margin:0 0 10px 0;font-size:22px;line-height:1.25;font-weight:700;color:#171916;">
+          Browser Not Supported
+        </h2>
+        <p id="unsupported-browser-desc" style="margin:0 0 18px 0;font-size:14px;line-height:1.55;color:#52564e;">
+          Your browser does not support the modern CSS layout required to display Gharana properly. Please open this website in Google Chrome or an updated browser.
+        </p>
+        <div style="background-color:#f1efe9;border:1px solid #e2dfd7;border-radius:12px;padding:12px 14px;margin:0 0 20px 0;text-align:left;font-size:12px;line-height:1.5;color:#52564e;">
+          <strong style="display:block;color:#171916;margin-bottom:4px;">Recommended Browsers:</strong>
+          Google Chrome (v111+), Samsung Internet (v22+), Microsoft Edge, or Firefox.
+        </div>
+        <div style="margin:0 0 12px 0;">
+          <a
+            id="unsupported-open-chrome-btn"
+            href="#"
+            style="display:none;width:100%;box-sizing:border-box;padding:12px 16px;margin-bottom:10px;border-radius:12px;background-color:#1f5c48;color:#ffffff;font-size:14px;font-weight:600;text-decoration:none;text-align:center;"
+          >
+            Open in Google Chrome
+          </a>
+          <button
+            id="unsupported-copy-link-btn"
+            type="button"
+            style="display:block;width:100%;box-sizing:border-box;padding:12px 16px;border-radius:12px;background-color:#ffffff;color:#171916;border:1px solid #c9c5ba;font-size:14px;font-weight:600;cursor:pointer;"
+          >
+            Copy Website Link
+          </button>
+          <p id="unsupported-copy-feedback" style="display:none;margin:8px 0 0 0;font-size:12px;font-weight:600;color:#176b4c;"></p>
+        </div>
+        <button
+          id="unsupported-continue-btn"
+          type="button"
+          style="display:inline-block;margin-top:8px;padding:6px 12px;border:none;background:transparent;color:#767a71;font-size:12px;font-weight:600;text-decoration:underline;cursor:pointer;"
+        >
+          Continue anyway
+        </button>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        var dismissed = false;
+        var shown = false;
+
+        function isAndroidDevice() {
+          var ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+          return /Android/i.test(ua);
+        }
+
+        function showUnsupportedScreen(reasonText) {
+          if (dismissed || shown) return;
+          var screen = document.getElementById('browser-unsupported-screen');
+          if (!screen) return;
+          shown = true;
+
+          var splash = document.getElementById('splash-screen');
+          if (splash) {
+            splash.style.display = 'none';
+          } else if (document.addEventListener) {
+            document.addEventListener('DOMContentLoaded', function () {
+              var s = document.getElementById('splash-screen');
+              if (s && shown) s.style.display = 'none';
+            });
+          }
+
+          var desc = document.getElementById('unsupported-browser-desc');
+          if (desc) {
+            if (isAndroidDevice()) {
+              desc.textContent = 'This Android browser cannot render Gharana\'s modern CSS properly. Please open Gharana in Google Chrome or Samsung Internet (latest version).';
+            } else if (reasonText) {
+              desc.textContent = reasonText;
+            }
+          }
+
+          var chromeBtn = document.getElementById('unsupported-open-chrome-btn');
+          if (chromeBtn && isAndroidDevice() && typeof window !== 'undefined' && window.location) {
+            var loc = window.location;
+            if (loc.protocol === 'https:' || loc.protocol === 'http:') {
+              var scheme = loc.protocol.replace(':', '');
+              var intentUrl = 'intent://' + loc.host + loc.pathname + loc.search + loc.hash + '#Intent;scheme=' + scheme + ';package=com.android.chrome;end';
+              chromeBtn.setAttribute('href', intentUrl);
+              chromeBtn.style.display = 'block';
+            }
+          }
+
+          var copyBtn = document.getElementById('unsupported-copy-link-btn');
+          var copyFeedback = document.getElementById('unsupported-copy-feedback');
+          if (copyBtn && !copyBtn.__wired) {
+            copyBtn.__wired = true;
+            copyBtn.onclick = function () {
+              var url = (typeof window !== 'undefined' && window.location) ? window.location.href : '';
+              var done = function (msg) {
+                if (copyFeedback) {
+                  copyFeedback.textContent = msg;
+                  copyFeedback.style.display = 'block';
+                }
+              };
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(url).then(
+                  function () { done('Link copied! Paste it in Google Chrome.'); },
+                  function () { done('Copy this URL: ' + url); }
+                );
+              } else {
+                done('Open this URL in Chrome: ' + url);
+              }
+            };
+          }
+
+          var contBtn = document.getElementById('unsupported-continue-btn');
+          if (contBtn && !contBtn.__wired) {
+            contBtn.__wired = true;
+            contBtn.onclick = function () {
+              dismissed = true;
+              screen.style.display = 'none';
+            };
+          }
+
+          screen.style.display = 'block';
+        }
+
+        window.__gharanaShowBrowserUnsupported = showUnsupportedScreen;
+
+        function supportsModernCssFeatures() {
+          try {
+            if (typeof window.CSS === 'undefined' || typeof window.CSS.supports !== 'function') return false;
+            if (!window.CSS.supports('display', 'grid')) return false;
+            if (!window.CSS.supports('display', 'flex')) return false;
+            if (!window.CSS.supports('--gharana-probe', '1')) return false;
+            if (typeof window.CSSLayerBlockRule === 'undefined') return false;
+            if (!window.CSS.supports('color', 'oklch(0.7 0.1 150)')) return false;
+            return true;
+          } catch (e) {
+            return false;
+          }
+        }
+
+        function verifyComputedCssApplied() {
+          try {
+            if (typeof window.getComputedStyle !== 'function') return false;
+            var hiddenProbe = document.getElementById('gharana-css-probe');
+            var layoutProbe = document.getElementById('gharana-css-layout-probe');
+            if (!hiddenProbe || !layoutProbe) return true;
+
+            var hiddenStyle = window.getComputedStyle(hiddenProbe);
+            var layoutStyle = window.getComputedStyle(layoutProbe);
+            if (!hiddenStyle || !layoutStyle) return false;
+
+            if (hiddenStyle.display !== 'none') return false;
+            if (layoutStyle.display !== 'grid') return false;
+            var padTop = parseFloat(layoutStyle.paddingTop);
+            if (isNaN(padTop) || padTop < 8) return false;
+            var bg = layoutStyle.backgroundColor;
+            if (!bg || bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent') return false;
+            return true;
+          } catch (e) {
+            return false;
+          }
+        }
+
+        function cleanupProbes() {
+          var p1 = document.getElementById('gharana-css-probe');
+          var p2 = document.getElementById('gharana-css-layout-probe');
+          if (p1 && p1.parentNode) p1.parentNode.removeChild(p1);
+          if (p2 && p2.parentNode) p2.parentNode.removeChild(p2);
+        }
+
+        if (!supportsModernCssFeatures()) {
+          showUnsupportedScreen();
+          return;
+        }
+
+        var settled = false;
+        function runProbeCheck(isFinal) {
+          if (settled || dismissed || shown) return;
+          if (verifyComputedCssApplied()) {
+            settled = true;
+            cleanupProbes();
+            return;
+          }
+          if (isFinal) {
+            settled = true;
+            showUnsupportedScreen();
+          }
+        }
+
+        if (document.readyState === 'complete') {
+          runProbeCheck(true);
+        } else {
+          document.addEventListener('DOMContentLoaded', function () {
+            runProbeCheck(false);
+          });
+          window.addEventListener('load', function () {
+            runProbeCheck(true);
+          });
+          setTimeout(function () { runProbeCheck(false); }, 600);
+          setTimeout(function () { runProbeCheck(true); }, 2000);
+        }
+      })();
+    </script>
+    <script nomodule>
+      if (window.__gharanaShowBrowserUnsupported) {
+        window.__gharanaShowBrowserUnsupported('Your browser does not support modern JavaScript or CSS. Please open Gharana in Google Chrome.');
+      }
+    </script>
+
     <!-- Flash / Splash Screen -->
     <div id="splash-screen" class="splash-screen" role="dialog" aria-label="Welcome to Gharana">
       <div class="max-w-md w-full px-8 text-center">
@@ -1396,6 +1615,18 @@
           </svg>
           <span>Continue with Google</span>
         </button>
+
+        <div id="auth-domain-help" class="hidden surface-subtle border border-hairline rounded-xl p-3 space-y-2 text-xs">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold text-primary-theme">Google Sign-In needs domain authorization</span>
+            <button type="button" id="auth-copy-domain-btn" class="btn-outline px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer">
+              Copy Domain
+            </button>
+          </div>
+          <p class="text-[11px] text-secondary-theme break-all">
+            Add <code id="auth-domain-host-code" class="font-mono text-primary-theme"></code> in Firebase Console → Authentication → Settings → Authorized domains, or sign in with <strong>Email &amp; Password</strong> above.
+          </p>
+        </div>
       </div>
     </div>
 

@@ -7401,6 +7401,7 @@ function setAuthModalMode(mode = 'signin') {
     errEl.textContent = '';
     errEl.classList.add('hidden');
   }
+  document.getElementById('auth-domain-help')?.classList.add('hidden');
 
   document.querySelectorAll('.auth-tab-btn').forEach((btn) => {
     const active = btn.getAttribute('data-auth-tab') === state.authModalMode;
@@ -7439,13 +7440,32 @@ async function handleGoogleSignInAction() {
     closeAuthModal();
     showToast('Signed in with Google.');
   } catch (err) {
+    const code = err?.code || '';
     const msg = getFriendlyAuthError(err);
     if (errEl) {
       errEl.textContent = msg;
       errEl.classList.remove('hidden');
     }
+    if (code === 'auth/unauthorized-domain') {
+      const domainHelp = document.getElementById('auth-domain-help');
+      const hostCode = document.getElementById('auth-domain-host-code');
+      if (hostCode && typeof window !== 'undefined') {
+        hostCode.textContent = window.location.hostname || '';
+      }
+      domainHelp?.classList.remove('hidden');
+    }
     showToast(msg, 'error');
-    console.error('Sign in error:', err);
+    const handledCodes = new Set([
+      'auth/unauthorized-domain',
+      'auth/popup-closed-by-user',
+      'auth/cancelled-popup-request',
+      'auth/popup-blocked'
+    ]);
+    if (handledCodes.has(code)) {
+      console.warn('Google sign-in notice:', code, msg);
+    } else {
+      console.error('Sign in error:', err);
+    }
   }
 }
 
@@ -10024,6 +10044,18 @@ function wireEvents() {
   document.getElementById('email-auth-form')?.addEventListener('submit', handleEmailAuthSubmit);
   document.getElementById('auth-forgot-password-btn')?.addEventListener('click', handleForgotPasswordClick);
   document.getElementById('auth-google-btn')?.addEventListener('click', handleGoogleSignInAction);
+  document.getElementById('auth-copy-domain-btn')?.addEventListener('click', async () => {
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    if (!host) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(host);
+        showToast(`Copied domain: ${host}`);
+        return;
+      }
+    } catch (_) {}
+    showToast(`Domain: ${host}`);
+  });
 
   document.getElementById('resend-verify-email-btn')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
