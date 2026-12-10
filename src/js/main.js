@@ -318,6 +318,10 @@ function isUserAdmin() {
   return Boolean(state.user && state.user.emailVerified && isAdminEmail(state.user.email));
 }
 
+function isUnlockedAdminSession() {
+  return isUserAdmin() && Boolean(state.adminGateUnlocked);
+}
+
 function requireVerifiedUser(actionText = 'continue') {
   if (!state.user) {
     showToast(`Please sign in to ${actionText}.`);
@@ -2265,8 +2269,6 @@ function renderVerifyView() {
     trustDesc = vr?.reviewNote ? `Review note: ${vr.reviewNote}` : 'Please upload a clearer photo of your document.';
   }
 
-  const adminSectionHtml = isUserAdmin() ? renderAdminReviewSectionHtml() : '';
-
   container.innerHTML = `
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
       <!-- Trust Status & Submitted Document -->
@@ -2347,8 +2349,6 @@ function renderVerifyView() {
         }
       </div>
     </div>
-
-    ${adminSectionHtml}
   `;
 
   document.getElementById('verification-form')?.addEventListener('submit', handleVerificationSubmit);
@@ -3178,52 +3178,6 @@ function renderRequestsView() {
     </div>
   `;
   document.getElementById('requests-verify-now-btn')?.addEventListener('click', () => switchView('verify'));
-}
-
-function renderAdminReviewSectionHtml() {
-  const rows = state.adminRequests;
-  return `
-    <div class="mt-8 surface-card rounded-2xl p-6 sm:p-7">
-      <div class="flex items-center justify-between pb-4 border-b border-hairline">
-        <div>
-          <p class="text-xs font-semibold text-muted-theme">Admin Trust Desk</p>
-          <h3 class="font-display text-xl font-semibold text-primary-theme">Verification Document Queue (${rows.length})</h3>
-        </div>
-      </div>
-      ${
-        rows.length === 0
-          ? `<p class="text-sm text-secondary-theme mt-4">No document verification requests submitted yet.</p>`
-          : `
-            <div class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-              ${rows
-                .map(
-                  (reqItem) => `
-                  <div class="surface-subtle rounded-xl p-4 flex flex-col justify-between gap-3">
-                    <div>
-                      <div class="flex items-center justify-between gap-2 mb-2">
-                        <span class="text-sm font-semibold text-primary-theme">${escapeHtml(reqItem.displayName)}</span>
-                        <span class="text-xs font-semibold">${escapeHtml(reqItem.status)}</span>
-                      </div>
-                      <p class="text-xs text-secondary-theme mb-2">${escapeHtml(reqItem.docType)} · ${escapeHtml(reqItem.docNumberMasked)}</p>
-                      <img src="${escapeHtml(reqItem.docImageBase64)}" alt="Verification doc" class="w-full h-36 object-cover rounded-lg bg-white" />
-                    </div>
-                    <div class="flex items-center gap-2 pt-2">
-                      <button type="button" data-action="admin-verify" data-uid="${escapeHtml(reqItem.userId)}" data-status="verified" class="btn-accent flex-1 py-2 rounded-lg text-xs font-semibold cursor-pointer">
-                        Approve & Verify
-                      </button>
-                      <button type="button" data-action="admin-verify" data-uid="${escapeHtml(reqItem.userId)}" data-status="rejected" class="btn-outline flex-1 py-2 rounded-lg text-xs font-semibold cursor-pointer">
-                        Reject
-                      </button>
-                    </div>
-                  </div>
-                `
-                )
-                .join('')}
-            </div>
-          `
-      }
-    </div>
-  `;
 }
 
 function renderPropertyEditorGate() {
@@ -5858,7 +5812,7 @@ async function handleVerificationSubmit(e) {
 }
 
 async function handleAdminVerificationAction(targetUid, nextStatus, customNote = '') {
-  if (!isUserAdmin()) return;
+  if (!isUnlockedAdminSession()) return;
   const noteInputEl = document.getElementById(`admin-verify-note-${targetUid}`);
   const rawNote = (customNote || noteInputEl?.value || '').trim();
   const reviewNote = (
@@ -7898,7 +7852,7 @@ function attachUserListeners(user) {
     (err) => handleFirestoreError(err, OperationType.GET, `verificationRequests/${uid}`)
   );
 
-  if (isUserAdmin()) {
+  if (isUnlockedAdminSession()) {
     attachAdminListeners();
   }
 
@@ -7949,8 +7903,23 @@ function attachUserListeners(user) {
 
 // ---------- Secret Admin Dashboard ----------
 
+function detachAdminListeners() {
+  ['adminVerifications', 'adminUsers', 'adminProperties', 'adminSoldRecords', 'adminSentMessages'].forEach((k) => {
+    if (typeof state.unsubs[k] === 'function') {
+      state.unsubs[k]();
+      state.unsubs[k] = null;
+    }
+  });
+  state.adminRequests = [];
+  state.adminUsers = [];
+  state.adminProperties = [];
+  state.adminSoldRecords = [];
+  state.adminSentMessages = [];
+  state.adminPendingDeletePropId = null;
+}
+
 function attachAdminListeners() {
-  if (!isUserAdmin()) return;
+  if (!isUnlockedAdminSession()) return;
 
   ['adminVerifications', 'adminUsers', 'adminProperties', 'adminSoldRecords', 'adminSentMessages'].forEach((k) => {
     if (typeof state.unsubs[k] === 'function') {
@@ -7965,7 +7934,6 @@ function attachAdminListeners() {
       const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       items.sort((a, b) => (b.updatedAt?.toMillis?.() || b.submittedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || a.submittedAt?.toMillis?.() || 0));
       state.adminRequests = items;
-      renderVerifyView();
       renderAdminDashboardView();
     },
     (err) => console.warn('Admin verifications listener error:', err)
@@ -8017,7 +7985,7 @@ function attachAdminListeners() {
 }
 
 async function refreshAdminDashboardData() {
-  if (!isUserAdmin()) return;
+  if (!isUnlockedAdminSession()) return;
   state.adminLoading = true;
   renderAdminDashboardView();
   try {
@@ -8483,6 +8451,7 @@ function verifyAdminPasswordInput(isAutoCheck = false) {
 function lockSecretAdminDashboard(exitToExplore = true) {
   state.adminGateUnlocked = false;
   state.adminPendingAfterSignIn = false;
+  detachAdminListeners();
   if (['#admin', '#secret-admin'].includes(window.location.hash.toLowerCase())) {
     replaceAppHistory({ modal: '' });
   }
@@ -8529,7 +8498,7 @@ function closeAdminDocViewer(silent = false) {
 }
 
 function openAdminMessageModal(presetUserId = '', presetPropertyId = '') {
-  if (!isUserAdmin()) return;
+  if (!isUnlockedAdminSession()) return;
   const modal = document.getElementById('admin-message-modal');
   const form = document.getElementById('admin-message-form');
   const userSelect = document.getElementById('admin-msg-user-select');
@@ -8584,7 +8553,7 @@ function closeAdminMessageModal(silent = false) {
 
 async function handleAdminSendMessage(e) {
   e.preventDefault();
-  if (!isUserAdmin()) return;
+  if (!isUnlockedAdminSession()) return;
 
   const userId = (document.getElementById('admin-msg-user-select')?.value || '').trim();
   const relatedPropertyId = (document.getElementById('admin-msg-property-select')?.value || '').trim().slice(0, 128);
@@ -8641,7 +8610,7 @@ async function handleAdminSendMessage(e) {
 }
 
 async function handleAdminSaleVerification(propertyId, nextStatus, customNote = '') {
-  if (!isUserAdmin() || !propertyId) return;
+  if (!isUnlockedAdminSession() || !propertyId) return;
   const noteInputEl = document.getElementById(`admin-sale-note-${propertyId}`);
   const rawNote = (customNote || noteInputEl?.value || '').trim();
   const adminReviewNote = (
@@ -8720,7 +8689,7 @@ async function handleAdminSaleVerification(propertyId, nextStatus, customNote = 
 }
 
 async function handleAdminDeleteProperty(propertyId) {
-  if (!isUserAdmin() || !propertyId) return;
+  if (!isUnlockedAdminSession() || !propertyId) return;
   try {
     await purgePropertyEverywhere(propertyId, true);
     state.adminPendingDeletePropId = null;
@@ -8944,7 +8913,11 @@ function renderAdminDashboardView() {
     const filteredDocs = docReqs.filter((r) => state.adminDocFilter === 'all' || r.status === state.adminDocFilter);
     tabBodyHtml = `
       <div class="space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="surface-card rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p class="text-xs font-semibold text-muted-theme">Admin Trust Desk (Hidden Admin Only)</p>
+            <h3 class="font-display text-xl font-semibold text-primary-theme">Verification Document Queue (${docReqs.length})</h3>
+          </div>
           <div class="flex flex-wrap items-center gap-1.5">
             ${['pending', 'verified', 'rejected', 'all']
               .map(
@@ -10329,6 +10302,7 @@ function wireEvents() {
     } else if (action === 'cancel-request' && id) {
       handleCancelOutgoingRequest(id);
     } else if (action === 'admin-verify') {
+      if (!isUnlockedAdminSession()) return;
       const uid = target.getAttribute('data-uid');
       const status = target.getAttribute('data-status');
       if (uid && status) handleAdminVerificationAction(uid, status);
