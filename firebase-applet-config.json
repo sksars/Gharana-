@@ -1,12 +1,10 @@
 {
-  "projectId": "seraphic-fort-r4cnq",
-  "appId": "1:93438831762:web:5c24fe2b3b0c2bab6b0a4b",
-  "apiKey": "AIzaSyD36JoQlVq8o1p8WaBxIau1TSr4tNdJyd4",
-  "authDomain": "seraphic-fort-r4cnq.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-gharana-4587c241-e30b-40bc-9f23-0b85dba07b9f",
-  "storageBucket": "seraphic-fort-r4cnq.firebasestorage.app",
-  "messagingSenderId": "93438831762",
-  "measurementId": "",
-  "oAuthClientId": "93438831762-qqfeb9n5j5cjh0up7rhfuda2aq53hske.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
+  "projectId": "gharana-s",
+  "appId": "1:935196191550:web:f693ffa5b0c86b68df1a6f",
+  "apiKey": "AIzaSyDgIg7iwt_VpXgRgLYhVoK7NLE-Ckv4lq0",
+  "authDomain": "gharana-s.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "gharana-s.firebasestorage.app",
+  "messagingSenderId": "935196191550",
+  "measurementId": "G-W70YTG5WPY"
 }

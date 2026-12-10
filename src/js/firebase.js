@@ -1,4 +1,5 @@
 import { initializeApp } from 'firebase/app';
+import { getAnalytics, isSupported as isAnalyticsSupported } from 'firebase/analytics';
 import {
   getAuth,
   initializeAuth,
@@ -27,6 +28,7 @@ import {
   persistentMultipleTabManager,
   doc,
   getDoc,
+  getDocFromCache,
   getDocFromServer,
   getDocs,
   setDoc,
@@ -47,27 +49,30 @@ import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
+const configuredDatabaseId =
+  firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
+    ? firebaseConfig.firestoreDatabaseId
+    : undefined;
+
 function initFirestoreDb() {
   try {
-    return initializeFirestore(
-      app,
-      {
-        experimentalAutoDetectLongPolling: true,
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager()
-        })
-      },
-      firebaseConfig.firestoreDatabaseId
-    );
+    const settings = {
+      experimentalForceLongPolling: true,
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager()
+      })
+    };
+    return configuredDatabaseId
+      ? initializeFirestore(app, settings, configuredDatabaseId)
+      : initializeFirestore(app, settings);
   } catch (err) {
     try {
-      return initializeFirestore(
-        app,
-        { experimentalAutoDetectLongPolling: true },
-        firebaseConfig.firestoreDatabaseId
-      );
+      const fallbackSettings = { experimentalForceLongPolling: true };
+      return configuredDatabaseId
+        ? initializeFirestore(app, fallbackSettings, configuredDatabaseId)
+        : initializeFirestore(app, fallbackSettings);
     } catch (_) {
-      return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+      return configuredDatabaseId ? getFirestore(app, configuredDatabaseId) : getFirestore(app);
     }
   }
 }
@@ -88,6 +93,17 @@ function initFirebaseAuth() {
   }
 }
 
+export let analytics = null;
+if (typeof window !== 'undefined' && firebaseConfig.measurementId) {
+  isAnalyticsSupported()
+    .then((supported) => {
+      if (supported) {
+        analytics = getAnalytics(app);
+      }
+    })
+    .catch(() => {});
+}
+
 export const db = initFirestoreDb();
 export const auth = initFirebaseAuth();
 const googleProvider = new GoogleAuthProvider();
@@ -104,6 +120,17 @@ export function isEmbeddedAndroidWebView() {
   if (typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent || '';
   return /\bwv\b|Android.*Version\/[\d.]+.*Chrome\/[\d.]+/i.test(ua);
+}
+
+export function isOfflineFirestoreError(error) {
+  const code = error?.code ? String(error.code).toLowerCase() : '';
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  return (
+    code === 'unavailable' ||
+    msg.includes('the client is offline') ||
+    msg.includes('client is offline') ||
+    msg.includes('failed to get document from cache')
+  );
 }
 
 export const OperationType = Object.freeze({
@@ -142,6 +169,19 @@ export async function testConnection() {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
+      const browserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+      if (browserOnline) {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        try {
+          await getDocFromServer(doc(db, 'test', 'connection'));
+          return;
+        } catch (retryError) {
+          if (retryError instanceof Error && retryError.message.includes('the client is offline')) {
+            console.error('Please check your Firebase configuration: client is offline.');
+          }
+          return;
+        }
+      }
       console.error('Please check your Firebase configuration: client is offline.');
     }
   }
@@ -223,6 +263,7 @@ export {
   onAuthStateChanged,
   doc,
   getDoc,
+  getDocFromCache,
   getDocs,
   setDoc,
   addDoc,

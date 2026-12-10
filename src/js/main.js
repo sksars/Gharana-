@@ -4,6 +4,7 @@ import {
   db,
   isAdminEmail,
   isEmbeddedAndroidWebView,
+  isOfflineFirestoreError,
   checkGoogleRedirectResult,
   OperationType,
   handleFirestoreError,
@@ -18,6 +19,7 @@ import {
   onAuthStateChanged,
   doc,
   getDoc,
+  getDocFromCache,
   getDocs,
   setDoc,
   updateDoc,
@@ -5656,12 +5658,37 @@ async function ensureUserProfileDocument(user) {
   if (!user || !user.emailVerified) return;
   const userRef = doc(db, 'users', user.uid);
   const path = `users/${user.uid}`;
+  const rawName = (user.displayName || user.email?.split('@')[0] || 'Gharana User').trim();
+  const safeDisplayName = (rawName.length >= 2 ? rawName : 'Gharana User').slice(0, 80);
   try {
-    const docSnap = await getDoc(userRef);
+    let docSnap;
+    try {
+      docSnap = await getDoc(userRef);
+    } catch (readErr) {
+      if (isOfflineFirestoreError(readErr)) {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        try {
+          docSnap = await getDoc(userRef);
+        } catch (retryErr) {
+          if (isOfflineFirestoreError(retryErr)) {
+            try {
+              docSnap = await getDocFromCache(userRef);
+            } catch (_) {
+              console.warn('Firestore temporarily offline during profile bootstrap; will sync when connected.');
+              return;
+            }
+          } else {
+            throw retryErr;
+          }
+        }
+      } else {
+        throw readErr;
+      }
+    }
     if (!docSnap.exists()) {
       const initialProfile = {
         uid: user.uid,
-        displayName: (user.displayName || user.email?.split('@')[0] || 'Gharana User').slice(0, 80),
+        displayName: safeDisplayName,
         email: (user.email || '').slice(0, 160),
         phone: '',
         city: '',
@@ -5679,6 +5706,10 @@ async function ensureUserProfileDocument(user) {
       await syncPublicProfileDoc(user.uid, initialProfile);
     }
   } catch (err) {
+    if (isOfflineFirestoreError(err)) {
+      console.warn('Firestore offline during profile write; sync will resume automatically.');
+      return;
+    }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
@@ -7776,10 +7807,18 @@ function attachMyListingsListener(uid) {
 function attachUserListeners(user) {
   detachUserListeners();
   const uid = user.uid;
+  let profileEnsuredFromSnapshot = false;
 
   state.unsubs.profile = onSnapshot(
     doc(db, 'users', uid),
     (docSnap) => {
+      if (!docSnap.exists()) {
+        if (!docSnap.metadata?.fromCache && !profileEnsuredFromSnapshot) {
+          profileEnsuredFromSnapshot = true;
+          ensureUserProfileDocument(user).catch(() => {});
+        }
+        return;
+      }
       if (docSnap.exists()) {
         state.profile = docSnap.data();
         if (state.publicProfileSyncedUid !== uid) {
@@ -10398,7 +10437,16 @@ async function triggerAppInstall() {
 
 function initPWAInstallAndOffline() {
   try {
-    registerSW({ immediate: true });
+    if (import.meta.env.DEV) {
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => Promise.all(regs.map((reg) => reg.unregister())))
+          .catch(() => {});
+      }
+    } else {
+      registerSW({ immediate: true });
+    }
   } catch (_) {}
 
   updateInstallAppButtons();
