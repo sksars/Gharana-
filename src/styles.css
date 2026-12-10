@@ -328,3 +328,31 @@ body {
   animation: adminShake 0.36s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
+@media print {
+  body > *:not(#print-receipt-area) {
+    display: none !important;
+  }
+  #print-receipt-area {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  #print-receipt-area img {
+    display: block !important;
+    max-width: 100% !important;
+    max-height: 98vh !important;
+    margin: 0 auto !important;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+

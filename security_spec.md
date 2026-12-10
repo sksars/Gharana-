@@ -10,6 +10,7 @@
 7. **Property Comments Integrity**: Comments under `/properties/{propertyId}/comments/{commentId}` must reference an existing property, bind `authorId == request.auth.uid`, enforce server timestamps (`createdAt`/`updatedAt == request.time`), prevent `authorVerified` and `isOwnerReply` spoofing, restrict edits to the comment author (`text`, `authorName`, `authorAvatar`, `updatedAt`), and restrict deletes to the comment author, property owner, or admin.
 8. **Admin Sale Verification & Direct Messaging Integrity**: Only verified admins (`isAdmin()`) can set `saleVerified: true` on `/properties/{propertyId}`, set `adminVerificationStatus` to `'verified'` or `'rejected'` on `/properties/{propertyId}/soldRecords/closing`, list `/users` for analytics, or create `/adminMessages/{msgId}` documents. Users can read and mark `isRead: true` only on their own `/adminMessages/{msgId}` records.
 9. **Verified-Only Buy & Sell Gate**: Only accounts whose `/users/{uid}.verificationStatus` is `'verified'` (`isDocumentVerifiedUser()`) may create or update `/properties/{propertyId}` (selling), create or update `/requests/{requestId}` (buy/visit inquiries), or submit buyer/seller closing documents under `/properties/{propertyId}/soldRecords/closing`.
+10. **Rental Agreement Duration & Lease Lifecycle**: When booking or closing a `Rent` or `PG` property, `agreementStartDate`, `agreementEndDate`, and bounded `agreementMonths` (`0..120`) are validated on both `/properties/{propertyId}` and `/properties/{propertyId}/soldRecords/closing`. Only the verified property owner of a `Rent`/`PG` listing can renew agreement dates on an active lease or atomically end a lease back to `Available` alongside deleting `/soldRecords/closing`.
 
 ## 2. Adversarial "Dirty Dozen" Payloads (Expected: PERMISSION_DENIED)
 1. Unauthenticated create on `/properties/prop1`.
@@ -33,3 +34,4 @@
 19. Non-admin setting `saleVerified: true` on `/properties/{propertyId}` or `adminVerificationStatus: "verified"` on `/properties/{propertyId}/soldRecords/closing`.
 20. Non-admin creating `/adminMessages/{msgId}` or reading another user's `/adminMessages/{otherMsgId}`.
 21. Unverified user (`verificationStatus != "verified"`) creating a listing on `/properties/{id}`, submitting a buy/visit request on `/requests/{id}`, or writing buyer/seller closing documents on `/properties/{propertyId}/soldRecords/closing`.
+22. Seller resetting a `Sale` property back to `Available` without deleting `soldRecords/closing`, or setting `agreementMonths: 999` out of bounds.
