@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#f8f7f4" />
+    <meta name="theme-color" content="#f3f5f8" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -23,10 +23,11 @@
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
     <link rel="stylesheet" href="./src/styles.css" />
@@ -136,10 +137,16 @@
           if (chromeBtn && isAndroidDevice() && typeof window !== 'undefined' && window.location) {
             var loc = window.location;
             if (loc.protocol === 'https:' || loc.protocol === 'http:') {
-              var scheme = loc.protocol.replace(':', '');
-              var intentUrl = 'intent://' + loc.host + loc.pathname + loc.search + loc.hash + '#Intent;scheme=' + scheme + ';package=com.android.chrome;end';
-              chromeBtn.setAttribute('href', intentUrl);
-              chromeBtn.style.display = 'block';
+              var scheme = loc.protocol === 'https:' ? 'https' : 'http';
+              var safeHost = String(loc.host || '').replace(/[^a-zA-Z0-9.:-]/g, '');
+              var safePath = String(loc.pathname || '/').replace(/[\r\n;]/g, '');
+              var safeSearch = String(loc.search || '').replace(/[\r\n;]/g, '');
+              var safeHash = String(loc.hash || '').replace(/[\r\n;]/g, '');
+              if (safeHost) {
+                var intentUrl = 'intent://' + safeHost + safePath + safeSearch + safeHash + '#Intent;scheme=' + scheme + ';package=com.android.chrome;end';
+                chromeBtn.setAttribute('href', intentUrl);
+                chromeBtn.style.display = 'block';
+              }
             }
           }
 
@@ -264,7 +271,7 @@
     <!-- Flash / Splash Screen -->
     <div id="splash-screen" class="splash-screen" role="dialog" aria-label="Welcome to Gharana">
       <div class="max-w-md w-full px-8 text-center">
-        <div class="mx-auto mb-6 w-16 h-16 rounded-2xl overflow-hidden border border-hairline shadow-sm">
+        <div class="mx-auto mb-6 w-18 h-18 rounded-3xl overflow-hidden border border-hairline shadow-md">
           <img
             src="./src/assets/images/aangan_logo_1796661624610.jpg"
             alt="Gharana logo"
@@ -272,41 +279,41 @@
             class="w-full h-full object-cover"
           />
         </div>
-        <h1 class="font-display text-4xl font-semibold tracking-tight text-primary-theme mb-2">Gharana</h1>
-        <p class="text-sm text-secondary-theme mb-8">Verified homes, transparent owners, and real-time property listings.</p>
+        <h1 class="font-display text-4xl sm:text-5xl font-semibold tracking-tight text-primary-theme mb-2">Gharana</h1>
+        <p class="text-sm text-secondary-theme mb-8">Verified homes, transparent documents, and direct owner closings.</p>
         <div class="w-48 h-1 rounded-full overflow-hidden mx-auto surface-subtle mb-6">
           <div class="h-full splash-progress-bar"></div>
         </div>
-        <button id="skip-splash-btn" type="button" class="text-xs font-medium text-muted-theme hover:text-primary-theme transition-colors cursor-pointer">
+        <button id="skip-splash-btn" type="button" class="text-xs font-semibold text-muted-theme hover:text-primary-theme transition-colors cursor-pointer px-4 py-2">
           Enter Marketplace
         </button>
       </div>
     </div>
 
     <!-- Top Navigation Bar (Strict 3-Zone Contract) -->
-    <header class="android-safe-header sticky top-0 z-40 border-b border-hairline bg-[var(--bg-canvas)]/95 backdrop-blur-md">
-      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 sm:gap-8">
-        <!-- Zone 1: Brand Logo & Wordmark -->
-        <a href="#explore" data-nav="explore" class="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0">
+    <header class="android-safe-header sticky top-0 z-40 border-b border-hairline bg-[var(--bg-canvas)]/90 backdrop-blur-xl">
+      <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-8">
+        <!-- Zone 1: Brand Wordmark -->
+        <a href="#explore" data-nav="explore" class="inline-flex items-center gap-2 sm:gap-2.5 whitespace-nowrap shrink-0 min-h-[44px]">
           <img
             src="./src/assets/images/aangan_logo_1796661624610.jpg"
             alt="Gharana logo"
             referrerPolicy="no-referrer"
-            class="w-9 h-9 rounded-xl object-cover border border-hairline shrink-0"
+            class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-cover border border-hairline shrink-0"
           />
-          <span class="font-display text-2xl font-semibold tracking-tight text-primary-theme">Gharana</span>
+          <span class="font-display text-xl sm:text-2xl font-semibold tracking-tight text-primary-theme">Gharana</span>
         </a>
 
-        <!-- Zone 2: Concise Single-Line Nav Links -->
-        <nav class="hidden md:flex items-center gap-4 lg:gap-6 text-sm font-medium" aria-label="Primary Navigation">
+        <!-- Zone 2: Single-Line Navigation Links -->
+        <nav class="hidden md:flex items-center gap-6 lg:gap-7 text-sm font-medium" aria-label="Primary Navigation">
           <button type="button" data-nav="explore" class="nav-link active whitespace-nowrap shrink-0 cursor-pointer">Explore</button>
-          <button type="button" data-nav="search" class="nav-link whitespace-nowrap shrink-0 cursor-pointer">Search Property</button>
+          <button type="button" data-nav="search" class="nav-link whitespace-nowrap shrink-0 cursor-pointer">Search</button>
           <button type="button" data-nav="property-editor" class="nav-link whitespace-nowrap shrink-0 cursor-pointer">Upload</button>
           <button type="button" data-nav="requests" class="nav-link whitespace-nowrap shrink-0 cursor-pointer">Requests (<span id="nav-requests-count" class="tabular-nums">0</span>)</button>
           <button type="button" data-nav="profile" class="nav-link whitespace-nowrap shrink-0 cursor-pointer">Profile</button>
         </nav>
 
-        <!-- Zone 3: Install App (when available), Notifications Bell & Settings Button -->
+        <!-- Zone 3: Primary Action & Utility Controls -->
         <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
           <button
             id="header-install-app-btn"
@@ -314,7 +321,7 @@
             aria-label="Install Gharana App"
             title="Install Gharana App"
             style="display: none;"
-            class="hidden btn-accent h-9 px-3 rounded-full items-center gap-1.5 text-xs font-semibold shrink-0 cursor-pointer"
+            class="hidden btn-accent h-11 sm:h-10 px-3.5 rounded-xl items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M12 3v12m0 0-4-4m4 4 4-4" />
@@ -327,7 +334,7 @@
             type="button"
             aria-label="Notifications"
             title="Notifications"
-            class="btn-outline relative w-10 h-10 rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer"
+            class="btn-outline relative w-11 h-11 sm:w-10 sm:h-10 rounded-xl inline-flex items-center justify-center shrink-0 cursor-pointer"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
@@ -348,7 +355,7 @@
             data-nav="settings"
             aria-label="Settings"
             title="Settings"
-            class="btn-outline w-10 h-10 rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer"
+            class="btn-outline w-11 h-11 sm:w-10 sm:h-10 rounded-xl inline-flex items-center justify-center shrink-0 cursor-pointer"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="3" />
@@ -369,52 +376,116 @@
             <p id="email-verify-banner-address" class="text-[11px] text-secondary-theme truncate">Check your inbox for the verification link.</p>
           </div>
           <div class="flex items-center gap-2 shrink-0">
-            <button type="button" id="resend-verify-email-btn" class="btn-outline px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">
+            <button type="button" id="resend-verify-email-btn" class="btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
               Resend Link
             </button>
-            <button type="button" id="refresh-verify-email-btn" class="btn-accent px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">
+            <button type="button" id="refresh-verify-email-btn" class="btn-accent px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">
               I've Verified
             </button>
           </div>
         </div>
       </div>
 
-      <!-- VIEW 1: CLEAN INFINITE SCROLL EXPLORE (WITH AI ACTIVITY RECOMMENDATIONS) -->
+      <!-- VIEW 1: ARCHITECTURAL EDITORIAL EXPLORE (WITH AI ACTIVITY RECOMMENDATIONS) -->
       <section id="view-explore" class="view-section">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div class="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-hairline">
+        <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-8 space-y-6 sm:space-y-8">
+          <!-- Asymmetric Framed Showcase Banner -->
+          <div class="hero-editorial-panel rounded-2xl p-2.5 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 lg:gap-7 items-stretch">
+            <!-- Left: Inset Architectural Photo Frame -->
+            <div class="lg:col-span-6 relative aspect-[16/9] sm:aspect-[16/10] lg:aspect-auto lg:min-h-[300px] rounded-xl overflow-hidden surface-subtle">
+              <img
+                src="./src/assets/images/hero_modern_residence_1796656294360.jpg"
+                alt="Sunlit stone and timber architectural residence surrounded by landscaped gardens"
+                referrerPolicy="no-referrer"
+                class="w-full h-full object-cover lg:absolute lg:inset-0"
+              />
+              <div class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent"></div>
+              <div class="absolute inset-x-0 bottom-0 p-3.5 sm:p-5 flex items-end justify-between gap-3 text-white">
+                <div class="min-w-0">
+                  <p class="text-[11px] font-medium text-white/80">Transparent Status Tracking</p>
+                  <p class="font-display text-sm sm:text-lg font-semibold leading-snug">Available, Booked &amp; Sold driven by documents</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: Clean Architectural Copy & Direct Actions -->
+            <div class="lg:col-span-6 px-1.5 sm:px-3 py-1 sm:py-4 flex flex-col justify-between gap-4 sm:gap-6">
+              <div class="space-y-2.5 sm:space-y-3.5">
+                <div class="flex flex-wrap items-center gap-2 text-xs font-semibold accent-text">
+                  <span>Gharana Marketplace</span>
+                  <span aria-hidden="true" class="text-muted-theme">&middot;</span>
+                  <span class="text-muted-theme font-medium">Rent, Sale &amp; PG</span>
+                </div>
+                <h2 class="font-display text-2xl sm:text-4xl font-bold text-primary-theme leading-[1.15] tracking-tight">
+                  Verified homes with transparent closing proofs.
+                </h2>
+                <p class="text-xs sm:text-sm text-secondary-theme leading-relaxed max-w-xl">
+                  Discover live owner properties, manage rental timelines with expiry alerts, exchange buyer &amp; seller proofs securely, and generate official receipts.
+                </p>
+              </div>
+
+              <div class="space-y-3.5 sm:space-y-4">
+                <div class="card-spec-strip text-left">
+                  <div class="px-2.5 sm:px-3 py-2 sm:py-2.5 text-left">
+                    <span class="block text-[10px] font-semibold uppercase tracking-wider text-muted-theme">Listings</span>
+                    <span class="block text-[11px] sm:text-sm font-semibold text-primary-theme mt-0.5 truncate">Rent, Sale &amp; PG</span>
+                  </div>
+                  <div class="px-2.5 sm:px-3 py-2 sm:py-2.5 text-left border-l border-hairline">
+                    <span class="block text-[10px] font-semibold uppercase tracking-wider text-muted-theme">Trust</span>
+                    <span class="block text-[11px] sm:text-sm font-semibold text-primary-theme mt-0.5 truncate">ID &amp; Deed Verified</span>
+                  </div>
+                  <div class="px-2.5 sm:px-3 py-2 sm:py-2.5 text-left border-l border-hairline">
+                    <span class="block text-[10px] font-semibold uppercase tracking-wider text-muted-theme">Closings</span>
+                    <span class="block text-[11px] sm:text-sm font-semibold text-primary-theme mt-0.5 truncate">Live Receipts</span>
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3">
+                  <button type="button" data-nav="search" class="btn-accent px-4 sm:px-5 py-3 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[46px]">
+                    AI Smart Search
+                  </button>
+                  <button type="button" data-nav="property-editor" class="btn-outline px-4 sm:px-5 py-3 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[46px]">
+                    + Upload Property
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Feed Controls Header -->
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-4 border-b border-hairline">
             <div>
-              <h2 class="font-display text-3xl font-semibold text-primary-theme">Explore</h2>
+              <h3 class="font-display text-2xl sm:text-3xl font-bold text-primary-theme">Curated Residences</h3>
               <p id="live-stats-summary" class="text-xs text-muted-theme mt-1 tabular-nums">Loading homes...</p>
             </div>
 
-            <div class="flex items-center gap-2 shrink-0">
-              <div class="inline-flex items-center p-1 rounded-xl surface-subtle" role="group" aria-label="Explore ranking mode">
-                <button type="button" data-explore-mode="ai" class="explore-mode-btn px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer btn-accent">
+            <div class="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto shrink-0">
+              <div class="grid grid-cols-2 sm:inline-flex flex-1 sm:flex-initial items-center p-1 rounded-xl surface-subtle" role="group" aria-label="Explore ranking mode">
+                <button type="button" data-explore-mode="ai" class="explore-mode-btn px-3 sm:px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[40px] btn-accent">
                   For You (AI)
                 </button>
-                <button type="button" data-explore-mode="discovery" class="explore-mode-btn px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer text-secondary-theme">
+                <button type="button" data-explore-mode="discovery" class="explore-mode-btn px-3 sm:px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[40px] text-secondary-theme">
                   Discovery
                 </button>
               </div>
-              <button type="button" id="shuffle-listings-btn" class="btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer" title="Shuffle order">
+              <button type="button" id="shuffle-listings-btn" class="btn-outline px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px]" title="Shuffle order">
                 Shuffle
               </button>
             </div>
           </div>
 
-          <!-- AI Recommended For You Strip (Adapts to user views, saves, searches & requests) -->
-          <div id="explore-ai-recommendations" class="hidden mt-6">
+          <!-- AI Recommended For You Strip -->
+          <div id="explore-ai-recommendations" class="hidden">
             <!-- Populated dynamically by main.js -->
           </div>
 
-          <!-- Clean Infinite Feed Container -->
-          <div id="explore-listings-container" class="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          <!-- Clean 3-Column Architectural Feed Container -->
+          <div id="explore-listings-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
             <!-- Populated dynamically by main.js -->
           </div>
 
-          <!-- Pure Infinite Scroll Sentinel -->
-          <div id="explore-load-sentinel" class="mt-10 py-6 text-center text-xs text-muted-theme">
+          <!-- Infinite Scroll Sentinel -->
+          <div id="explore-load-sentinel" class="mt-6 sm:mt-8 py-5 text-center text-xs text-muted-theme">
             <span id="explore-feed-progress" class="tabular-nums">Scroll down to discover more homes</span>
           </div>
         </div>
@@ -422,53 +493,53 @@
 
       <!-- VIEW 1B: DEDICATED SEARCH PROPERTY PAGE (WITH AI SEARCH & SIMILAR RECOMMENDATIONS) -->
       <section id="view-search" class="view-section hidden">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
+        <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-5 sm:pb-6 border-b border-hairline">
             <div>
               <p class="text-xs font-semibold accent-text mb-1">AI Property Finder</p>
-              <h2 class="font-display text-3xl font-semibold text-primary-theme">AI Smart Search</h2>
+              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">AI Smart Search</h2>
               <p id="search-results-summary" class="text-xs text-secondary-theme mt-1 tabular-nums">Search naturally (e.g. "2bhk flat rent under 35k") or filter by city &amp; type</p>
             </div>
-            <button type="button" data-nav="explore" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+            <button type="button" data-nav="explore" class="btn-outline px-4 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] self-start sm:self-auto">
               ← Back to Explore
             </button>
           </div>
 
           <!-- Search & Filter Card -->
-          <div class="mt-6 surface-card rounded-2xl p-5 space-y-4">
-            <div class="flex flex-col sm:flex-row gap-3">
+          <div class="mt-5 sm:mt-6 surface-card rounded-2xl sm:rounded-3xl p-4 sm:p-6 space-y-3.5 sm:space-y-4">
+            <div class="flex flex-col sm:flex-row gap-2.5 sm:gap-3">
               <div class="flex-1">
                 <label for="search-input" class="sr-only">AI search by city, locality, BHK, budget, or natural query</label>
                 <input
                   id="search-input"
                   type="search"
-                  placeholder="Try AI Search: '2bhk flat rent under 35k', 'furnished villa', or city name..."
+                  placeholder="Try: '2bhk flat rent under 35k', 'villa', or city..."
                   class="input-field w-full rounded-xl px-4 py-2.5 text-sm"
                 />
               </div>
-              <button type="button" id="search-reset-btn" class="btn-outline px-4 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+              <button type="button" id="search-reset-btn" class="btn-outline px-4 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px]">
                 Reset Filters
               </button>
             </div>
 
-            <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-hairline">
-              <div class="inline-flex items-center p-1 rounded-xl surface-subtle" role="group" aria-label="Filter by listing type">
-                <button type="button" data-filter-type="All" class="type-filter-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer btn-accent">All</button>
-                <button type="button" data-filter-type="Rent" class="type-filter-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer text-secondary-theme">Rent</button>
-                <button type="button" data-filter-type="Sale" class="type-filter-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer text-secondary-theme">Sale</button>
-                <button type="button" data-filter-type="PG" class="type-filter-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer text-secondary-theme">PG</button>
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-3 border-t border-hairline">
+              <div class="grid grid-cols-4 sm:inline-flex w-full sm:w-auto items-center p-1 rounded-xl surface-subtle" role="group" aria-label="Filter by listing type">
+                <button type="button" data-filter-type="All" class="type-filter-btn px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] sm:min-h-0 btn-accent">All</button>
+                <button type="button" data-filter-type="Rent" class="type-filter-btn px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] sm:min-h-0 text-secondary-theme">Rent</button>
+                <button type="button" data-filter-type="Sale" class="type-filter-btn px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] sm:min-h-0 text-secondary-theme">Sale</button>
+                <button type="button" data-filter-type="PG" class="type-filter-btn px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] sm:min-h-0 text-secondary-theme">PG</button>
               </div>
 
-              <div class="flex flex-wrap items-center gap-2.5">
-                <select id="filter-category" aria-label="Property Category" class="input-field rounded-xl px-3 py-2 text-xs font-medium">
-                  <option value="All">All Categories</option>
+              <div class="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
+                <select id="filter-category" aria-label="Property Category" class="input-field rounded-xl px-2.5 sm:px-3 py-2 text-xs font-medium w-full sm:w-auto">
+                  <option value="All">Category</option>
                   <option value="Apartment">Apartment</option>
                   <option value="Villa">Villa</option>
                   <option value="House">House</option>
                   <option value="Studio">Studio</option>
                 </select>
 
-                <select id="filter-bedrooms" aria-label="Bedrooms" class="input-field rounded-xl px-3 py-2 text-xs font-medium">
+                <select id="filter-bedrooms" aria-label="Bedrooms" class="input-field rounded-xl px-2.5 sm:px-3 py-2 text-xs font-medium w-full sm:w-auto">
                   <option value="All">Any BHK</option>
                   <option value="1">1+ BHK</option>
                   <option value="2">2+ BHK</option>
@@ -476,11 +547,11 @@
                   <option value="4">4+ BHK</option>
                 </select>
 
-                <select id="sort-listings" aria-label="Sort search results" class="input-field rounded-xl px-3 py-2 text-xs font-medium">
-                  <option value="ai-match" selected>AI Smart Match</option>
-                  <option value="newest">Newest First</option>
-                  <option value="price-asc">Price: Low to High</option>
-                  <option value="price-desc">Price: High to Low</option>
+                <select id="sort-listings" aria-label="Sort search results" class="input-field rounded-xl px-2.5 sm:px-3 py-2 text-xs font-medium w-full sm:w-auto">
+                  <option value="ai-match" selected>AI Match</option>
+                  <option value="newest">Newest</option>
+                  <option value="price-asc">Price Low</option>
+                  <option value="price-desc">Price High</option>
                 </select>
               </div>
             </div>
@@ -491,12 +562,12 @@
             </div>
           </div>
 
-          <div id="search-listings-container" class="mt-7 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div id="search-listings-container" class="mt-6 sm:mt-7 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
             <!-- Populated dynamically -->
           </div>
 
           <!-- Similar / Related Properties Based on Search Keywords -->
-          <div id="search-related-recommendations" class="mt-10 hidden">
+          <div id="search-related-recommendations" class="mt-8 sm:mt-10 hidden">
             <!-- Populated dynamically by main.js -->
           </div>
         </div>
@@ -504,18 +575,18 @@
 
       <!-- VIEW 2: CLEAN SAVED PROPERTIES -->
       <section id="view-saved" class="view-section hidden">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
+        <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-5 sm:pb-6 border-b border-hairline">
             <div>
               <p class="text-xs font-semibold text-muted-theme mb-1">Shortlist</p>
-              <h2 class="font-display text-3xl font-semibold text-primary-theme">Saved Properties</h2>
+              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Saved Properties</h2>
               <p id="saved-subtitle" class="text-xs text-secondary-theme mt-1 tabular-nums">Your bookmarked homes</p>
             </div>
-            <button type="button" data-nav="explore" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+            <button type="button" data-nav="explore" class="btn-outline px-4 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] self-start sm:self-auto">
               Explore Homes
             </button>
           </div>
-          <div id="saved-listings-container" class="mt-7">
+          <div id="saved-listings-container" class="mt-6 sm:mt-7">
             <!-- Populated dynamically -->
           </div>
         </div>
@@ -523,27 +594,27 @@
 
       <!-- VIEW 3: CLEAN MY LISTINGS (MINI GRID ITEMS) -->
       <section id="view-my-listings" class="view-section hidden">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-6 border-b border-hairline">
+        <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
+          <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 sm:pb-6 border-b border-hairline">
             <div>
               <p class="text-xs font-semibold text-muted-theme mb-1">Owner Inventory</p>
-              <h2 class="font-display text-3xl font-semibold text-primary-theme">My Listings</h2>
+              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">My Listings</h2>
               <p id="my-listings-subtitle" class="text-xs text-secondary-theme mt-1 tabular-nums">Manage your published properties</p>
             </div>
-            <div class="flex flex-wrap items-center gap-3">
-              <div class="inline-flex items-center p-1 rounded-xl surface-subtle shrink-0" role="tablist" aria-label="Filter My Listings by type">
-                <button type="button" data-mylist-tab="all" class="mylist-tab-btn px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer btn-accent">
+            <div class="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 w-full lg:w-auto">
+              <div class="grid grid-cols-3 sm:inline-flex items-center p-1 rounded-xl surface-subtle w-full sm:w-auto" role="tablist" aria-label="Filter My Listings by type">
+                <button type="button" data-mylist-tab="all" class="mylist-tab-btn px-2.5 sm:px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[40px] btn-accent">
                   All (<span id="mylist-count-all" class="tabular-nums">0</span>)
                 </button>
-                <button type="button" data-mylist-tab="rent" class="mylist-tab-btn px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer text-secondary-theme inline-flex items-center gap-1.5">
-                  <span>Rent &amp; PG (<span id="mylist-count-rent" class="tabular-nums">0</span>)</span>
+                <button type="button" data-mylist-tab="rent" class="mylist-tab-btn px-2.5 sm:px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[40px] text-secondary-theme inline-flex items-center justify-center gap-1">
+                  <span>Rent/PG (<span id="mylist-count-rent" class="tabular-nums">0</span>)</span>
                   <span id="mylist-rent-warn-badge" class="hidden px-1.5 py-0.5 rounded-full text-[10px] font-bold text-white tabular-nums" style="background-color: #c2410c;">0</span>
                 </button>
-                <button type="button" data-mylist-tab="sale" class="mylist-tab-btn px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer text-secondary-theme">
-                  Sale &amp; Sold (<span id="mylist-count-sale" class="tabular-nums">0</span>)
+                <button type="button" data-mylist-tab="sale" class="mylist-tab-btn px-2.5 sm:px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[40px] text-secondary-theme">
+                  Sale (<span id="mylist-count-sale" class="tabular-nums">0</span>)
                 </button>
               </div>
-              <button id="my-listings-post-btn" type="button" class="btn-accent px-4 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+              <button id="my-listings-post-btn" type="button" class="btn-accent px-4 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] w-full sm:w-auto">
                 + Upload Property
               </button>
             </div>
@@ -557,14 +628,14 @@
 
       <!-- VIEW 4: DEDICATED PROPERTY POST / EDIT PAGE (MAX 5 BASE64 PHOTOS) -->
       <section id="view-property-editor" class="view-section hidden">
-        <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
+        <div class="max-w-5xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-5 sm:pb-6 border-b border-hairline">
             <div>
               <p class="text-xs font-semibold text-muted-theme mb-1">Listing Studio</p>
-              <h2 id="property-editor-heading" class="font-display text-3xl font-semibold text-primary-theme">Post a Property</h2>
+              <h2 id="property-editor-heading" class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Post a Property</h2>
               <p class="text-xs text-secondary-theme mt-1">Fill in property details and upload up to 5 compressed Base64 photos.</p>
             </div>
-            <button type="button" id="editor-back-btn" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+            <button type="button" id="editor-back-btn" class="btn-outline px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px] self-start sm:self-auto">
               ← Back to My Listings
             </button>
           </div>
@@ -601,7 +672,7 @@
             </div>
 
             <!-- Page 1: Property Basics -->
-            <div data-editor-page="1" class="surface-card rounded-2xl p-6 sm:p-8 space-y-5">
+            <div data-editor-page="1" class="surface-card rounded-2xl p-4 sm:p-8 space-y-5">
               <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
                 <div>
                   <p class="text-xs font-semibold text-muted-theme">Page 1 of 4</p>
@@ -661,7 +732,7 @@
             </div>
 
             <!-- Page 2: Specs, Description & Amenities -->
-            <div data-editor-page="2" class="hidden surface-card rounded-2xl p-6 sm:p-8 space-y-5">
+            <div data-editor-page="2" class="hidden surface-card rounded-2xl p-4 sm:p-8 space-y-5">
               <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
                 <div>
                   <p class="text-xs font-semibold text-muted-theme">Page 2 of 4</p>
@@ -715,7 +786,7 @@
             </div>
 
             <!-- Page 3: Property Photos (Max 5) -->
-            <div data-editor-page="3" class="hidden surface-card rounded-2xl p-6 sm:p-8 space-y-5">
+            <div data-editor-page="3" class="hidden surface-card rounded-2xl p-4 sm:p-8 space-y-5">
               <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
                 <div>
                   <p class="text-xs font-semibold text-muted-theme">Page 3 of 4</p>
@@ -744,7 +815,7 @@
             </div>
 
             <!-- Page 4: Review & Publish -->
-            <div data-editor-page="4" class="hidden surface-card rounded-2xl p-6 sm:p-8 space-y-6">
+            <div data-editor-page="4" class="hidden surface-card rounded-2xl p-4 sm:p-8 space-y-6">
               <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
                 <div>
                   <p class="text-xs font-semibold text-muted-theme">Page 4 of 4</p>
@@ -779,14 +850,14 @@
 
       <!-- VIEW 4A: MULTI-PAGE PROPERTY CONFIRM, BOOK & SOLD CLOSING WORKFLOW -->
       <section id="view-property-closing" class="view-section hidden">
-        <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
+        <div class="max-w-5xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-5 sm:pb-6 border-b border-hairline">
             <div class="min-w-0">
               <p class="text-xs font-semibold text-muted-theme mb-1">Two-Party Booking &amp; Sale Closure</p>
-              <h2 id="sold-docs-title" class="font-display text-3xl font-semibold text-primary-theme">Confirm Property Booking / Sale</h2>
+              <h2 id="sold-docs-title" class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Confirm Property Booking / Sale</h2>
               <p id="sold-docs-property-subtitle" class="text-xs text-secondary-theme mt-1 truncate">Status updates automatically from uploaded buyer &amp; seller documents.</p>
             </div>
-            <button type="button" id="closing-back-btn" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]">
+            <button type="button" id="closing-back-btn" class="btn-outline px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[40px] self-start sm:self-auto">
               ← Back
             </button>
           </div>
@@ -821,7 +892,7 @@
             <input type="hidden" id="sold-property-id" value="" />
 
             <!-- Closing Page 1: Deal & Buyer Confirmation -->
-            <div data-closing-page="1" class="surface-card rounded-2xl p-6 sm:p-8 space-y-5">
+            <div data-closing-page="1" class="surface-card rounded-2xl p-4 sm:p-8 space-y-5">
               <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
                 <div>
                   <p class="text-xs font-semibold text-muted-theme">Page 1 of 3</p>
@@ -904,7 +975,7 @@
             </div>
 
             <!-- Closing Page 2: Document & Payment Proof Upload -->
-            <div data-closing-page="2" class="hidden surface-card rounded-2xl p-6 sm:p-8 space-y-5">
+            <div data-closing-page="2" class="hidden surface-card rounded-2xl p-4 sm:p-8 space-y-5">
               <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
                 <div>
                   <p class="text-xs font-semibold text-muted-theme">Page 2 of 3</p>
@@ -976,7 +1047,7 @@
             </div>
 
             <!-- Closing Page 3: Review & Confirm Book / Sold -->
-            <div data-closing-page="3" class="hidden surface-card rounded-2xl p-6 sm:p-8 space-y-5">
+            <div data-closing-page="3" class="hidden surface-card rounded-2xl p-4 sm:p-8 space-y-5">
               <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
                 <div>
                   <p class="text-xs font-semibold text-muted-theme">Page 3 of 3</p>
@@ -1008,24 +1079,24 @@
 
       <!-- VIEW 4B: CLEAN INCOMING & OUTGOING REQUESTS PAGE -->
       <section id="view-requests" class="view-section hidden">
-        <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
+        <div class="max-w-5xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-5 sm:pb-6 border-b border-hairline">
             <div>
               <p class="text-xs font-semibold text-muted-theme mb-1">Visit Activity</p>
-              <h2 class="font-display text-3xl font-semibold text-primary-theme">Requests</h2>
+              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Requests</h2>
               <p class="text-xs text-secondary-theme mt-1">Manage incoming inquiries and track your outgoing property visits.</p>
             </div>
-            <div class="inline-flex items-center p-1 rounded-xl surface-subtle shrink-0" role="group" aria-label="Request direction">
-              <button type="button" data-request-tab="incoming" class="request-tab-btn px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer btn-accent">
+            <div class="grid grid-cols-2 sm:inline-flex items-center p-1 rounded-xl surface-subtle w-full sm:w-auto shrink-0" role="group" aria-label="Request direction">
+              <button type="button" data-request-tab="incoming" class="request-tab-btn px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[40px] btn-accent">
                 Incoming (<span id="incoming-count-badge" class="tabular-nums">0</span>)
               </button>
-              <button type="button" data-request-tab="outgoing" class="request-tab-btn px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer text-secondary-theme">
+              <button type="button" data-request-tab="outgoing" class="request-tab-btn px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[40px] text-secondary-theme">
                 Outgoing (<span id="outgoing-count-badge" class="tabular-nums">0</span>)
               </button>
             </div>
           </div>
 
-          <div id="requests-content" class="mt-7">
+          <div id="requests-content" class="mt-6 sm:mt-7">
             <!-- Populated dynamically -->
           </div>
         </div>
@@ -1033,17 +1104,17 @@
 
       <!-- VIEW 5: DEDICATED DOCUMENT VERIFICATION PAGE (Opened from Settings) -->
       <section id="view-verify" class="view-section hidden">
-        <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
+        <div class="max-w-5xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-5 sm:pb-6 border-b border-hairline">
             <div>
               <p class="text-xs font-semibold text-muted-theme mb-1">Trust & Safety</p>
-              <h2 class="font-display text-3xl font-semibold text-primary-theme">Document Verification</h2>
+              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Document Verification</h2>
             </div>
-            <button type="button" data-nav="settings" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+            <button type="button" data-nav="settings" class="btn-outline px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px] self-start sm:self-auto">
               ← Back to Settings
             </button>
           </div>
-          <div id="verify-content" class="mt-8">
+          <div id="verify-content" class="mt-6 sm:mt-8">
             <!-- Populated dynamically -->
           </div>
         </div>
@@ -1051,13 +1122,13 @@
 
       <!-- VIEW 6: INSTAGRAM-STYLE PROFILE PAGE -->
       <section id="view-profile" class="view-section hidden">
-        <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div class="pb-6 border-b border-hairline">
+        <div class="max-w-4xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
+          <div class="pb-5 sm:pb-6 border-b border-hairline">
             <p class="text-xs font-semibold text-muted-theme mb-1">Account &amp; Preferences</p>
-            <h2 class="font-display text-3xl font-semibold text-primary-theme">My Profile</h2>
+            <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">My Profile</h2>
           </div>
 
-          <div id="profile-content" class="mt-8">
+          <div id="profile-content" class="mt-6 sm:mt-8">
             <!-- Populated dynamically based on auth state -->
           </div>
         </div>
@@ -1065,19 +1136,19 @@
 
       <!-- VIEW 6B: DEDICATED PROFILE EDIT PAGE -->
       <section id="view-profile-edit" class="view-section hidden">
-        <div class="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div class="flex items-start sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
+        <div class="max-w-3xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-5 sm:pb-6 border-b border-hairline">
             <div>
               <p class="text-xs font-semibold text-muted-theme mb-1">Profile Studio</p>
-              <h2 class="font-display text-3xl font-semibold text-primary-theme">Edit Profile</h2>
+              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Edit Profile</h2>
               <p class="text-xs text-secondary-theme mt-1">Update your photo, name, phone number, city, role, and bio.</p>
             </div>
-            <button type="button" data-nav="profile" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+            <button type="button" data-nav="profile" class="btn-outline px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px] self-start sm:self-auto">
               ← Back to Profile
             </button>
           </div>
 
-          <div id="profile-edit-content" class="mt-8">
+          <div id="profile-edit-content" class="mt-6 sm:mt-8">
             <!-- Populated dynamically based on auth state -->
           </div>
         </div>
@@ -1085,13 +1156,13 @@
 
       <!-- VIEW 7: CLEAN GROUPED SETTINGS PAGE (Includes Trust Document Verification Entry) -->
       <section id="view-settings" class="view-section hidden">
-        <div class="max-w-2xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div class="flex items-center justify-between gap-4 pb-5 border-b border-hairline">
+        <div class="max-w-2xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
+          <div class="flex items-center justify-between gap-3 sm:gap-4 pb-5 border-b border-hairline">
             <div>
-              <h2 class="font-display text-3xl font-semibold text-primary-theme">Settings</h2>
+              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Settings</h2>
               <p class="text-xs text-secondary-theme mt-1">Theme, trust verification, and account preferences</p>
             </div>
-            <button id="settings-back-btn" type="button" class="btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+            <button id="settings-back-btn" type="button" class="btn-outline px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px]">
               ← Back
             </button>
           </div>
@@ -1100,7 +1171,7 @@
             <!-- Group 1: Account & Verification -->
             <div>
               <p class="text-[11px] font-semibold uppercase tracking-wider text-muted-theme px-1 mb-2">Account &amp; Trust</p>
-              <div class="surface-card rounded-2xl overflow-hidden divide-y divide-[var(--border-hairline)]">
+              <div class="surface-card rounded-3xl overflow-hidden divide-y divide-[var(--border-hairline)]">
                 <!-- Account Row -->
                 <div id="settings-account-row" class="p-4 sm:px-5 flex items-center justify-between gap-3">
                   <!-- Populated dynamically by renderSettingsView() -->
@@ -1185,20 +1256,20 @@
                   </div>
                   <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     <button type="button" data-theme-accent="sage" class="theme-accent-btn px-3 py-2.5 rounded-xl border border-hairline flex items-center gap-2.5 cursor-pointer">
-                      <span class="w-4 h-4 rounded-full bg-[#1f5c48] shrink-0"></span>
-                      <span class="text-xs font-semibold text-primary-theme truncate">Sage</span>
+                      <span class="w-4 h-4 rounded-full bg-[#0f766e] shrink-0"></span>
+                      <span class="text-xs font-semibold text-primary-theme truncate">Teal</span>
                     </button>
                     <button type="button" data-theme-accent="ocean" class="theme-accent-btn px-3 py-2.5 rounded-xl border border-hairline flex items-center gap-2.5 cursor-pointer">
                       <span class="w-4 h-4 rounded-full bg-[#1d4ed8] shrink-0"></span>
-                      <span class="text-xs font-semibold text-primary-theme truncate">Ocean</span>
+                      <span class="text-xs font-semibold text-primary-theme truncate">Cobalt</span>
                     </button>
                     <button type="button" data-theme-accent="amber" class="theme-accent-btn px-3 py-2.5 rounded-xl border border-hairline flex items-center gap-2.5 cursor-pointer">
                       <span class="w-4 h-4 rounded-full bg-[#b45309] shrink-0"></span>
                       <span class="text-xs font-semibold text-primary-theme truncate">Amber</span>
                     </button>
                     <button type="button" data-theme-accent="plum" class="theme-accent-btn px-3 py-2.5 rounded-xl border border-hairline flex items-center gap-2.5 cursor-pointer">
-                      <span class="w-4 h-4 rounded-full bg-[#7e2249] shrink-0"></span>
-                      <span class="text-xs font-semibold text-primary-theme truncate">Rose</span>
+                      <span class="w-4 h-4 rounded-full bg-[#831843] shrink-0"></span>
+                      <span class="text-xs font-semibold text-primary-theme truncate">Berry</span>
                     </button>
                   </div>
                 </div>
@@ -1368,14 +1439,14 @@
 
       <!-- VIEW 8: FULL-PAGE PROPERTY DETAIL VIEW -->
       <section id="view-property-detail" class="view-section hidden">
-        <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div class="flex items-center justify-between gap-4 pb-5 border-b border-hairline">
-            <button type="button" id="detail-back-btn" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+        <div class="max-w-6xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
+          <div class="flex items-center justify-between gap-3 sm:gap-4 pb-4 sm:pb-5 border-b border-hairline">
+            <button type="button" id="detail-back-btn" class="btn-outline px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px]">
               ← Back
             </button>
             <p id="detail-header-meta" class="text-xs font-medium text-muted-theme truncate">Property Details</p>
           </div>
-          <div id="property-detail-body" class="mt-6">
+          <div id="property-detail-body" class="mt-5 sm:mt-6">
             <!-- Populated dynamically -->
           </div>
         </div>
@@ -1383,17 +1454,17 @@
 
       <!-- VIEW 9: FULL-PAGE POSTER / OWNER PROFILE & LISTINGS VIEW -->
       <section id="view-owner-profile" class="view-section hidden">
-        <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div class="flex items-start sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
+        <div class="max-w-5xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-5 sm:pb-6 border-b border-hairline">
             <div>
               <p class="text-xs font-semibold text-muted-theme mb-1">Host Profile</p>
-              <h2 class="font-display text-3xl font-semibold text-primary-theme">Owner &amp; Listings</h2>
+              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Owner &amp; Listings</h2>
             </div>
-            <button type="button" id="owner-profile-back-btn" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+            <button type="button" id="owner-profile-back-btn" class="btn-outline px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px] self-start sm:self-auto">
               ← Back
             </button>
           </div>
-          <div id="owner-profile-content" class="mt-8">
+          <div id="owner-profile-content" class="mt-6 sm:mt-8">
             <!-- Populated dynamically -->
           </div>
         </div>
@@ -1401,18 +1472,18 @@
 
       <!-- VIEW 10: PRIVACY POLICY PAGE (Opened from Settings) -->
       <section id="view-privacy-policy" class="view-section hidden">
-        <div class="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div class="flex items-center justify-between gap-4 pb-5 border-b border-hairline">
+        <div class="max-w-3xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 pb-5 border-b border-hairline">
             <div>
               <p class="text-xs font-semibold text-muted-theme mb-1">Legal &amp; Data Protection</p>
-              <h2 class="font-display text-3xl font-semibold text-primary-theme">Privacy Policy</h2>
+              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Privacy Policy</h2>
             </div>
-            <button type="button" data-nav="settings" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+            <button type="button" data-nav="settings" class="btn-outline px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px] self-start sm:self-auto">
               ← Back to Settings
             </button>
           </div>
 
-          <div class="mt-6 surface-card rounded-2xl p-6 sm:p-8 space-y-6 text-sm text-secondary-theme leading-relaxed">
+          <div class="mt-6 surface-card rounded-2xl p-5 sm:p-8 space-y-6 text-sm text-secondary-theme leading-relaxed">
             <div>
               <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">1. Account &amp; Sign-In Information</h3>
               <p>
@@ -1453,18 +1524,18 @@
 
       <!-- VIEW 11: TERMS & CONDITIONS PAGE (Opened from Settings) -->
       <section id="view-terms" class="view-section hidden">
-        <div class="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div class="flex items-center justify-between gap-4 pb-5 border-b border-hairline">
+        <div class="max-w-3xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 pb-5 border-b border-hairline">
             <div>
               <p class="text-xs font-semibold text-muted-theme mb-1">Marketplace Guidelines</p>
-              <h2 class="font-display text-3xl font-semibold text-primary-theme">Terms &amp; Conditions</h2>
+              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Terms &amp; Conditions</h2>
             </div>
-            <button type="button" data-nav="settings" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+            <button type="button" data-nav="settings" class="btn-outline px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px] self-start sm:self-auto">
               ← Back to Settings
             </button>
           </div>
 
-          <div class="mt-6 surface-card rounded-2xl p-6 sm:p-8 space-y-6 text-sm text-secondary-theme leading-relaxed">
+          <div class="mt-6 surface-card rounded-2xl p-5 sm:p-8 space-y-6 text-sm text-secondary-theme leading-relaxed">
             <div>
               <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">1. Accurate Property Listings</h3>
               <p>
@@ -1505,24 +1576,21 @@
 
       <!-- VIEW 12: SECRET ADMIN DASHBOARD (Hidden from public navigation) -->
       <section id="view-admin" class="view-section hidden">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-hairline">
+        <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-5 border-b border-hairline">
             <div>
               <p class="text-xs font-semibold accent-text mb-1">Restricted Operations Console</p>
-              <h2 class="font-display text-3xl font-semibold text-primary-theme">Gharana Secret Admin Dashboard</h2>
+              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Gharana Secret Admin Dashboard</h2>
               <p class="text-xs text-secondary-theme mt-1">Verify user documents &amp; property sales, monitor live counts, and message users directly.</p>
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">
-              <button type="button" id="admin-change-pattern-btn" class="btn-outline px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer">
-                Change Pattern
-              </button>
-              <button type="button" id="admin-refresh-btn" class="btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer">
+              <button type="button" id="admin-refresh-btn" class="btn-outline px-3.5 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[44px] sm:min-h-[38px]">
                 ↻ Refresh Stats
               </button>
-              <button type="button" id="admin-lock-now-btn" class="btn-outline px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer">
+              <button type="button" id="admin-lock-now-btn" class="btn-outline px-3.5 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[44px] sm:min-h-[38px]">
                 Lock
               </button>
-              <button type="button" id="admin-exit-btn" class="btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer">
+              <button type="button" id="admin-exit-btn" class="btn-outline px-3.5 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[44px] sm:min-h-[38px]">
                 ← Exit Console
               </button>
             </div>
@@ -1536,43 +1604,44 @@
     </main>
 
     <!-- Mobile Bottom Tab Bar (<= 15% viewport height) -->
-    <nav id="mobile-nav" class="md:hidden fixed bottom-0 left-0 right-0 z-40 mobile-bottom-nav h-16 grid grid-cols-5 items-center px-1" aria-label="Mobile Navigation">
-      <button type="button" data-nav="explore" class="mobile-nav-btn flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium accent-text cursor-pointer">
-        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
-        <span class="mt-1">Explore</span>
+    <nav id="mobile-nav" class="md:hidden fixed bottom-0 left-0 right-0 z-40 mobile-bottom-nav grid grid-cols-5 items-center px-1" aria-label="Mobile Navigation">
+      <button type="button" data-nav="explore" class="mobile-nav-btn flex flex-col items-center justify-center min-h-[46px] text-[11px] font-medium accent-text cursor-pointer transition-transform">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+        <span class="mt-0.5 leading-none">Explore</span>
       </button>
-      <button type="button" data-nav="search" class="mobile-nav-btn flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium text-muted-theme cursor-pointer">
-        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <span class="mt-1">Search</span>
+      <button type="button" data-nav="search" class="mobile-nav-btn flex flex-col items-center justify-center min-h-[46px] text-[11px] font-medium text-muted-theme cursor-pointer transition-transform">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span class="mt-0.5 leading-none">Search</span>
       </button>
-      <button type="button" data-nav="property-editor" class="mobile-nav-btn flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium text-muted-theme cursor-pointer">
-        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-        <span class="mt-1">Upload</span>
+      <button type="button" data-nav="property-editor" class="mobile-nav-btn flex flex-col items-center justify-center min-h-[46px] text-[11px] font-medium text-muted-theme cursor-pointer transition-transform">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span class="mt-0.5 leading-none">Upload</span>
       </button>
-      <button type="button" data-nav="requests" class="mobile-nav-btn flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium text-muted-theme cursor-pointer">
-        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        <span class="mt-1">Requests</span>
+      <button type="button" data-nav="requests" class="mobile-nav-btn flex flex-col items-center justify-center min-h-[46px] text-[11px] font-medium text-muted-theme cursor-pointer transition-transform">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span class="mt-0.5 leading-none">Requests</span>
       </button>
-      <button type="button" data-nav="profile" class="mobile-nav-btn flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium text-muted-theme cursor-pointer">
-        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 5-6 8-6s6.5 2 8 6"/></svg>
-        <span class="mt-1">Profile</span>
+      <button type="button" data-nav="profile" class="mobile-nav-btn flex flex-col items-center justify-center min-h-[46px] text-[11px] font-medium text-muted-theme cursor-pointer transition-transform">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 5-6 8-6s6.5 2 8 6"/></svg>
+        <span class="mt-0.5 leading-none">Profile</span>
       </button>
     </nav>
 
     <!-- Auth Modal (Google + Email & Password Sign In / Sign Up) -->
-    <div id="auth-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
-      <div class="surface-card rounded-2xl w-full max-w-md p-6 sm:p-7 shadow-2xl space-y-5 relative">
+    <div id="auth-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+      <div class="surface-card rounded-t-3xl sm:rounded-3xl w-full sm:max-w-md max-h-[92dvh] overflow-y-auto p-5 sm:p-7 shadow-2xl space-y-5 relative">
+        <div class="sm:hidden w-10 h-1.5 bg-[var(--border-strong)] rounded-full mx-auto -mt-1 mb-1"></div>
         <div class="flex items-start justify-between gap-3">
           <div>
             <p class="text-xs font-semibold text-muted-theme">Gharana Account</p>
             <h3 id="auth-modal-title" class="font-display text-2xl font-semibold text-primary-theme">Sign In to Gharana</h3>
           </div>
-          <button type="button" id="auth-modal-close-btn" aria-label="Close sign in" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs cursor-pointer">✕</button>
+          <button type="button" id="auth-modal-close-btn" aria-label="Close sign in" class="btn-outline w-11 h-11 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-sm cursor-pointer">✕</button>
         </div>
 
         <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl surface-subtle" role="tablist">
-          <button type="button" data-auth-tab="signin" class="auth-tab-btn py-2 rounded-lg text-xs font-semibold cursor-pointer btn-accent">Sign In</button>
-          <button type="button" data-auth-tab="signup" class="auth-tab-btn py-2 rounded-lg text-xs font-semibold cursor-pointer text-secondary-theme">Create Account</button>
+          <button type="button" data-auth-tab="signin" class="auth-tab-btn py-2.5 sm:py-2 rounded-lg text-xs font-semibold cursor-pointer min-h-[40px] btn-accent">Sign In</button>
+          <button type="button" data-auth-tab="signup" class="auth-tab-btn py-2.5 sm:py-2 rounded-lg text-xs font-semibold cursor-pointer min-h-[40px] text-secondary-theme">Create Account</button>
         </div>
 
         <form id="email-auth-form" class="space-y-3.5">
@@ -1631,15 +1700,16 @@
     </div>
 
     <!-- Photo Resize & Framing Modal -->
-    <div id="photo-resize-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="photo-resize-title">
-      <div class="surface-card rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4">
+    <div id="photo-resize-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="photo-resize-title">
+      <div class="surface-card rounded-t-3xl sm:rounded-3xl w-full sm:max-w-2xl max-h-[92dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4">
+        <div class="sm:hidden w-10 h-1.5 bg-[var(--border-strong)] rounded-full mx-auto -mt-1 mb-1"></div>
         <div class="flex items-start justify-between gap-3 pb-3 border-b border-hairline">
           <div>
             <p class="text-xs font-semibold text-muted-theme">Listing Photo Studio</p>
             <h3 id="photo-resize-title" class="font-display text-xl font-semibold text-primary-theme">Resize &amp; Frame Photo</h3>
             <p id="photo-resize-queue-label" class="text-xs text-secondary-theme mt-0.5">Adjust framing so it displays cleanly in property cards.</p>
           </div>
-          <button type="button" id="photo-resize-cancel-btn" aria-label="Close resize tool" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs cursor-pointer">✕</button>
+          <button type="button" id="photo-resize-cancel-btn" aria-label="Close resize tool" class="btn-outline w-11 h-11 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-sm shrink-0 cursor-pointer">✕</button>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
@@ -1710,14 +1780,14 @@
         </div>
 
         <div class="pt-3 border-t border-hairline flex flex-wrap items-center justify-between gap-2.5">
-          <button type="button" id="photo-resize-reset-btn" class="btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+          <button type="button" id="photo-resize-reset-btn" class="btn-outline px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]">
             Reset Framing
           </button>
           <div class="flex flex-wrap items-center gap-2">
-            <button type="button" id="photo-resize-auto-remaining-btn" class="hidden btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+            <button type="button" id="photo-resize-auto-remaining-btn" class="hidden btn-outline px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]">
               Auto-Fit Remaining
             </button>
-            <button type="button" id="photo-resize-apply-btn" class="btn-accent px-5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+            <button type="button" id="photo-resize-apply-btn" class="btn-accent px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]">
               Save &amp; Apply Photo
             </button>
           </div>
@@ -1737,18 +1807,18 @@
               <h3 id="notifications-modal-title" class="font-display text-xl font-semibold text-primary-theme">Notifications</h3>
             </div>
             <div class="flex items-center gap-2">
-              <button type="button" id="notifications-mark-all-btn" class="btn-outline px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer">
+              <button type="button" id="notifications-mark-all-btn" class="btn-outline px-3 py-2 rounded-xl text-[11px] font-semibold cursor-pointer min-h-[40px]">
                 Mark all read
               </button>
-              <button type="button" id="notifications-close-btn" aria-label="Close notifications" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs cursor-pointer">✕</button>
+              <button type="button" id="notifications-close-btn" aria-label="Close notifications" class="btn-outline w-11 h-11 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-sm cursor-pointer">✕</button>
             </div>
           </div>
 
           <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl surface-subtle" role="tablist">
-            <button type="button" data-notif-tab="alerts" class="notif-drawer-tab-btn py-1.5 rounded-lg text-xs font-semibold cursor-pointer btn-accent">
+            <button type="button" data-notif-tab="alerts" class="notif-drawer-tab-btn py-2 rounded-lg text-xs font-semibold cursor-pointer min-h-[40px] btn-accent">
               Alerts (<span id="notif-alerts-count" class="tabular-nums">0</span>)
             </button>
-            <button type="button" data-notif-tab="messages" class="notif-drawer-tab-btn py-1.5 rounded-lg text-xs font-semibold cursor-pointer text-secondary-theme">
+            <button type="button" data-notif-tab="messages" class="notif-drawer-tab-btn py-2 rounded-lg text-xs font-semibold cursor-pointer min-h-[40px] text-secondary-theme">
               Admin Messages (<span id="notif-messages-count" class="tabular-nums">0</span>)
             </button>
           </div>
@@ -1760,15 +1830,16 @@
     </div>
 
     <!-- Admin Direct Message Modal -->
-    <div id="admin-message-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="admin-msg-modal-title">
-      <div class="surface-card rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
+    <div id="admin-message-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="admin-msg-modal-title">
+      <div class="surface-card rounded-t-3xl sm:rounded-2xl w-full sm:max-w-lg max-h-[92dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4">
+        <div class="sm:hidden w-10 h-1.5 bg-[var(--border-strong)] rounded-full mx-auto -mt-1 mb-1"></div>
         <div class="flex items-start justify-between gap-3 pb-3 border-b border-hairline">
           <div class="min-w-0">
             <p class="text-xs font-semibold accent-text">Admin Communication</p>
             <h3 id="admin-msg-modal-title" class="font-display text-xl font-semibold text-primary-theme">Message User</h3>
             <p id="admin-msg-recipient-subtitle" class="text-xs text-secondary-theme mt-0.5 truncate">Send an official direct message and live alert to any user.</p>
           </div>
-          <button type="button" id="admin-msg-close-btn" aria-label="Close message composer" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs shrink-0 cursor-pointer">✕</button>
+          <button type="button" id="admin-msg-close-btn" aria-label="Close message composer" class="btn-outline w-11 h-11 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-sm shrink-0 cursor-pointer">✕</button>
         </div>
 
         <form id="admin-message-form" class="space-y-3.5">
@@ -1807,14 +1878,15 @@
     </div>
 
     <!-- Admin Document Lightbox Modal -->
-    <div id="admin-doc-viewer-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="admin-doc-viewer-title">
-      <div class="surface-card rounded-2xl w-full max-w-3xl max-h-[92vh] overflow-y-auto p-5 shadow-2xl space-y-4">
+    <div id="admin-doc-viewer-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="admin-doc-viewer-title">
+      <div class="surface-card rounded-t-3xl sm:rounded-2xl w-full sm:max-w-3xl max-h-[92dvh] overflow-y-auto p-5 shadow-2xl space-y-4">
+        <div class="sm:hidden w-10 h-1.5 bg-[var(--border-strong)] rounded-full mx-auto -mt-1 mb-1"></div>
         <div class="flex items-start justify-between gap-3 pb-3 border-b border-hairline">
           <div class="min-w-0">
             <p id="admin-doc-viewer-subtitle" class="text-xs font-semibold text-muted-theme">Document Preview</p>
             <h3 id="admin-doc-viewer-title" class="font-display text-xl font-semibold text-primary-theme truncate">Uploaded Document</h3>
           </div>
-          <button type="button" id="admin-doc-viewer-close-btn" aria-label="Close document preview" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs shrink-0 cursor-pointer">✕</button>
+          <button type="button" id="admin-doc-viewer-close-btn" aria-label="Close document preview" class="btn-outline w-11 h-11 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-sm shrink-0 cursor-pointer">✕</button>
         </div>
         <div class="surface-subtle rounded-xl p-3 flex items-center justify-center min-h-[260px]">
           <img id="admin-doc-viewer-img" src="" alt="Document preview" class="max-w-full max-h-[70vh] rounded-lg object-contain" />
@@ -1822,175 +1894,78 @@
       </div>
     </div>
 
-    <!-- Secret Admin Pattern & Password Gate Modal -->
-    <div id="admin-lock-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="admin-lock-title">
-      <div class="surface-card rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-5 relative">
+    <!-- Admin Session Verification Modal (Firebase Re-Authentication + Server Rules) -->
+    <div id="admin-lock-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="admin-lock-title">
+      <div class="surface-card rounded-t-3xl sm:rounded-3xl w-full sm:max-w-md max-h-[92dvh] overflow-y-auto p-5 sm:p-7 shadow-2xl space-y-5 relative">
+        <div class="sm:hidden w-10 h-1.5 bg-[var(--border-strong)] rounded-full mx-auto -mt-1 mb-1"></div>
         <div class="flex items-start justify-between gap-3 pb-3 border-b border-hairline">
           <div class="min-w-0">
-            <p id="admin-lock-eyebrow" class="text-xs font-semibold accent-text">Restricted Access</p>
-            <h3 id="admin-lock-title" class="font-display text-2xl font-semibold text-primary-theme">Draw Admin Pattern</h3>
-            <p id="admin-lock-subtitle" class="text-xs text-secondary-theme mt-0.5">Step 1 of 2: Draw your unlock pattern to continue.</p>
+            <p id="admin-lock-eyebrow" class="text-xs font-semibold accent-text">Server-Verified Access</p>
+            <h3 id="admin-lock-title" class="font-display text-2xl font-semibold text-primary-theme">Verify Admin Session</h3>
+            <p id="admin-lock-subtitle" class="text-xs text-secondary-theme mt-0.5">Confirm your Firebase administrator credentials to unlock console access.</p>
           </div>
-          <button type="button" id="admin-lock-close-btn" aria-label="Close security gate" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs shrink-0 cursor-pointer">✕</button>
+          <button type="button" id="admin-lock-close-btn" aria-label="Close security gate" class="btn-outline w-11 h-11 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-sm shrink-0 cursor-pointer">✕</button>
         </div>
 
-        <!-- Step Progress Pills -->
-        <div id="admin-lock-steps-bar" class="grid grid-cols-2 gap-2">
-          <div id="admin-lock-step1-pill" class="px-3 py-1.5 rounded-xl text-xs font-semibold text-center btn-accent">
-            1. Draw Pattern
-          </div>
-          <div id="admin-lock-step2-pill" class="px-3 py-1.5 rounded-xl text-xs font-semibold text-center surface-subtle text-muted-theme">
-            2. Enter Password
-          </div>
+        <div class="surface-subtle border border-hairline rounded-2xl p-4 space-y-1">
+          <p class="text-[11px] font-semibold text-muted-theme">Active Account</p>
+          <p id="admin-lock-account-info" class="text-xs font-semibold text-primary-theme truncate">Not signed in</p>
+          <p class="text-[11px] text-secondary-theme">Permissions are enforced server-side via Firebase Authentication and Firestore Security Rules.</p>
         </div>
 
-        <!-- Step 1: 3x3 Interactive Pattern Lock -->
-        <div id="admin-lock-pattern-step" class="space-y-4">
-          <div class="flex justify-center">
-            <div
-              id="admin-pattern-pad"
-              class="pattern-lock-pad relative w-[252px] h-[252px] rounded-2xl surface-subtle border border-hairline"
-              aria-label="3 by 3 admin unlock pattern grid"
-            >
-              <svg id="admin-pattern-svg" viewBox="0 0 252 252" class="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true">
-                <polyline id="admin-pattern-line" points="" fill="none" stroke="var(--accent-primary)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" opacity="0.88" />
-                <line id="admin-pattern-drag-line" x1="0" y1="0" x2="0" y2="0" stroke="var(--accent-primary)" stroke-width="4" stroke-linecap="round" opacity="0" />
-              </svg>
+        <p id="admin-password-error" class="hidden text-center text-xs font-semibold px-3 py-2 rounded-xl surface-subtle" style="color: var(--status-danger);"></p>
 
-              <div class="relative z-10 grid grid-cols-3 grid-rows-3 w-full h-full p-4">
-                <button type="button" data-pattern-dot="1" aria-label="Pattern dot 1" class="pattern-dot-cell flex items-center justify-center cursor-pointer focus:outline-none">
-                  <span class="pattern-dot-ring w-11 h-11 rounded-full flex items-center justify-center transition-transform duration-150">
-                    <span class="pattern-dot-core w-3.5 h-3.5 rounded-full bg-[var(--text-muted)] transition-all duration-150"></span>
-                  </span>
-                </button>
-                <button type="button" data-pattern-dot="2" aria-label="Pattern dot 2" class="pattern-dot-cell flex items-center justify-center cursor-pointer focus:outline-none">
-                  <span class="pattern-dot-ring w-11 h-11 rounded-full flex items-center justify-center transition-transform duration-150">
-                    <span class="pattern-dot-core w-3.5 h-3.5 rounded-full bg-[var(--text-muted)] transition-all duration-150"></span>
-                  </span>
-                </button>
-                <button type="button" data-pattern-dot="3" aria-label="Pattern dot 3" class="pattern-dot-cell flex items-center justify-center cursor-pointer focus:outline-none">
-                  <span class="pattern-dot-ring w-11 h-11 rounded-full flex items-center justify-center transition-transform duration-150">
-                    <span class="pattern-dot-core w-3.5 h-3.5 rounded-full bg-[var(--text-muted)] transition-all duration-150"></span>
-                  </span>
-                </button>
-                <button type="button" data-pattern-dot="4" aria-label="Pattern dot 4" class="pattern-dot-cell flex items-center justify-center cursor-pointer focus:outline-none">
-                  <span class="pattern-dot-ring w-11 h-11 rounded-full flex items-center justify-center transition-transform duration-150">
-                    <span class="pattern-dot-core w-3.5 h-3.5 rounded-full bg-[var(--text-muted)] transition-all duration-150"></span>
-                  </span>
-                </button>
-                <button type="button" data-pattern-dot="5" aria-label="Pattern dot 5" class="pattern-dot-cell flex items-center justify-center cursor-pointer focus:outline-none">
-                  <span class="pattern-dot-ring w-11 h-11 rounded-full flex items-center justify-center transition-transform duration-150">
-                    <span class="pattern-dot-core w-3.5 h-3.5 rounded-full bg-[var(--text-muted)] transition-all duration-150"></span>
-                  </span>
-                </button>
-                <button type="button" data-pattern-dot="6" aria-label="Pattern dot 6" class="pattern-dot-cell flex items-center justify-center cursor-pointer focus:outline-none">
-                  <span class="pattern-dot-ring w-11 h-11 rounded-full flex items-center justify-center transition-transform duration-150">
-                    <span class="pattern-dot-core w-3.5 h-3.5 rounded-full bg-[var(--text-muted)] transition-all duration-150"></span>
-                  </span>
-                </button>
-                <button type="button" data-pattern-dot="7" aria-label="Pattern dot 7" class="pattern-dot-cell flex items-center justify-center cursor-pointer focus:outline-none">
-                  <span class="pattern-dot-ring w-11 h-11 rounded-full flex items-center justify-center transition-transform duration-150">
-                    <span class="pattern-dot-core w-3.5 h-3.5 rounded-full bg-[var(--text-muted)] transition-all duration-150"></span>
-                  </span>
-                </button>
-                <button type="button" data-pattern-dot="8" aria-label="Pattern dot 8" class="pattern-dot-cell flex items-center justify-center cursor-pointer focus:outline-none">
-                  <span class="pattern-dot-ring w-11 h-11 rounded-full flex items-center justify-center transition-transform duration-150">
-                    <span class="pattern-dot-core w-3.5 h-3.5 rounded-full bg-[var(--text-muted)] transition-all duration-150"></span>
-                  </span>
-                </button>
-                <button type="button" data-pattern-dot="9" aria-label="Pattern dot 9" class="pattern-dot-cell flex items-center justify-center cursor-pointer focus:outline-none">
-                  <span class="pattern-dot-ring w-11 h-11 rounded-full flex items-center justify-center transition-transform duration-150">
-                    <span class="pattern-dot-core w-3.5 h-3.5 rounded-full bg-[var(--text-muted)] transition-all duration-150"></span>
-                  </span>
-                </button>
-              </div>
-            </div>
-          </div>
+        <div id="admin-lock-auth-actions" class="space-y-3">
+          <button type="button" id="admin-lock-signin-btn" class="hidden btn-accent w-full py-3 rounded-xl text-xs font-semibold cursor-pointer min-h-[46px]">
+            Sign In with Admin Account
+          </button>
 
-          <p id="admin-pattern-status" class="text-center text-xs font-medium text-secondary-theme min-h-[1.25rem]">
-            Touch &amp; drag across at least 4 dots to draw pattern
-          </p>
+          <button type="button" id="admin-reauth-google-btn" class="hidden btn-accent w-full py-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2.5 cursor-pointer min-h-[46px]">
+            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
+              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"/>
+              <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"/>
+              <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"/>
+            </svg>
+            <span>Re-verify Google Account &amp; Unlock</span>
+          </button>
 
-          <div id="admin-pattern-actions" class="hidden pt-1 flex items-center justify-between gap-2">
-            <button type="button" id="admin-pattern-reset-default-btn" class="btn-outline px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer">
-              Reset Default Pattern
-            </button>
-            <button type="button" id="admin-pattern-cancel-setup-btn" class="btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
-              Done / Close
-            </button>
-          </div>
-        </div>
-
-        <!-- Step 2: Admin Password (PIN) Entry -->
-        <div id="admin-lock-password-step" class="hidden space-y-4">
-          <div class="flex items-center justify-center gap-3 py-1" id="admin-pin-dots" aria-hidden="true">
-            <span class="admin-pin-dot w-3.5 h-3.5 rounded-full border border-[var(--border-strong)] surface-subtle transition-all"></span>
-            <span class="admin-pin-dot w-3.5 h-3.5 rounded-full border border-[var(--border-strong)] surface-subtle transition-all"></span>
-            <span class="admin-pin-dot w-3.5 h-3.5 rounded-full border border-[var(--border-strong)] surface-subtle transition-all"></span>
-            <span class="admin-pin-dot w-3.5 h-3.5 rounded-full border border-[var(--border-strong)] surface-subtle transition-all"></span>
-          </div>
-
-          <form id="admin-password-form" class="space-y-3.5">
+          <form id="admin-password-form" class="hidden space-y-3">
             <div class="relative">
-              <label for="admin-password-input" class="sr-only">Admin Password</label>
+              <label for="admin-password-input" class="block text-xs font-semibold text-secondary-theme mb-1">Account Password</label>
               <input
                 id="admin-password-input"
                 type="password"
-                inputmode="numeric"
-                autocomplete="off"
-                maxlength="12"
-                placeholder="Enter 4-digit admin password"
-                class="input-field w-full rounded-xl px-4 py-2.5 pr-16 text-center text-base font-semibold tracking-[0.35em] tabular-nums"
+                autocomplete="current-password"
+                placeholder="Enter your Firebase account password"
+                class="input-field w-full rounded-xl px-3.5 py-2.5 pr-16 text-sm"
               />
               <button
                 type="button"
                 id="admin-password-toggle-btn"
-                class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-semibold accent-text px-2 py-1 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
+                class="absolute right-2.5 bottom-1.5 text-[11px] font-semibold accent-text px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
               >
                 Show
               </button>
             </div>
-
-            <p id="admin-password-error" class="hidden text-center text-xs font-semibold" style="color: var(--status-danger);"></p>
-
-            <!-- Touch-Friendly Numeric Keypad -->
-            <div class="grid grid-cols-3 gap-2 max-w-[260px] mx-auto pt-1">
-              <button type="button" data-admin-key="1" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">1</button>
-              <button type="button" data-admin-key="2" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">2</button>
-              <button type="button" data-admin-key="3" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">3</button>
-              <button type="button" data-admin-key="4" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">4</button>
-              <button type="button" data-admin-key="5" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">5</button>
-              <button type="button" data-admin-key="6" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">6</button>
-              <button type="button" data-admin-key="7" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">7</button>
-              <button type="button" data-admin-key="8" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">8</button>
-              <button type="button" data-admin-key="9" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">9</button>
-              <button type="button" data-admin-key="clear" class="admin-keypad-btn btn-outline h-11 rounded-xl text-xs font-semibold text-muted-theme cursor-pointer">Clear</button>
-              <button type="button" data-admin-key="0" class="admin-keypad-btn btn-outline h-11 rounded-xl text-base font-semibold tabular-nums cursor-pointer">0</button>
-              <button type="button" data-admin-key="back" aria-label="Backspace" class="admin-keypad-btn btn-outline h-11 rounded-xl text-sm font-semibold cursor-pointer">⌫</button>
-            </div>
-
-            <div class="pt-2 flex items-center justify-between gap-2.5">
-              <button type="button" id="admin-password-back-btn" class="btn-outline px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer">
-                ← Redraw Pattern
-              </button>
-              <button type="submit" id="admin-password-submit-btn" class="btn-accent flex-1 py-2.5 rounded-xl text-xs font-semibold cursor-pointer">
-                Unlock Dashboard
-              </button>
-            </div>
+            <button type="submit" id="admin-password-submit-btn" class="btn-accent w-full py-3 rounded-xl text-xs font-semibold cursor-pointer min-h-[46px]">
+              Verify Password &amp; Unlock
+            </button>
           </form>
         </div>
       </div>
     </div>
 
     <!-- Install App Instructions Modal (for iOS Safari & Android OEM browsers/WebViews) -->
-    <div id="install-guide-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="install-guide-title">
-      <div class="surface-card rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
+    <div id="install-guide-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="install-guide-title">
+      <div class="surface-card rounded-t-3xl sm:rounded-3xl w-full sm:max-w-md max-h-[90dvh] overflow-y-auto p-5 sm:p-7 shadow-2xl space-y-4">
+        <div class="sm:hidden w-10 h-1.5 bg-[var(--border-strong)] rounded-full mx-auto -mt-1 mb-1"></div>
         <div class="flex items-start justify-between gap-3 pb-3 border-b border-hairline">
           <div>
             <p class="text-xs font-semibold accent-text">Add to Home Screen</p>
             <h3 id="install-guide-title" class="font-display text-xl font-semibold text-primary-theme">Install Gharana App</h3>
           </div>
-          <button type="button" id="install-guide-close-btn" aria-label="Close install guide" class="btn-outline w-8 h-8 rounded-full flex items-center justify-center text-xs cursor-pointer">✕</button>
+          <button type="button" id="install-guide-close-btn" aria-label="Close install guide" class="btn-outline w-11 h-11 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-sm cursor-pointer">✕</button>
         </div>
         <div id="install-guide-body" class="text-sm text-secondary-theme space-y-2.5 leading-relaxed">
           <p>1. Open your browser menu (⋮ or Share button).</p>
@@ -2005,7 +1980,8 @@
 
     <!-- Property Comments & Questions Popup Modal -->
     <div id="comments-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="comments-modal-title">
-      <div class="surface-card rounded-t-2xl sm:rounded-2xl w-full sm:max-w-xl max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="surface-card rounded-t-3xl sm:rounded-3xl w-full sm:max-w-xl max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden">
+        <div class="sm:hidden w-10 h-1.5 bg-[var(--border-strong)] rounded-full mx-auto mt-3 shrink-0"></div>
         <div class="px-5 py-4 border-b border-hairline flex items-start justify-between gap-3 shrink-0">
           <div class="min-w-0">
             <p id="comments-modal-property-title" class="text-xs font-medium text-muted-theme truncate">Property Discussion</p>
@@ -2013,7 +1989,7 @@
               Comments &amp; Questions (<span id="comments-modal-count" class="tabular-nums">0</span>)
             </h3>
           </div>
-          <button type="button" id="comments-modal-close-btn" aria-label="Close comments" class="btn-outline w-10 h-10 rounded-full flex items-center justify-center text-sm shrink-0 cursor-pointer">✕</button>
+          <button type="button" id="comments-modal-close-btn" aria-label="Close comments" class="btn-outline w-11 h-11 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center text-sm shrink-0 cursor-pointer">✕</button>
         </div>
 
         <div id="comments-modal-list" class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3">
@@ -2031,7 +2007,7 @@
           ></textarea>
           <div class="flex items-center justify-between gap-3">
             <span id="comments-modal-char-count" class="text-[11px] text-muted-theme tabular-nums">0 / 600</span>
-            <button type="submit" id="comments-modal-submit-btn" class="btn-accent px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[40px]">
+            <button type="submit" id="comments-modal-submit-btn" class="btn-accent px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px]">
               Post Comment
             </button>
           </div>
@@ -2041,13 +2017,14 @@
 
     <!-- Official Booking / Rent / Sold Receipt Modal -->
     <div id="receipt-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="receipt-modal-title">
-      <div class="surface-card rounded-t-2xl sm:rounded-2xl w-full sm:max-w-xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="surface-card rounded-t-3xl sm:rounded-3xl w-full sm:max-w-xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
+        <div class="sm:hidden w-10 h-1.5 bg-[var(--border-strong)] rounded-full mx-auto mt-3 shrink-0"></div>
         <div class="px-5 py-4 border-b border-hairline flex items-start justify-between gap-3 shrink-0">
           <div class="min-w-0">
             <p id="receipt-modal-subtitle" class="text-xs font-medium text-muted-theme truncate">Official Gharana Receipt</p>
             <h3 id="receipt-modal-title" class="font-display text-xl font-semibold text-primary-theme">Download &amp; Share Receipt</h3>
           </div>
-          <button type="button" id="receipt-modal-close-btn" aria-label="Close receipt" class="btn-outline w-10 h-10 rounded-full flex items-center justify-center text-sm shrink-0 cursor-pointer">✕</button>
+          <button type="button" id="receipt-modal-close-btn" aria-label="Close receipt" class="btn-outline w-11 h-11 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center text-sm shrink-0 cursor-pointer">✕</button>
         </div>
 
         <div class="flex-1 overflow-y-auto p-4 sm:p-5 surface-subtle">

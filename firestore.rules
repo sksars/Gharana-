@@ -41,10 +41,29 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerifiedEmail() && (
+        request.auth.token.admin == true ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
         request.auth.token.email == 'sumitatariya2580@gmail.com' ||
-        request.auth.token.email == 'niteshatariya2580@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        request.auth.token.email == 'niteshatariya2580@gmail.com'
       );
+    }
+
+    function isNonEmptyBase64Image(val) {
+      return val is string &&
+        val.size() >= 20 &&
+        val.size() <= 180000 &&
+        val.matches('^data:image/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$');
+    }
+
+    function isSafeImageString(val, maxLen) {
+      return val is string &&
+        val.size() <= maxLen &&
+        (
+          val == '' ||
+          val.matches('^data:image/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$') ||
+          val.matches('^\\.?/src/assets/images/[a-zA-Z0-9_.\\-/]+\\.(jpg|jpeg|png|webp|gif)$') ||
+          val.matches('^https://[^\\s"\'<>]+$')
+        );
     }
 
     function isDocumentVerifiedUser() {
@@ -72,7 +91,7 @@ service cloud.firestore {
         data.city is string && data.city.size() <= 60 &&
         data.role in ['Seeker', 'Owner', 'Broker'] &&
         data.bio is string && data.bio.size() <= 400 &&
-        data.avatarBase64 is string && data.avatarBase64.size() <= 120000 &&
+        isSafeImageString(data.avatarBase64, 120000) &&
         data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected'] &&
         data.themeMode in ['light', 'dark'] &&
         data.themeAccent in ['sage', 'ocean', 'amber', 'plum'] &&
@@ -96,7 +115,7 @@ service cloud.firestore {
         data.city is string && data.city.size() <= 60 &&
         data.role in ['Seeker', 'Owner', 'Broker'] &&
         data.bio is string && data.bio.size() <= 400 &&
-        data.avatarBase64 is string && data.avatarBase64.size() <= 120000 &&
+        isSafeImageString(data.avatarBase64, 120000) &&
         data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected'] &&
         data.updatedAt is timestamp;
     }
@@ -115,7 +134,7 @@ service cloud.firestore {
         data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
         data.docType in ['Aadhaar Card', 'PAN Card', 'Passport', 'Driving License', 'Property Deed'] &&
         data.docNumberMasked is string && data.docNumberMasked.size() >= 4 && data.docNumberMasked.size() <= 32 &&
-        data.docImageBase64 is string && data.docImageBase64.size() >= 20 && data.docImageBase64.size() <= 180000 &&
+        isNonEmptyBase64Image(data.docImageBase64) &&
         data.status in ['pending', 'verified', 'rejected'] &&
         data.reviewNote is string && data.reviewNote.size() <= 250 &&
         data.submittedAt is timestamp &&
@@ -152,9 +171,20 @@ service cloud.firestore {
         (data.areaSqFt is int || data.areaSqFt is float) && data.areaSqFt >= 50 && data.areaSqFt <= 100000 &&
         data.description is string && data.description.size() >= 10 && data.description.size() <= 1500 &&
         data.amenities is list && data.amenities.size() <= 8 &&
-        (data.amenities.size() == 0 || (data.amenities[0] is string && data.amenities[0].size() <= 40)) &&
+        (data.amenities.size() < 1 || (data.amenities[0] is string && data.amenities[0].size() <= 40)) &&
+        (data.amenities.size() < 2 || (data.amenities[1] is string && data.amenities[1].size() <= 40)) &&
+        (data.amenities.size() < 3 || (data.amenities[2] is string && data.amenities[2].size() <= 40)) &&
+        (data.amenities.size() < 4 || (data.amenities[3] is string && data.amenities[3].size() <= 40)) &&
+        (data.amenities.size() < 5 || (data.amenities[4] is string && data.amenities[4].size() <= 40)) &&
+        (data.amenities.size() < 6 || (data.amenities[5] is string && data.amenities[5].size() <= 40)) &&
+        (data.amenities.size() < 7 || (data.amenities[6] is string && data.amenities[6].size() <= 40)) &&
+        (data.amenities.size() < 8 || (data.amenities[7] is string && data.amenities[7].size() <= 40)) &&
         data.photos is list && data.photos.size() >= 1 && data.photos.size() <= 5 &&
-        data.photos[0] is string && data.photos[0].size() >= 10 && data.photos[0].size() <= 180000 &&
+        (data.photos[0] is string && data.photos[0].size() >= 10 && isSafeImageString(data.photos[0], 180000)) &&
+        (data.photos.size() < 2 || (data.photos[1] is string && data.photos[1].size() >= 10 && isSafeImageString(data.photos[1], 180000))) &&
+        (data.photos.size() < 3 || (data.photos[2] is string && data.photos[2].size() >= 10 && isSafeImageString(data.photos[2], 180000))) &&
+        (data.photos.size() < 4 || (data.photos[3] is string && data.photos[3].size() >= 10 && isSafeImageString(data.photos[3], 180000))) &&
+        (data.photos.size() < 5 || (data.photos[4] is string && data.photos[4].size() >= 10 && isSafeImageString(data.photos[4], 180000))) &&
         data.status in ['Available', 'Booked', 'Sold'] &&
         (!('saleVerified' in data) || data.saleVerified is bool) &&
         (!('rentalAgreementStart' in data) || (data.rentalAgreementStart is string && data.rentalAgreementStart.size() <= 32)) &&
@@ -181,7 +211,7 @@ service cloud.firestore {
         data.listingType in ['Rent', 'Sale', 'PG'] &&
         (data.price is int || data.price is float) && data.price >= 0 &&
         data.city is string && data.city.size() >= 1 && data.city.size() <= 60 &&
-        data.coverPhoto is string && data.coverPhoto.size() <= 180000 &&
+        isSafeImageString(data.coverPhoto, 180000) &&
         data.savedAt is timestamp;
     }
 
@@ -202,7 +232,7 @@ service cloud.firestore {
         data.propertyId is string && isValidId(data.propertyId) &&
         data.propertyTitle is string && data.propertyTitle.size() >= 1 && data.propertyTitle.size() <= 120 &&
         data.propertyCity is string && data.propertyCity.size() >= 1 && data.propertyCity.size() <= 60 &&
-        data.propertyPhoto is string && data.propertyPhoto.size() <= 180000 &&
+        isSafeImageString(data.propertyPhoto, 180000) &&
         data.ownerId is string && isValidId(data.ownerId) &&
         data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
         data.requesterId is string && isValidId(data.requesterId) &&
@@ -245,24 +275,28 @@ service cloud.firestore {
         (data.saleAmount is int || data.saleAmount is float) && data.saleAmount > 0 && data.saleAmount <= 1000000000 &&
         data.soldDate is string && data.soldDate.size() >= 4 && data.soldDate.size() <= 32 &&
         data.sellerSubmitted is bool &&
-        data.sellerPropertyDocBase64 is string && data.sellerPropertyDocBase64.size() <= 160000 &&
+        (data.sellerPropertyDocBase64 == '' || isNonEmptyBase64Image(data.sellerPropertyDocBase64)) &&
+        data.sellerPropertyDocBase64.size() <= 160000 &&
         data.sellerPropertyDocName is string && data.sellerPropertyDocName.size() <= 100 &&
-        data.sellerPaymentDocBase64 is string && data.sellerPaymentDocBase64.size() <= 160000 &&
+        (data.sellerPaymentDocBase64 == '' || isNonEmptyBase64Image(data.sellerPaymentDocBase64)) &&
+        data.sellerPaymentDocBase64.size() <= 160000 &&
         data.sellerPaymentDocName is string && data.sellerPaymentDocName.size() <= 100 &&
         data.sellerNotes is string && data.sellerNotes.size() <= 300 &&
         data.buyerSubmitted is bool &&
-        data.buyerDocBase64 is string && data.buyerDocBase64.size() <= 160000 &&
+        (data.buyerDocBase64 == '' || isNonEmptyBase64Image(data.buyerDocBase64)) &&
+        data.buyerDocBase64.size() <= 160000 &&
         data.buyerDocName is string && data.buyerDocName.size() <= 100 &&
-        data.buyerPaymentDocBase64 is string && data.buyerPaymentDocBase64.size() <= 160000 &&
+        (data.buyerPaymentDocBase64 == '' || isNonEmptyBase64Image(data.buyerPaymentDocBase64)) &&
+        data.buyerPaymentDocBase64.size() <= 160000 &&
         data.buyerPaymentDocName is string && data.buyerPaymentDocName.size() <= 100 &&
         data.buyerNotes is string && data.buyerNotes.size() <= 300 &&
         (data.sellerSubmitted == true || data.buyerSubmitted == true) &&
         (
           data.sellerSubmitted == false ||
           (
-            data.sellerPropertyDocBase64.size() >= 20 &&
+            isNonEmptyBase64Image(data.sellerPropertyDocBase64) &&
             data.sellerPropertyDocName.size() >= 1 &&
-            data.sellerPaymentDocBase64.size() >= 20 &&
+            isNonEmptyBase64Image(data.sellerPaymentDocBase64) &&
             data.sellerPaymentDocName.size() >= 1
           )
         ) &&
@@ -271,9 +305,9 @@ service cloud.firestore {
           (
             isValidId(data.buyerId) &&
             data.buyerName.size() >= 2 &&
-            data.buyerDocBase64.size() >= 20 &&
+            isNonEmptyBase64Image(data.buyerDocBase64) &&
             data.buyerDocName.size() >= 1 &&
-            data.buyerPaymentDocBase64.size() >= 20 &&
+            isNonEmptyBase64Image(data.buyerPaymentDocBase64) &&
             data.buyerPaymentDocName.size() >= 1
           )
         ) &&
@@ -317,7 +351,7 @@ service cloud.firestore {
         data.propertyId is string && data.propertyId == propertyId && isValidId(data.propertyId) &&
         data.authorId is string && isValidId(data.authorId) &&
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
-        data.authorAvatar is string && data.authorAvatar.size() <= 120000 &&
+        isSafeImageString(data.authorAvatar, 120000) &&
         data.authorVerified is bool &&
         data.isOwnerReply is bool &&
         data.text is string && data.text.size() >= 1 && data.text.size() <= 600 &&
@@ -369,9 +403,9 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
-    // Admins collection (read own record only)
+    // Admins collection (verified email read own record only)
     match /admins/{adminId} {
-      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow get: if isVerifiedEmail() && isValidId(adminId) && request.auth.uid == adminId;
       allow list, create, update, delete: if false;
     }
 
@@ -545,6 +579,7 @@ service cloud.firestore {
         (
           (isOwner(existing().ownerId) &&
             isDocumentVerifiedUser() &&
+            existing().status != 'Sold' &&
             (existing().status == 'Available' || incoming().listingType == existing().listingType) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'ownerName', 'title', 'listingType', 'category', 'price',
@@ -653,8 +688,7 @@ service cloud.firestore {
               exists(/databases/$(database)/documents/properties/$(propertyId)) &&
               get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
             ) ||
-            (resource != null && existing().buyerId == request.auth.uid) ||
-            (resource == null && isVerifiedEmail())
+            (resource != null && existing().buyerId == request.auth.uid)
           );
 
         allow list: if isSignedIn() &&
@@ -710,13 +744,25 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           (
-            existing().closingStatus != 'completed' ||
-            ('adminVerificationStatus' in existing() && existing().adminVerificationStatus == 'rejected') ||
             isAdmin() ||
             (
-              isOwner(existing().ownerId) &&
-              exists(/databases/$(database)/documents/properties/$(propertyId)) &&
-              get(/databases/$(database)/documents/properties/$(propertyId)).data.listingType in ['Rent', 'PG']
+              (
+                existing().get('adminVerificationStatus', 'pending') != 'verified' ||
+                (
+                  isOwner(existing().ownerId) &&
+                  exists(/databases/$(database)/documents/properties/$(propertyId)) &&
+                  get(/databases/$(database)/documents/properties/$(propertyId)).data.listingType in ['Rent', 'PG']
+                )
+              ) &&
+              (
+                existing().closingStatus != 'completed' ||
+                existing().get('adminVerificationStatus', 'pending') == 'rejected' ||
+                (
+                  isOwner(existing().ownerId) &&
+                  exists(/databases/$(database)/documents/properties/$(propertyId)) &&
+                  get(/databases/$(database)/documents/properties/$(propertyId)).data.listingType in ['Rent', 'PG']
+                )
+              )
             )
           ) &&
           (
@@ -943,6 +989,7 @@ service cloud.firestore {
         incoming().actorId == request.auth.uid &&
         incoming().isRead == false &&
         incoming().createdAt == request.time &&
+        (!(incoming().type in ['verification_update', 'admin_message']) || isAdmin()) &&
         (
           incoming().userId == request.auth.uid ||
           isAdmin() ||

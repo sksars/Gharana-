@@ -3,6 +3,8 @@ import {
   auth,
   db,
   isAdminEmail,
+  verifyAdminServerAuthorization,
+  reauthenticateAdminUser,
   isEmbeddedAndroidWebView,
   isOfflineFirestoreError,
   checkGoogleRedirectResult,
@@ -37,6 +39,7 @@ import {
   compressImageToBase64,
   estimateBase64KB,
   escapeHtml,
+  sanitizeMediaUrl,
   loadImageElement,
   drawResizedImageToCanvas,
   exportResizedImageToBase64
@@ -68,9 +71,13 @@ const MAX_PROPERTY_PHOTOS = 5;
 const EXPLORE_PAGE_STEP = 6;
 const VIEW_BATCH_SIZE = 6;
 const DB_QUERY_STEP = 8;
-const DEFAULT_ADMIN_PATTERN = '1-4-7-8-9';
-const ADMIN_PATTERN_STORAGE_KEY = 'gharana_admin_pattern';
-const ADMIN_PASSCODE = '0852';
+const ADMIN_REAUTH_MAX_ATTEMPTS = 5;
+const ADMIN_REAUTH_LOCKOUT_MS = 60 * 1000;
+const FALLBACK_PROPERTY_IMAGE = './src/assets/images/listing_city_apartment_1796656292130.jpg';
+
+function safeMediaSrc(url, fallback = FALLBACK_PROPERTY_IMAGE) {
+  return sanitizeMediaUrl(url, fallback);
+}
 
 function safeStorageGet(key, fallback = '') {
   try {
@@ -120,16 +127,13 @@ const state = {
   adminUserSearch: '',
   adminPendingDeletePropId: null,
   adminLoading: false,
+  serverVerifiedAdmin: false,
   adminGateUnlocked: false,
   adminPendingAfterSignIn: false,
   adminLockState: {
-    mode: 'unlock',
-    step: 'pattern',
-    isDrawing: false,
-    selectedDots: [],
-    pointerPos: null,
-    wrongPatternAttempts: 0,
-    firstSetupPattern: '',
+    failedAttempts: 0,
+    lockedUntilMs: 0,
+    verifying: false,
     pinVisible: false
   },
   logoTapCount: 0,
@@ -315,11 +319,15 @@ function getInitials(name) {
 }
 
 function isUserAdmin() {
-  return Boolean(state.user && state.user.emailVerified && isAdminEmail(state.user.email));
+  return Boolean(
+    state.user &&
+    state.user.emailVerified &&
+    (state.serverVerifiedAdmin || isAdminEmail(state.user.email))
+  );
 }
 
 function isUnlockedAdminSession() {
-  return isUserAdmin() && Boolean(state.adminGateUnlocked);
+  return Boolean(isUserAdmin() && state.serverVerifiedAdmin && state.adminGateUnlocked);
 }
 
 function requireVerifiedUser(actionText = 'continue') {
@@ -819,30 +827,44 @@ function renderPropertySkeletonCardsHtml(count = 6, variant = 'grid') {
       }
       if (variant === 'mini') {
         return `
-          <div class="surface-card rounded-xl p-3.5 flex items-center gap-3.5 animate-pulse">
-            <div class="w-20 h-20 rounded-xl surface-subtle shrink-0"></div>
-            <div class="flex-1 space-y-2 min-w-0">
-              <div class="h-2.5 w-20 rounded surface-subtle"></div>
-              <div class="h-3.5 w-3/4 rounded surface-subtle"></div>
-              <div class="h-2.5 w-1/2 rounded surface-subtle"></div>
-              <div class="h-3.5 w-24 rounded surface-subtle"></div>
+          <div class="surface-card rounded-2xl p-4 flex flex-col justify-between gap-3.5 animate-pulse">
+            <div class="flex items-start gap-3.5">
+              <div class="w-24 h-24 rounded-xl surface-subtle shrink-0"></div>
+              <div class="flex-1 space-y-2 min-w-0 pt-0.5">
+                <div class="h-2.5 w-20 rounded surface-subtle"></div>
+                <div class="h-4 w-4/5 rounded surface-subtle"></div>
+                <div class="h-2.5 w-3/5 rounded surface-subtle"></div>
+                <div class="h-4 w-24 rounded surface-subtle"></div>
+              </div>
+            </div>
+            <div class="pt-3 border-t border-hairline flex items-center justify-between gap-2">
+              <div class="h-3 w-20 rounded surface-subtle"></div>
+              <div class="flex items-center gap-1.5">
+                <div class="h-8 w-16 rounded-xl surface-subtle"></div>
+                <div class="h-8 w-16 rounded-xl surface-subtle"></div>
+              </div>
             </div>
           </div>
         `;
       }
       return `
-        <div class="surface-card rounded-xl overflow-hidden flex flex-col animate-pulse">
-          <div class="h-40 sm:h-44 surface-subtle"></div>
-          <div class="p-3.5 space-y-2.5">
-            <div class="h-2.5 w-20 rounded surface-subtle"></div>
-            <div class="h-4 w-4/5 rounded surface-subtle"></div>
-            <div class="h-3 w-3/5 rounded surface-subtle"></div>
-            <div class="pt-2.5 border-t border-hairline flex items-center justify-between">
-              <div class="space-y-1.5">
-                <div class="h-3.5 w-20 rounded surface-subtle"></div>
-                <div class="h-2.5 w-24 rounded surface-subtle"></div>
+        <div class="surface-card rounded-2xl overflow-hidden flex flex-col animate-pulse">
+          <div class="p-2.5 pb-0">
+            <div class="aspect-[16/10] rounded-xl surface-subtle"></div>
+          </div>
+          <div class="p-4 pt-3.5 space-y-3">
+            <div class="space-y-1.5">
+              <div class="h-2.5 w-28 rounded surface-subtle"></div>
+              <div class="h-4 w-4/5 rounded surface-subtle"></div>
+              <div class="h-4 w-2/3 rounded surface-subtle"></div>
+            </div>
+            <div class="h-11 rounded-xl surface-subtle"></div>
+            <div class="pt-3 border-t border-hairline flex items-center justify-between gap-2">
+              <div class="h-5 w-24 rounded surface-subtle"></div>
+              <div class="flex items-center gap-1.5">
+                <div class="h-9 w-16 rounded-xl surface-subtle"></div>
+                <div class="h-9 w-16 rounded-xl surface-subtle"></div>
               </div>
-              <div class="h-7 w-14 rounded-lg surface-subtle"></div>
             </div>
           </div>
         </div>
@@ -1067,41 +1089,63 @@ function handleDeepLinkPropertyFromUrl() {
 
 function buildPropertyCardHtml(item, options = {}) {
   const isSaved = state.savedMap.has(item.id);
-  const coverPhoto = (item.photos && item.photos[0]) || './src/assets/images/listing_city_apartment_1796656292130.jpg';
+  const coverPhoto = safeMediaSrc(item.photos && item.photos[0]);
   const priceText = formatINR(item.price, item.listingType);
   const isListLayout = options.layout === 'list';
   const aiBadge = options.aiBadge ? String(options.aiBadge) : '';
   const aiReason = options.aiReason ? String(options.aiReason) : '';
+  const returnViewAttr = options.returnView ? ` data-return-view="${escapeHtml(options.returnView)}"` : '';
+  const statusText = item.status || 'Available';
+  const isBookedOrSold = statusText !== 'Available';
 
   if (isListLayout) {
     return `
       <article class="property-card rounded-2xl overflow-hidden flex flex-col sm:flex-row" data-property-id="${escapeHtml(item.id)}">
-        <div class="sm:w-64 h-44 sm:h-auto shrink-0 surface-subtle cursor-pointer overflow-hidden" data-action="open-detail" data-id="${escapeHtml(item.id)}">
-          <img
-            src="${escapeHtml(coverPhoto)}"
-            alt="${escapeHtml(item.title)}"
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            class="w-full h-full object-cover"
-            onerror="this.style.display='none'"
-          />
+        <div class="p-2.5 sm:pr-0 sm:w-72 shrink-0">
+          <div class="relative aspect-[16/10] sm:aspect-auto sm:h-full sm:min-h-[190px] rounded-xl overflow-hidden surface-subtle">
+            <div class="w-full h-full cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}"${returnViewAttr}>
+              <img
+                src="${escapeHtml(coverPhoto)}"
+                alt="${escapeHtml(item.title)}"
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                data-hide-on-error="display"
+                class="w-full h-full object-cover"
+              />
+            </div>
+            <button
+              type="button"
+              data-action="toggle-save"
+              data-id="${escapeHtml(item.id)}"
+              aria-label="${isSaved ? 'Remove from saved' : 'Save property'}"
+              title="${isSaved ? 'Saved' : 'Save property'}"
+              class="card-media-save-btn ${isSaved ? 'is-saved' : ''} absolute top-2.5 right-2.5 w-10 h-10 rounded-xl flex items-center justify-center cursor-pointer"
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="${isSaved ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+              </svg>
+            </button>
+            <div class="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/75 via-black/25 to-transparent"></div>
+            <div class="pointer-events-none absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-[11px] font-semibold text-white">
+              <span>${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)}</span>
+              ${isBookedOrSold ? `<span>${escapeHtml(statusText)}</span>` : ''}
+            </div>
+          </div>
         </div>
-        <div class="flex-1 p-5 flex flex-col justify-between gap-4 min-w-0">
+        <div class="flex-1 p-5 sm:p-6 flex flex-col justify-between gap-4 min-w-0">
           <div class="flex items-start justify-between gap-4">
             <div class="min-w-0">
-              <p class="text-xs text-muted-theme mb-1">
-                ${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)}${item.status && item.status !== 'Available' ? ` &middot; <span class="font-semibold accent-text">${escapeHtml(item.status)}</span>` : ''}${aiBadge ? ` &middot; <span class="font-semibold accent-text">${escapeHtml(aiBadge)}</span>` : ''}
-              </p>
-              <h3 class="font-display text-lg font-semibold text-primary-theme cursor-pointer hover:underline truncate" data-action="open-detail" data-id="${escapeHtml(item.id)}">
+              ${aiBadge ? `<p class="text-xs font-semibold accent-text mb-1">${escapeHtml(aiBadge)}</p>` : ''}
+              <h3 class="font-display text-xl font-semibold text-primary-theme cursor-pointer hover:underline truncate" data-action="open-detail" data-id="${escapeHtml(item.id)}">
                 ${escapeHtml(item.title)}
               </h3>
-              <p class="text-xs text-secondary-theme mt-1 truncate">${escapeHtml(item.locality)}, ${escapeHtml(item.city)}</p>
-              ${aiReason ? `<p class="text-[11px] accent-text mt-1 truncate">${escapeHtml(aiReason)}</p>` : ''}
+              <p class="text-xs sm:text-sm text-secondary-theme mt-1 truncate">${escapeHtml(item.locality)}, ${escapeHtml(item.city)}</p>
+              ${aiReason ? `<p class="text-[11px] accent-text mt-1.5 truncate">${escapeHtml(aiReason)}</p>` : ''}
             </div>
-            <p class="text-lg font-bold text-primary-theme tabular-nums whitespace-nowrap shrink-0">${escapeHtml(priceText)}</p>
+            <p class="font-display text-xl font-bold text-primary-theme tabular-nums whitespace-nowrap shrink-0">${escapeHtml(priceText)}</p>
           </div>
-          <div class="pt-3 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
+          <div class="pt-3.5 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
             <div class="flex flex-wrap items-center gap-2.5 text-xs text-secondary-theme tabular-nums">
               <span>${Number(item.bedrooms)} BHK</span>
               <span aria-hidden="true">&middot;</span>
@@ -1110,14 +1154,11 @@ function buildPropertyCardHtml(item, options = {}) {
               ${renderTrustLabel(Boolean(item.ownerVerified))}
             </div>
             <div class="flex items-center gap-2">
-              <button type="button" data-action="share-property" data-id="${escapeHtml(item.id)}" class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer" title="Share property link">
+              <button type="button" data-action="share-property" data-id="${escapeHtml(item.id)}" class="btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px]" title="Share property link">
                 Share
               </button>
-              <button type="button" data-action="toggle-save" data-id="${escapeHtml(item.id)}" class="btn-outline px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
-                ${isSaved ? 'Saved ♥' : 'Save ♡'}
-              </button>
-              <button type="button" data-action="open-detail" data-id="${escapeHtml(item.id)}" class="btn-accent px-4 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
-                View
+              <button type="button" data-action="open-detail" data-id="${escapeHtml(item.id)}" class="btn-accent px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px]">
+                View Details
               </button>
             </div>
           </div>
@@ -1127,56 +1168,88 @@ function buildPropertyCardHtml(item, options = {}) {
   }
 
   return `
-    <article class="property-card rounded-xl overflow-hidden flex flex-col" data-property-id="${escapeHtml(item.id)}">
-      <div class="aspect-[4/3] surface-subtle cursor-pointer overflow-hidden" data-action="open-detail" data-id="${escapeHtml(item.id)}">
-        <img
-          src="${escapeHtml(coverPhoto)}"
-          alt="${escapeHtml(item.title)}"
-          loading="lazy"
-          decoding="async"
-          referrerPolicy="no-referrer"
-          class="w-full h-full object-cover"
-          onerror="this.style.display='none'"
-        />
+    <article class="property-card rounded-2xl overflow-hidden flex flex-col h-full" data-property-id="${escapeHtml(item.id)}">
+      <div class="p-2.5 pb-0">
+        <div class="relative aspect-[16/10] rounded-xl overflow-hidden surface-subtle">
+          <div class="w-full h-full cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}"${returnViewAttr}>
+            <img
+              src="${escapeHtml(coverPhoto)}"
+              alt="${escapeHtml(item.title)}"
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              data-hide-on-error="display"
+              class="w-full h-full object-cover"
+            />
+          </div>
+          <button
+            type="button"
+            data-action="toggle-save"
+            data-id="${escapeHtml(item.id)}"
+            aria-label="${isSaved ? 'Remove from saved' : 'Save property'}"
+            title="${isSaved ? 'Saved' : 'Save property'}"
+            class="card-media-save-btn ${isSaved ? 'is-saved' : ''} absolute top-2.5 right-2.5 w-11 h-11 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center cursor-pointer"
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="${isSaved ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+            </svg>
+          </button>
+          <div class="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/75 via-black/25 to-transparent"></div>
+          <div class="pointer-events-none absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 text-[11px] font-semibold text-white">
+            <span class="truncate">${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)}</span>
+            ${isBookedOrSold ? `<span class="shrink-0">${escapeHtml(statusText)}</span>` : aiBadge ? `<span class="shrink-0">${escapeHtml(aiBadge)}</span>` : ''}
+          </div>
+        </div>
       </div>
 
-      <div class="p-3.5 flex-1 flex flex-col justify-between gap-2.5">
+      <div class="p-4 pt-3.5 flex-1 flex flex-col justify-between gap-3.5">
         <div>
-          <p class="text-[11px] text-muted-theme mb-0.5 truncate">
-            ${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)}${item.status && item.status !== 'Available' ? ` &middot; <span class="font-semibold accent-text">${escapeHtml(item.status)}</span>` : ''}${aiBadge ? ` &middot; <span class="font-semibold accent-text">${escapeHtml(aiBadge)}</span>` : ''}
+          <p class="text-[11px] font-medium text-muted-theme mb-1 truncate">
+            ${escapeHtml(item.locality)}, ${escapeHtml(item.city)}${item.ownerVerified ? ' &middot; Verified Host' : ''}
           </p>
-          <h3 class="font-display text-base font-semibold leading-snug text-primary-theme cursor-pointer hover:underline truncate" data-action="open-detail" data-id="${escapeHtml(item.id)}">
+          <h3 class="font-display text-[17px] font-semibold leading-snug text-primary-theme cursor-pointer hover:underline line-clamp-2 min-h-[2.8rem]" data-action="open-detail" data-id="${escapeHtml(item.id)}"${returnViewAttr}>
             ${escapeHtml(item.title)}
           </h3>
-          <p class="text-xs text-secondary-theme mt-0.5 truncate">${escapeHtml(item.locality)}, ${escapeHtml(item.city)}</p>
-          ${aiReason ? `<p class="text-[11px] accent-text mt-1 truncate">${escapeHtml(aiReason)}</p>` : ''}
+          ${aiReason ? `<p class="text-[11px] font-medium accent-text mt-1.5 truncate">${escapeHtml(aiReason)}</p>` : ''}
         </div>
 
-        <div class="pt-2.5 border-t border-hairline flex items-center justify-between gap-2">
-          <div class="min-w-0">
-            <p class="text-sm font-bold text-primary-theme tabular-nums truncate">${escapeHtml(priceText)}</p>
-            <p class="text-[11px] text-muted-theme tabular-nums truncate">
-              ${Number(item.bedrooms)} BHK &middot; ${Number(item.areaSqFt).toLocaleString('en-IN')} sq.ft
-            </p>
+        <div class="space-y-3">
+          <div class="card-spec-strip">
+            <div class="card-spec-cell">
+              <span class="block text-[10px] font-medium text-muted-theme">Rooms</span>
+              <span class="block text-xs font-semibold text-primary-theme tabular-nums truncate">${Number(item.bedrooms)} BHK</span>
+            </div>
+            <div class="card-spec-cell">
+              <span class="block text-[10px] font-medium text-muted-theme">Area</span>
+              <span class="block text-xs font-semibold text-primary-theme tabular-nums truncate">${Number(item.areaSqFt).toLocaleString('en-IN')} sq.ft</span>
+            </div>
+            <div class="card-spec-cell">
+              <span class="block text-[10px] font-medium text-muted-theme">Status</span>
+              <span class="block text-xs font-semibold ${isBookedOrSold ? 'accent-text' : 'text-primary-theme'} truncate">${escapeHtml(statusText)}</span>
+            </div>
           </div>
-          <div class="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              data-action="share-property"
-              data-id="${escapeHtml(item.id)}"
-              title="Share property link"
-              class="btn-outline px-2 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Share
-            </button>
-            <button
-              type="button"
-              data-action="toggle-save"
-              data-id="${escapeHtml(item.id)}"
-              class="px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${isSaved ? 'btn-accent' : 'btn-outline'}"
-            >
-              ${isSaved ? 'Saved ♥' : 'Save ♡'}
-            </button>
+
+          <div class="pt-3 border-t border-hairline flex items-center justify-between gap-2.5">
+            <p class="font-display text-lg font-bold text-primary-theme tabular-nums whitespace-nowrap truncate">${escapeHtml(priceText)}</p>
+            <div class="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-action="share-property"
+                data-id="${escapeHtml(item.id)}"
+                title="Share property link"
+                class="btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px]"
+              >
+                Share
+              </button>
+              <button
+                type="button"
+                data-action="open-detail"
+                data-id="${escapeHtml(item.id)}"${returnViewAttr}
+                class="btn-accent px-4 sm:px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px]"
+              >
+                View
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -1237,7 +1310,7 @@ function renderExploreAIRecommendations(source) {
 
   const { prefProfile, recommendations } = getAIRecommendations(source, {
     ...getAIActivityContext(),
-    limit: 4
+    limit: 3
   });
 
   if (!recommendations || recommendations.length === 0) {
@@ -1252,18 +1325,18 @@ function renderExploreAIRecommendations(source) {
 
   aiWrap.classList.remove('hidden');
   aiWrap.innerHTML = `
-    <div class="surface-card rounded-2xl p-4 sm:p-5 space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-2">
+    <div class="surface-card rounded-2xl p-5 sm:p-6 space-y-5">
+      <div class="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p class="text-[11px] font-semibold uppercase tracking-wide accent-text">AI Activity Recommendation</p>
-          <h3 class="font-display text-xl font-semibold text-primary-theme">Recommended For You</h3>
+          <p class="text-xs font-semibold accent-text">Personalized Picks</p>
+          <h3 class="font-display text-2xl font-bold text-primary-theme">Recommended For You</h3>
           <p class="text-xs text-secondary-theme mt-0.5">${escapeHtml(subtitle)}</p>
         </div>
-        <button type="button" data-nav="search" class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
+        <button type="button" data-nav="search" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
           AI Search →
         </button>
       </div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         ${recommendations
           .map((rec) =>
             buildPropertyCardHtml(rec.item, {
@@ -1290,7 +1363,7 @@ function renderExploreView() {
   updateExploreModeButtons();
   if (!container) return;
 
-  container.className = 'mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4';
+  container.className = 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6';
 
   if (!state.initialListingsLoaded) {
     if (statsEl) statsEl.textContent = 'Loading properties...';
@@ -1713,7 +1786,7 @@ function renderSavedView() {
   }
 
   if (!state.savedLoaded) {
-    container.innerHTML = `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">${renderPropertySkeletonCardsHtml(VIEW_BATCH_SIZE, 'mini')}</div>`;
+    container.innerHTML = `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">${renderPropertySkeletonCardsHtml(VIEW_BATCH_SIZE, 'mini')}</div>`;
     return;
   }
 
@@ -1746,36 +1819,40 @@ function renderSavedView() {
       const city = fullItem?.city || saved.city || '';
       const locality = fullItem?.locality || '';
       const price = fullItem?.price ?? saved.price ?? 0;
-      const cover =
-        (fullItem?.photos && fullItem.photos[0]) ||
-        saved.coverPhoto ||
-        './src/assets/images/listing_city_apartment_1796656292130.jpg';
+      const cover = safeMediaSrc((fullItem?.photos && fullItem.photos[0]) || saved.coverPhoto);
       const bhkText = fullItem?.bedrooms ? ` · ${fullItem.bedrooms} BHK` : '';
       const locationText = locality ? `${locality}, ${city}` : city;
 
       return `
-        <article class="surface-card rounded-xl p-3 flex items-center gap-3.5 transition-colors">
-          <div class="w-20 h-20 rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(saved.propertyId)}">
-            <img src="${escapeHtml(cover)}" alt="${escapeHtml(title)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
+        <article class="property-card rounded-2xl p-4 flex flex-col justify-between gap-3.5 h-full">
+          <div class="flex items-start gap-3.5 min-w-0">
+            <div class="w-24 h-24 rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(saved.propertyId)}">
+              <img src="${escapeHtml(cover)}" alt="${escapeHtml(title)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
+            </div>
+
+            <div class="flex-1 min-w-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(saved.propertyId)}">
+              <p class="text-[11px] font-medium text-muted-theme truncate">
+                ${escapeHtml(listingType)}${escapeHtml(bhkText)}
+              </p>
+              <h3 class="font-display text-base font-semibold text-primary-theme line-clamp-2 leading-snug hover:underline mt-0.5">
+                ${escapeHtml(title)}
+              </h3>
+              <p class="text-xs text-secondary-theme truncate mt-1">${escapeHtml(locationText)}</p>
+            </div>
           </div>
 
-          <div class="flex-1 min-w-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(saved.propertyId)}">
-            <p class="text-[11px] text-muted-theme truncate">
-              ${escapeHtml(listingType)}${escapeHtml(bhkText)}
-            </p>
-            <h3 class="font-display text-sm font-semibold text-primary-theme truncate hover:underline mt-0.5">
-              ${escapeHtml(title)}
-            </h3>
-            <p class="text-xs text-secondary-theme truncate mt-0.5">${escapeHtml(locationText)}</p>
-            <p class="text-sm font-bold text-primary-theme tabular-nums mt-1">
+          <div class="pt-3 border-t border-hairline flex items-center justify-between gap-2">
+            <p class="font-display text-base font-bold text-primary-theme tabular-nums whitespace-nowrap truncate">
               ${escapeHtml(formatINR(price, listingType))}
             </p>
-          </div>
-
-          <div class="shrink-0 flex flex-col items-end justify-center">
-            <button type="button" data-action="toggle-save" data-id="${escapeHtml(saved.propertyId)}" aria-label="Remove from saved" class="btn-outline px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer">
-              Remove
-            </button>
+            <div class="flex items-center gap-2 shrink-0">
+              <button type="button" data-action="toggle-save" data-id="${escapeHtml(saved.propertyId)}" aria-label="Remove from saved" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
+                Remove
+              </button>
+              <button type="button" data-action="open-detail" data-id="${escapeHtml(saved.propertyId)}" class="btn-accent px-4 sm:px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
+                View
+              </button>
+            </div>
           </div>
         </article>
       `;
@@ -1792,7 +1869,7 @@ function renderSavedView() {
     entityLabel: 'saved homes'
   });
 
-  container.innerHTML = `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">${cardsHtml}${footerHtml}</div>`;
+  container.innerHTML = `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">${cardsHtml}${footerHtml}</div>`;
   document.getElementById('saved-load-more-btn')?.addEventListener('click', loadMoreSavedProperties);
 }
 
@@ -1855,21 +1932,21 @@ function renderMyListingsView() {
                 <p class="text-xs text-secondary-theme">${escapeHtml(stats.warningText)}</p>
               </div>
               <div class="flex flex-wrap items-center gap-2 shrink-0">
-                <button type="button" data-action="open-receipt" data-id="${escapeHtml(item.id)}" class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[36px]">
+                <button type="button" data-action="open-receipt" data-id="${escapeHtml(item.id)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
                   Receipt
                 </button>
                 ${
                   isOwnerRole
                     ? `
-                      <button type="button" data-action="renew-rental" data-id="${escapeHtml(item.id)}" class="btn-accent px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[36px]">
+                      <button type="button" data-action="renew-rental" data-id="${escapeHtml(item.id)}" class="btn-accent px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
                         Renew Agreement
                       </button>
-                      <button type="button" data-action="ask-release" data-id="${escapeHtml(item.id)}" class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[36px]">
+                      <button type="button" data-action="ask-release" data-id="${escapeHtml(item.id)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
                         Mark Available
                       </button>
                     `
                     : `
-                      <button type="button" data-action="open-detail" data-id="${escapeHtml(item.id)}" class="btn-accent px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[36px]">
+                      <button type="button" data-action="open-detail" data-id="${escapeHtml(item.id)}" class="btn-accent px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
                         View Property
                       </button>
                     `
@@ -1908,7 +1985,7 @@ function renderMyListingsView() {
   }
 
   if (!state.myListingsLoaded && state.user.emailVerified) {
-    container.innerHTML = `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">${renderPropertySkeletonCardsHtml(VIEW_BATCH_SIZE, 'mini')}</div>`;
+    container.innerHTML = `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">${renderPropertySkeletonCardsHtml(VIEW_BATCH_SIZE, 'mini')}</div>`;
     return;
   }
 
@@ -2037,34 +2114,34 @@ function renderMyListingsView() {
   const tenantSectionHtml =
     tenantRentals.length > 0
       ? `
-        <div class="mt-8 pt-6 border-t border-hairline space-y-3">
+        <div class="mt-8 pt-6 border-t border-hairline space-y-4">
           <div>
             <p class="text-xs font-semibold text-muted-theme">Tenant View</p>
             <h3 class="font-display text-xl font-semibold text-primary-theme">Homes You Currently Rent (${tenantRentals.length})</h3>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             ${tenantRentals
               .map((item) => {
-                const cover = (item.photos && item.photos[0]) || './src/assets/images/listing_city_apartment_1796656292130.jpg';
+                const cover = safeMediaSrc(item.photos && item.photos[0]);
                 return `
-                  <article class="surface-card rounded-xl p-3.5 flex flex-col justify-between gap-3">
-                    <div class="flex items-center gap-3.5 min-w-0">
-                      <div class="w-16 h-16 rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}">
+                  <article class="property-card rounded-2xl p-4 flex flex-col justify-between gap-3.5 h-full">
+                    <div class="flex items-start gap-3.5 min-w-0">
+                      <div class="w-24 h-24 rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}">
                         <img src="${escapeHtml(cover)}" alt="${escapeHtml(item.title)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
                       </div>
                       <div class="flex-1 min-w-0">
-                        <p class="text-[11px] text-muted-theme truncate">${escapeHtml(item.listingType)} &middot; Host: ${escapeHtml(item.ownerName || 'Owner')}</p>
-                        <h4 class="font-display text-sm font-semibold text-primary-theme truncate cursor-pointer hover:underline" data-action="open-detail" data-id="${escapeHtml(item.id)}">${escapeHtml(item.title)}</h4>
-                        <p class="text-xs font-bold accent-text tabular-nums mt-0.5">${escapeHtml(formatINR(item.price, item.listingType))}</p>
+                        <p class="text-[11px] font-medium text-muted-theme truncate">${escapeHtml(item.listingType)} &middot; Host: ${escapeHtml(item.ownerName || 'Owner')}</p>
+                        <h4 class="font-display text-base font-semibold text-primary-theme line-clamp-2 leading-snug cursor-pointer hover:underline mt-0.5" data-action="open-detail" data-id="${escapeHtml(item.id)}">${escapeHtml(item.title)}</h4>
+                        <p class="font-display text-sm font-bold accent-text tabular-nums mt-1">${escapeHtml(formatINR(item.price, item.listingType))}</p>
                       </div>
                     </div>
                     ${renderRentalTimerHtml(item, true)}
-                    <div class="flex items-center justify-end gap-2 pt-1">
-                      <button type="button" data-action="open-receipt" data-id="${escapeHtml(item.id)}" class="btn-accent px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
+                    <div class="pt-3 border-t border-hairline flex items-center justify-end gap-2">
+                      <button type="button" data-action="open-receipt" data-id="${escapeHtml(item.id)}" class="btn-accent px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
                         Receipt
                       </button>
-                      <button type="button" data-action="open-detail" data-id="${escapeHtml(item.id)}" class="btn-outline px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
-                        Open
+                      <button type="button" data-action="open-detail" data-id="${escapeHtml(item.id)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
+                        View
                       </button>
                     </div>
                   </article>
@@ -2083,10 +2160,10 @@ function renderMyListingsView() {
     ${
       visibleListings.length > 0
         ? `
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             ${visibleListings
               .map((item) => {
-                const cover = (item.photos && item.photos[0]) || './src/assets/images/listing_city_apartment_1796656292130.jpg';
+                const cover = safeMediaSrc(item.photos && item.photos[0]);
                 const isPendingDelete = state.pendingDeleteId === item.id;
                 const isPendingRelease = state.pendingReleaseId === item.id;
                 const isRental = isRentalListingType(item.listingType);
@@ -2094,76 +2171,81 @@ function renderMyListingsView() {
                 const rentalTimerHtml = isRental && item.status === 'Booked' ? renderRentalTimerHtml(item, true) : '';
 
                 return `
-                  <article class="surface-card rounded-xl p-3.5 flex flex-col justify-between gap-3">
-                    <div class="flex items-center gap-3.5 min-w-0">
-                      <div class="w-20 h-20 rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}">
-                        <img src="${escapeHtml(cover)}" alt="${escapeHtml(item.title)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
-                      </div>
+                  <article class="property-card rounded-2xl p-4 flex flex-col justify-between gap-3.5 h-full">
+                    <div class="space-y-3">
+                      <div class="flex items-start gap-3.5 min-w-0">
+                        <div class="w-24 h-24 rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}">
+                          <img src="${escapeHtml(cover)}" alt="${escapeHtml(item.title)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
+                        </div>
 
-                      <div class="flex-1 min-w-0">
-                        <p class="text-[11px] text-muted-theme truncate">
-                          ${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)} &middot; ${(item.photos || []).length}/5
-                        </p>
-                        <h3 class="font-display text-sm font-semibold text-primary-theme mt-0.5 cursor-pointer hover:underline truncate" data-action="open-detail" data-id="${escapeHtml(item.id)}">
-                          ${escapeHtml(item.title)}
-                        </h3>
-                        <p class="text-xs text-secondary-theme mt-0.5 truncate">${escapeHtml(item.locality)}, ${escapeHtml(item.city)}</p>
-                        <div class="flex items-center gap-2 mt-1">
-                          <p class="text-sm font-bold text-primary-theme tabular-nums">${escapeHtml(formatINR(item.price, item.listingType))}</p>
-                          ${
-                            item.status === 'Sold' && item.saleVerified
-                              ? `<span class="text-[10px] font-semibold" style="color: var(--status-verified);">Sale Verified ✓</span>`
-                              : item.status === 'Sold'
-                                ? `<span class="text-[10px] font-semibold" style="color: var(--status-pending);">Admin Verify Pending</span>`
-                                : ''
-                          }
+                        <div class="flex-1 min-w-0">
+                          <p class="text-[11px] font-medium text-muted-theme truncate">
+                            ${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)} &middot; ${(item.photos || []).length}/5
+                          </p>
+                          <h3 class="font-display text-base font-semibold text-primary-theme line-clamp-2 leading-snug mt-0.5 cursor-pointer hover:underline" data-action="open-detail" data-id="${escapeHtml(item.id)}">
+                            ${escapeHtml(item.title)}
+                          </h3>
+                          <p class="text-xs text-secondary-theme mt-1 truncate">${escapeHtml(item.locality)}, ${escapeHtml(item.city)}</p>
+                          <div class="flex flex-wrap items-center gap-2 mt-1.5">
+                            <p class="font-display text-sm font-bold text-primary-theme tabular-nums">${escapeHtml(formatINR(item.price, item.listingType))}</p>
+                            ${
+                              item.status === 'Sold' && item.saleVerified
+                                ? `<span class="text-[10px] font-semibold" style="color: var(--status-verified);">Sale Verified ✓</span>`
+                                : item.status === 'Sold'
+                                  ? `<span class="text-[10px] font-semibold" style="color: var(--status-pending);">Verify Pending</span>`
+                                  : ''
+                            }
+                          </div>
                         </div>
                       </div>
+
+                      ${rentalTimerHtml}
                     </div>
 
-                    ${rentalTimerHtml}
-
-                    <div class="pt-2.5 border-t border-hairline flex items-center justify-between gap-2 flex-wrap">
-                      <span class="text-[11px] font-semibold" style="color: ${
-                        item.status === 'Sold'
-                          ? item.saleVerified
-                            ? 'var(--status-verified)'
-                            : 'var(--status-pending)'
-                          : item.status === 'Booked'
-                            ? 'var(--accent-primary)'
-                            : 'var(--text-secondary)'
-                      };">
-                        ${
+                    <div class="pt-3 border-t border-hairline space-y-2.5">
+                      <div class="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                        <span style="color: ${
                           item.status === 'Sold'
                             ? item.saleVerified
-                              ? 'Sold · Docs Verified ✓'
-                              : 'Sold · Docs Uploaded'
+                              ? 'var(--status-verified)'
+                              : 'var(--status-pending)'
                             : item.status === 'Booked'
-                              ? isRental
-                                ? 'Booked · Active Rental'
-                                : 'Booked · Docs Uploaded'
-                              : 'Available · Auto'
-                        }
-                      </span>
+                              ? 'var(--accent-primary)'
+                              : 'var(--text-secondary)'
+                        };">
+                          ${
+                            item.status === 'Sold'
+                              ? item.saleVerified
+                                ? 'Sold · Docs Verified ✓'
+                                : 'Sold · Docs Uploaded'
+                              : item.status === 'Booked'
+                                ? isRental
+                                  ? 'Booked · Active Rental'
+                                  : 'Booked · Docs Uploaded'
+                                : 'Available · Auto'
+                          }
+                        </span>
+                        <span class="text-muted-theme font-medium tabular-nums">${Number(item.bedrooms)} BHK</span>
+                      </div>
 
-                      <div class="flex items-center gap-1.5 flex-wrap">
-                        <button type="button" data-action="open-sold-docs" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1.5 rounded-lg text-[11px] font-semibold accent-text cursor-pointer min-h-[34px]">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <button type="button" data-action="open-sold-docs" data-id="${escapeHtml(item.id)}" class="btn-outline px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold accent-text cursor-pointer min-h-[42px] sm:min-h-[36px]">
                           ${
                             isRental
                               ? item.status === 'Booked'
                                 ? 'Renew / Docs'
-                                : 'Book / Agreement'
+                                : 'Book / Docs'
                               : item.status === 'Sold'
                                 ? 'Sale Docs'
                                 : item.status === 'Booked'
                                   ? 'Closing Docs'
-                                  : 'Book / Close Sale'
+                                  : 'Close Sale'
                           }
                         </button>
                         ${
                           canReceipt
                             ? `
-                              <button type="button" data-action="open-receipt" data-id="${escapeHtml(item.id)}" class="btn-accent px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
+                              <button type="button" data-action="open-receipt" data-id="${escapeHtml(item.id)}" class="btn-accent px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
                                 Receipt
                               </button>
                             `
@@ -2173,38 +2255,38 @@ function renderMyListingsView() {
                           isRental && item.status === 'Booked'
                             ? isPendingRelease
                               ? `
-                                <button type="button" data-action="confirm-release" data-id="${escapeHtml(item.id)}" class="btn-accent px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
+                                <button type="button" data-action="confirm-release" data-id="${escapeHtml(item.id)}" class="btn-accent px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
                                   Set Available
                                 </button>
-                                <button type="button" data-action="cancel-release" class="btn-outline px-2 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
+                                <button type="button" data-action="cancel-release" class="btn-outline px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
                                   Cancel
                                 </button>
                               `
                               : `
-                                <button type="button" data-action="ask-release" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
-                                  Mark Available
+                                <button type="button" data-action="ask-release" data-id="${escapeHtml(item.id)}" class="btn-outline px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
+                                  Available
                                 </button>
                               `
                             : ''
                         }
-                        <button type="button" data-action="share-property" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
+                        <button type="button" data-action="share-property" data-id="${escapeHtml(item.id)}" class="btn-outline px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
                           Share
                         </button>
-                        <button type="button" data-action="edit-listing" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
+                        <button type="button" data-action="edit-listing" data-id="${escapeHtml(item.id)}" class="btn-outline px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
                           Edit
                         </button>
                         ${
                           isPendingDelete
                             ? `
-                              <button type="button" data-action="confirm-delete" data-id="${escapeHtml(item.id)}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-white cursor-pointer min-h-[34px]" style="background-color: var(--status-danger);">
+                              <button type="button" data-action="confirm-delete" data-id="${escapeHtml(item.id)}" class="px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold text-white cursor-pointer min-h-[42px] sm:min-h-[36px]" style="background-color: var(--status-danger);">
                                 Confirm
                               </button>
-                              <button type="button" data-action="cancel-delete" class="btn-outline px-2 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]">
+                              <button type="button" data-action="cancel-delete" class="btn-outline px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
                                 Cancel
                               </button>
                             `
                             : `
-                              <button type="button" data-action="ask-delete" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer min-h-[34px]" style="color: var(--status-danger);">
+                              <button type="button" data-action="ask-delete" data-id="${escapeHtml(item.id)}" class="btn-outline px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]" style="color: var(--status-danger);">
                                 Delete
                               </button>
                             `
@@ -2279,14 +2361,14 @@ function renderVerifyView() {
           <p class="text-sm text-secondary-theme mt-3 leading-relaxed">${escapeHtml(trustDesc)}</p>
 
           ${
-            vr && vr.docImageBase64
+            vr && sanitizeMediaUrl(vr.docImageBase64, '')
               ? `
                 <div class="mt-6 surface-subtle rounded-xl p-4">
                   <div class="flex items-center justify-between text-xs mb-2.5">
                     <span class="font-semibold text-primary-theme">${escapeHtml(vr.docType)} · ${escapeHtml(vr.docNumberMasked)}</span>
                     <span class="font-semibold" style="${trustBannerStyle}">${escapeHtml(vr.status)}</span>
                   </div>
-                  <img src="${escapeHtml(vr.docImageBase64)}" alt="Submitted trust document" class="w-full h-44 object-cover rounded-lg bg-white" />
+                  <img src="${escapeHtml(sanitizeMediaUrl(vr.docImageBase64, ''))}" alt="Submitted trust document" class="w-full h-44 object-cover rounded-lg bg-white" />
                 </div>
               `
               : ''
@@ -2403,8 +2485,9 @@ function renderProfileView() {
         ? 'Agent / Broker'
         : 'Home Seeker';
 
-  const avatarHtml = p.avatarBase64
-    ? `<img src="${escapeHtml(p.avatarBase64)}" alt="${escapeHtml(p.displayName)}" class="w-20 h-20 sm:w-28 sm:h-28 rounded-full object-cover shrink-0 border-2 border-hairline p-0.5" />`
+  const safeProfileAvatar = sanitizeMediaUrl(p.avatarBase64, '');
+  const avatarHtml = safeProfileAvatar
+    ? `<img src="${escapeHtml(safeProfileAvatar)}" alt="${escapeHtml(p.displayName)}" class="w-20 h-20 sm:w-28 sm:h-28 rounded-full object-cover shrink-0 border-2 border-hairline p-0.5" />`
     : `<div class="w-20 h-20 sm:w-28 sm:h-28 rounded-full accent-soft-bg flex items-center justify-center font-display text-2xl sm:text-3xl font-semibold shrink-0 border-2 border-hairline">${escapeHtml(getInitials(p.displayName))}</div>`;
 
   const verifiedTickHtml = isVerified
@@ -2456,7 +2539,7 @@ function renderProfileView() {
         <div class="grid grid-cols-3 gap-1.5 sm:gap-3 mt-3">
           ${visibleListings
             .map((item) => {
-              const cover = (item.photos && item.photos[0]) || './src/assets/images/listing_city_apartment_1796656292130.jpg';
+              const cover = safeMediaSrc(item.photos && item.photos[0]);
               const statusTag =
                 item.status && item.status !== 'Available'
                   ? `<span class="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/70 text-white text-[10px] font-semibold">${escapeHtml(item.status)}</span>`
@@ -2520,10 +2603,7 @@ function renderProfileView() {
               const title = fullItem?.title || saved.title || 'Saved Property';
               const listingType = fullItem?.listingType || saved.listingType || 'Rent';
               const price = fullItem?.price ?? saved.price ?? 0;
-              const cover =
-                (fullItem?.photos && fullItem.photos[0]) ||
-                saved.coverPhoto ||
-                './src/assets/images/listing_city_apartment_1796656292130.jpg';
+              const cover = safeMediaSrc((fullItem?.photos && fullItem.photos[0]) || saved.coverPhoto);
               return `
                 <div class="group relative aspect-square rounded-lg sm:rounded-xl overflow-hidden surface-subtle cursor-pointer" data-action="open-detail" data-id="${escapeHtml(saved.propertyId)}" data-return-view="profile">
                   <img src="${escapeHtml(cover)}" alt="${escapeHtml(title)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
@@ -2546,8 +2626,8 @@ function renderProfileView() {
 
   container.innerHTML = `
     <div>
-      <!-- Instagram-style Header -->
-      <div class="surface-card rounded-2xl p-5 sm:p-8">
+      <!-- Editorial Profile Header -->
+      <div class="surface-card rounded-3xl p-6 sm:p-8">
         <div class="flex flex-col sm:flex-row sm:items-start gap-5 sm:gap-10">
           <div class="flex items-center gap-4 sm:block">
             ${avatarHtml}
@@ -2689,8 +2769,9 @@ function renderProfileEditView() {
     avatarBase64: ''
   };
 
-  const avatarHtml = p.avatarBase64
-    ? `<img src="${escapeHtml(p.avatarBase64)}" alt="${escapeHtml(p.displayName)}" class="w-16 h-16 rounded-2xl object-cover" />`
+  const safeEditAvatar = sanitizeMediaUrl(p.avatarBase64, '');
+  const avatarHtml = safeEditAvatar
+    ? `<img src="${escapeHtml(safeEditAvatar)}" alt="${escapeHtml(p.displayName)}" class="w-16 h-16 rounded-2xl object-cover" />`
     : `<div class="w-16 h-16 rounded-2xl accent-soft-bg flex items-center justify-center font-display text-xl font-semibold">${escapeHtml(getInitials(p.displayName))}</div>`;
 
   container.innerHTML = `
@@ -2783,8 +2864,9 @@ function renderSettingsView() {
     } else {
       const displayName = state.profile?.displayName || state.user.displayName || 'Gharana Member';
       const email = state.profile?.email || state.user.email || '';
-      const avatarHtml = state.profile?.avatarBase64
-        ? `<img src="${escapeHtml(state.profile.avatarBase64)}" alt="${escapeHtml(displayName)}" class="w-10 h-10 rounded-full object-cover shrink-0 border border-hairline" />`
+      const safeSettingsAvatar = sanitizeMediaUrl(state.profile?.avatarBase64, '');
+      const avatarHtml = safeSettingsAvatar
+        ? `<img src="${escapeHtml(safeSettingsAvatar)}" alt="${escapeHtml(displayName)}" class="w-10 h-10 rounded-full object-cover shrink-0 border border-hairline" />`
         : `<div class="w-10 h-10 rounded-full accent-soft-bg flex items-center justify-center font-display text-sm font-semibold shrink-0">${escapeHtml(getInitials(displayName))}</div>`;
 
       accountRow.innerHTML = `
@@ -2945,7 +3027,7 @@ function renderRequestsView() {
     <div class="space-y-4">
       ${rows
         .map((req) => {
-          const thumb = req.propertyPhoto || './src/assets/images/listing_city_apartment_1796656292130.jpg';
+          const thumb = safeMediaSrc(req.propertyPhoto);
           let statusColor = 'var(--status-pending)';
           if (req.status === 'Accepted' || req.status === 'Completed') {
             statusColor = 'var(--status-verified)';
@@ -2955,9 +3037,9 @@ function renderRequestsView() {
 
           if (isIncoming) {
             return `
-              <article class="surface-card rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row gap-5">
-                <div class="w-full sm:w-36 h-32 sm:h-auto rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(req.propertyId)}">
-                  <img src="${escapeHtml(thumb)}" alt="${escapeHtml(req.propertyTitle)}" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
+              <article class="surface-card rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row gap-4 sm:gap-5">
+                <div class="w-full sm:w-36 h-40 sm:h-auto rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(req.propertyId)}">
+                  <img src="${escapeHtml(thumb)}" alt="${escapeHtml(req.propertyTitle)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
                 </div>
                 <div class="flex-1 flex flex-col justify-between gap-3 min-w-0">
                   <div>
@@ -3004,7 +3086,7 @@ function renderRequestsView() {
                             maxlength="250"
                             value="${escapeHtml(req.ownerNote || '')}"
                             placeholder="Optional reply note..."
-                            class="input-field flex-1 rounded-xl px-3 py-1.5 text-xs"
+                            class="input-field flex-1 rounded-xl px-3.5 py-2 sm:py-1.5 text-xs min-h-[44px] sm:min-h-[36px]"
                           />
                         `
                         : `<span class="text-xs text-muted-theme">Completed</span>`
@@ -3017,17 +3099,17 @@ function renderRequestsView() {
                         data-owner-name="${escapeHtml(req.requesterName)}"
                         data-owner-verified="0"
                         data-profile-context="requester"
-                        class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                        class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]"
                       >
                         Requester Profile
                       </button>
                       ${
                         req.status === 'Pending'
                           ? `
-                            <button type="button" data-action="accept-request" data-id="${escapeHtml(req.id)}" class="btn-accent px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
+                            <button type="button" data-action="accept-request" data-id="${escapeHtml(req.id)}" class="btn-accent px-4 sm:px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]">
                               Accept
                             </button>
-                            <button type="button" data-action="decline-request" data-id="${escapeHtml(req.id)}" class="btn-outline px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer" style="color: var(--status-danger);">
+                            <button type="button" data-action="decline-request" data-id="${escapeHtml(req.id)}" class="btn-outline px-4 sm:px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]" style="color: var(--status-danger);">
                               Decline
                             </button>
                           `
@@ -3040,13 +3122,13 @@ function renderRequestsView() {
                               const isRentalReq = linkedProp && isRentalListingType(linkedProp.listingType);
                               const canReceipt = linkedProp && (linkedProp.status === 'Booked' || linkedProp.status === 'Sold');
                               return `
-                                <button type="button" data-action="open-closing-for-request" data-id="${escapeHtml(req.id)}" data-property-id="${escapeHtml(req.propertyId)}" class="btn-accent px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
+                                <button type="button" data-action="open-closing-for-request" data-id="${escapeHtml(req.id)}" data-property-id="${escapeHtml(req.propertyId)}" class="btn-accent px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]">
                                   ${isRentalReq ? 'Rent Agreement' : 'Sale Closing'}
                                 </button>
                                 ${
                                   canReceipt
                                     ? `
-                                      <button type="button" data-action="open-receipt" data-id="${escapeHtml(req.propertyId)}" class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold accent-text cursor-pointer">
+                                      <button type="button" data-action="open-receipt" data-id="${escapeHtml(req.propertyId)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold accent-text cursor-pointer min-h-[44px] sm:min-h-[38px]">
                                         Receipt
                                       </button>
                                     `
@@ -3059,16 +3141,16 @@ function renderRequestsView() {
                       ${
                         req.status === 'Accepted'
                           ? `
-                            <button type="button" data-action="complete-request" data-id="${escapeHtml(req.id)}" class="btn-outline px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
+                            <button type="button" data-action="complete-request" data-id="${escapeHtml(req.id)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]">
                               Complete
                             </button>
-                            <button type="button" data-action="decline-request" data-id="${escapeHtml(req.id)}" class="btn-outline px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer" style="color: var(--status-danger);">
+                            <button type="button" data-action="decline-request" data-id="${escapeHtml(req.id)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]" style="color: var(--status-danger);">
                               Decline
                             </button>
                           `
                           : ''
                       }
-                      <button type="button" data-action="open-detail" data-id="${escapeHtml(req.propertyId)}" class="btn-outline px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
+                      <button type="button" data-action="open-detail" data-id="${escapeHtml(req.propertyId)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]">
                         View Property
                       </button>
                     </div>
@@ -3079,9 +3161,9 @@ function renderRequestsView() {
           }
 
           return `
-            <article class="surface-card rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row gap-5">
-              <div class="w-full sm:w-36 h-32 sm:h-auto rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(req.propertyId)}">
-                <img src="${escapeHtml(thumb)}" alt="${escapeHtml(req.propertyTitle)}" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
+            <article class="surface-card rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row gap-4 sm:gap-5">
+              <div class="w-full sm:w-36 h-40 sm:h-auto rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(req.propertyId)}">
+                <img src="${escapeHtml(thumb)}" alt="${escapeHtml(req.propertyTitle)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
               </div>
               <div class="flex-1 flex flex-col justify-between gap-3 min-w-0">
                 <div>
@@ -3129,7 +3211,7 @@ function renderRequestsView() {
                       data-owner-name="${escapeHtml(req.ownerName)}"
                       data-owner-verified="0"
                       data-profile-context="host"
-                      class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                      class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]"
                     >
                       Host Profile
                     </button>
@@ -3140,13 +3222,13 @@ function renderRequestsView() {
                             const isRentalReq = linkedProp && isRentalListingType(linkedProp.listingType);
                             const canReceipt = linkedProp && (linkedProp.status === 'Booked' || linkedProp.status === 'Sold');
                             return `
-                              <button type="button" data-action="open-closing-for-request" data-id="${escapeHtml(req.id)}" data-property-id="${escapeHtml(req.propertyId)}" class="btn-accent px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
+                              <button type="button" data-action="open-closing-for-request" data-id="${escapeHtml(req.id)}" data-property-id="${escapeHtml(req.propertyId)}" class="btn-accent px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]">
                                 ${isRentalReq ? 'Rent Agreement / Docs' : 'Complete Buy / Docs'}
                               </button>
                               ${
                                 canReceipt
                                   ? `
-                                    <button type="button" data-action="open-receipt" data-id="${escapeHtml(req.propertyId)}" class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold accent-text cursor-pointer">
+                                    <button type="button" data-action="open-receipt" data-id="${escapeHtml(req.propertyId)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold accent-text cursor-pointer min-h-[44px] sm:min-h-[38px]">
                                       Receipt
                                     </button>
                                   `
@@ -3159,13 +3241,13 @@ function renderRequestsView() {
                     ${
                       req.status === 'Pending'
                         ? `
-                          <button type="button" data-action="cancel-request" data-id="${escapeHtml(req.id)}" class="btn-outline px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer" style="color: var(--status-danger);">
+                          <button type="button" data-action="cancel-request" data-id="${escapeHtml(req.id)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]" style="color: var(--status-danger);">
                             Cancel
                           </button>
                         `
                         : ''
                     }
-                    <button type="button" data-action="open-detail" data-id="${escapeHtml(req.propertyId)}" class="btn-outline px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
+                    <button type="button" data-action="open-detail" data-id="${escapeHtml(req.propertyId)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]">
                       View Property
                     </button>
                   </div>
@@ -3270,8 +3352,9 @@ function renderOwnerProfileView() {
     if (titleEl) titleEl.textContent = isRequesterContext ? `${displayName}'s Profile` : 'Owner & Listings';
   }
 
-  const avatarHtml = p.avatarBase64
-    ? `<img src="${escapeHtml(p.avatarBase64)}" alt="${escapeHtml(displayName)}" class="w-20 h-20 sm:w-28 sm:h-28 rounded-full object-cover shrink-0 border-2 border-hairline p-0.5" />`
+  const safeOwnerAvatar = sanitizeMediaUrl(p.avatarBase64, '');
+  const avatarHtml = safeOwnerAvatar
+    ? `<img src="${escapeHtml(safeOwnerAvatar)}" alt="${escapeHtml(displayName)}" class="w-20 h-20 sm:w-28 sm:h-28 rounded-full object-cover shrink-0 border-2 border-hairline p-0.5" />`
     : `<div class="w-20 h-20 sm:w-28 sm:h-28 rounded-full accent-soft-bg flex items-center justify-center font-display text-2xl sm:text-3xl font-semibold shrink-0 border-2 border-hairline">${escapeHtml(getInitials(displayName))}</div>`;
 
   const verifiedTickHtml = isVerified
@@ -3294,7 +3377,7 @@ function renderOwnerProfileView() {
 
   const listingsHtml =
     viewed.loading && listings.length === 0
-      ? `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">${renderPropertySkeletonCardsHtml(VIEW_BATCH_SIZE, 'mini')}</div>`
+      ? `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">${renderPropertySkeletonCardsHtml(VIEW_BATCH_SIZE, 'mini')}</div>`
       : listings.length === 0
         ? `
           <div class="surface-card rounded-2xl p-8 text-center">
@@ -3302,40 +3385,14 @@ function renderOwnerProfileView() {
           </div>
         `
         : `
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             ${visibleListings
-              .map((item) => {
-                const cover = (item.photos && item.photos[0]) || './src/assets/images/listing_city_apartment_1796656292130.jpg';
-                const isSaved = state.savedMap.has(item.id);
-                const statusLabel = item.status || 'Available';
-                return `
-                  <article class="surface-card rounded-xl p-3.5 flex flex-col justify-between gap-3">
-                    <div class="flex items-center gap-3.5 min-w-0">
-                      <div class="w-20 h-20 rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}" data-return-view="owner-profile">
-                        <img src="${escapeHtml(cover)}" alt="${escapeHtml(item.title)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
-                      </div>
-                      <div class="flex-1 min-w-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}" data-return-view="owner-profile">
-                        <p class="text-[11px] text-muted-theme truncate">
-                          ${escapeHtml(item.listingType)} &middot; ${Number(item.bedrooms)} BHK &middot; ${escapeHtml(statusLabel)}
-                        </p>
-                        <h4 class="font-display text-sm font-semibold text-primary-theme mt-0.5 truncate hover:underline">
-                          ${escapeHtml(item.title)}
-                        </h4>
-                        <p class="text-xs text-secondary-theme mt-0.5 truncate">${escapeHtml(item.locality)}, ${escapeHtml(item.city)}</p>
-                        <p class="text-sm font-bold text-primary-theme tabular-nums mt-1">${escapeHtml(formatINR(item.price, item.listingType))}</p>
-                      </div>
-                    </div>
-                    <div class="pt-2.5 border-t border-hairline flex items-center justify-between gap-2">
-                      <button type="button" data-action="toggle-save" data-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer">
-                        ${isSaved ? 'Saved ♥' : 'Save ♡'}
-                      </button>
-                      <button type="button" data-action="open-detail" data-id="${escapeHtml(item.id)}" data-return-view="owner-profile" class="btn-accent px-3 py-1 rounded-lg text-[11px] font-semibold cursor-pointer">
-                        Open Property
-                      </button>
-                    </div>
-                  </article>
-                `;
-              })
+              .map((item) =>
+                buildPropertyCardHtml(item, {
+                  layout: 'grid',
+                  returnView: 'owner-profile'
+                })
+              )
               .join('')}
             ${ownerFooterHtml}
           </div>
@@ -3631,10 +3688,11 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
     headerMeta.textContent = `${item.listingType || 'Rent'} · ${item.category || 'Apartment'} · ${item.status || 'Available'}${saleVerifiedLabel}`;
   }
 
-  const photos =
+  const rawPhotos =
     item.photos && item.photos.length > 0
-      ? item.photos
-      : ['./src/assets/images/listing_city_apartment_1796656292130.jpg'];
+      ? item.photos.map((p) => safeMediaSrc(p))
+      : [FALLBACK_PROPERTY_IMAGE];
+  const photos = rawPhotos.length > 0 ? rawPhotos : [FALLBACK_PROPERTY_IMAGE];
   const isSaved = state.savedMap.has(item.id);
   const isOwnerSelf = Boolean(state.user && item.ownerId && state.user.uid === item.ownerId);
 
@@ -3668,8 +3726,9 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
       : ownerPublicProfile?.role === 'Owner'
         ? 'Property Owner'
         : 'Host';
-  const hostAvatarHtml = ownerPublicProfile?.avatarBase64
-    ? `<img src="${escapeHtml(ownerPublicProfile.avatarBase64)}" alt="${escapeHtml(hostName)}" class="w-12 h-12 rounded-full object-cover shrink-0 border border-hairline" />`
+  const safeHostAvatar = sanitizeMediaUrl(ownerPublicProfile?.avatarBase64, '');
+  const hostAvatarHtml = safeHostAvatar
+    ? `<img src="${escapeHtml(safeHostAvatar)}" alt="${escapeHtml(hostName)}" class="w-12 h-12 rounded-full object-cover shrink-0 border border-hairline" />`
     : `<div class="w-12 h-12 rounded-full accent-soft-bg flex items-center justify-center font-display text-base font-semibold shrink-0 border border-hairline">${escapeHtml(getInitials(hostName))}</div>`;
 
   const areaNum = Number(item.areaSqFt) || 0;
@@ -3712,24 +3771,24 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
 
       <!-- Showcase Photo Gallery -->
       <div class="space-y-3">
-        <div class="relative aspect-[16/10] sm:aspect-[16/9] max-h-[500px] w-full rounded-2xl overflow-hidden surface-subtle border border-hairline">
+        <div class="relative aspect-[4/3] sm:aspect-[16/9] max-h-[540px] w-full rounded-2xl sm:rounded-3xl overflow-hidden surface-subtle border border-hairline">
           <img
             id="detail-main-photo"
             src="${escapeHtml(photos[0])}"
             alt="${escapeHtml(item.title)}"
             referrerPolicy="no-referrer"
+            data-hide-on-error="opacity"
             class="w-full h-full object-cover transition-opacity duration-200"
-            onerror="this.style.opacity='0'"
           />
-          <div class="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/65 via-black/20 to-transparent"></div>
+          <div class="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/70 via-black/25 to-transparent"></div>
 
           ${
             photos.length > 1
               ? `
-                <button type="button" id="detail-photo-prev" aria-label="Previous photo" class="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center text-lg cursor-pointer transition-colors">
+                <button type="button" id="detail-photo-prev" aria-label="Previous photo" class="absolute left-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-xl bg-black/55 hover:bg-black/75 text-white flex items-center justify-center text-lg cursor-pointer transition-colors">
                   ‹
                 </button>
-                <button type="button" id="detail-photo-next" aria-label="Next photo" class="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center text-lg cursor-pointer transition-colors">
+                <button type="button" id="detail-photo-next" aria-label="Next photo" class="absolute right-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-xl bg-black/55 hover:bg-black/75 text-white flex items-center justify-center text-lg cursor-pointer transition-colors">
                   ›
                 </button>
               `
@@ -3744,7 +3803,7 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
         ${
           photos.length > 1
             ? `
-              <div class="grid grid-cols-5 gap-2.5">
+              <div class="grid grid-cols-5 gap-2 sm:gap-2.5">
                 ${photos
                   .map(
                     (src, idx) => `
@@ -3752,9 +3811,9 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
                       type="button"
                       data-gallery-idx="${idx}"
                       data-gallery-src="${escapeHtml(src)}"
-                      class="detail-thumb-btn aspect-[4/3] rounded-xl overflow-hidden border-2 surface-subtle cursor-pointer transition-opacity ${idx === 0 ? 'border-[var(--accent-primary)] opacity-100' : 'border-transparent opacity-75 hover:opacity-100'}"
+                      class="detail-thumb-btn aspect-[4/3] rounded-xl overflow-hidden border-2 surface-subtle cursor-pointer transition-opacity min-h-[44px] ${idx === 0 ? 'border-[var(--accent-primary)] opacity-100' : 'border-transparent opacity-75 hover:opacity-100'}"
                     >
-                      <img src="${escapeHtml(src)}" alt="Photo ${idx + 1}" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
+                      <img src="${escapeHtml(src)}" alt="Photo ${idx + 1}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
                     </button>
                   `
                   )
@@ -3763,10 +3822,23 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
             `
             : ''
         }
+
+        <!-- Mobile Quick Action Strip (saves vertical scrolling on phones) -->
+        <div class="lg:hidden grid grid-cols-3 gap-2 pt-1">
+          <button type="button" id="detail-mobile-save-btn" class="${isSaved ? 'btn-accent' : 'btn-outline'} w-full py-2.5 px-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[46px]">
+            ${isSaved ? 'Saved ♥' : 'Save ♡'}
+          </button>
+          <button type="button" id="detail-mobile-share-btn" class="btn-outline w-full py-2.5 px-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[46px]">
+            Share ↗
+          </button>
+          <button type="button" id="detail-mobile-jump-btn" class="btn-accent w-full py-2.5 px-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[46px]">
+            ${isOwnerSelf ? 'Manage ↓' : item.status === 'Sold' ? 'Details ↓' : 'Inquire ↓'}
+          </button>
+        </div>
       </div>
 
       <!-- Full-Width Key Specifications Strip -->
-      <div class="surface-card rounded-2xl grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x divide-[var(--border-hairline)] overflow-hidden">
+      <div class="surface-card rounded-3xl grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x divide-[var(--border-hairline)] overflow-hidden">
         <div class="p-4 sm:p-5">
           <span class="block text-xs text-muted-theme">Bedrooms</span>
           <span class="block text-lg font-bold text-primary-theme tabular-nums mt-0.5">${Number(item.bedrooms)} BHK</span>
@@ -3789,7 +3861,7 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
         <!-- Left: Story, Amenities & Comments Popup Trigger -->
         <div class="lg:col-span-7 space-y-6">
-          <div class="surface-card rounded-2xl p-6 sm:p-7 space-y-6">
+          <div class="surface-card rounded-3xl p-6 sm:p-7 space-y-6">
             <div>
               <h3 class="font-display text-xl font-semibold text-primary-theme mb-2.5">About this home</h3>
               <p class="text-[15px] text-secondary-theme leading-relaxed whitespace-pre-line">${escapeHtml(item.description)}</p>
@@ -3802,7 +3874,7 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
           </div>
 
           <!-- Comments Popup Trigger Card -->
-          <div class="surface-card rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div class="surface-card rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div class="min-w-0 space-y-1">
               <div class="flex items-center gap-2 text-xs text-muted-theme">
                 <span class="font-semibold text-primary-theme">Public Q&amp;A</span>
@@ -3825,7 +3897,7 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
 
         <!-- Right: Host Card & Contiguous Inquiry / Closing Module -->
         <div class="lg:col-span-5 space-y-5 lg:sticky lg:top-24">
-          <div class="surface-card rounded-2xl p-5 sm:p-6 space-y-4">
+          <div class="surface-card rounded-3xl p-5 sm:p-6 space-y-4">
             <p class="text-xs font-medium text-muted-theme">Listed By</p>
             <div
               class="flex items-center gap-3.5 cursor-pointer group"
@@ -3854,15 +3926,15 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
             </button>
           </div>
 
-          <div class="surface-card rounded-2xl p-5 sm:p-6 space-y-4">
+          <div id="detail-action-module" class="surface-card rounded-3xl p-5 sm:p-6 space-y-4 scroll-mt-20">
             <div class="grid grid-cols-3 gap-2">
-              <button type="button" id="detail-save-btn" data-id="${escapeHtml(item.id)}" class="${isSaved ? 'btn-accent' : 'btn-outline'} w-full py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[44px]">
+              <button type="button" id="detail-save-btn" data-id="${escapeHtml(item.id)}" class="${isSaved ? 'btn-accent' : 'btn-outline'} w-full py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[46px] sm:min-h-[44px]">
                 ${isSaved ? 'Saved ♥' : 'Save ♡'}
               </button>
-              <button type="button" id="detail-action-comments-btn" class="btn-outline w-full py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[44px]">
+              <button type="button" id="detail-action-comments-btn" class="btn-outline w-full py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[46px] sm:min-h-[44px]">
                 Comments (<span id="detail-comments-btn-count" class="tabular-nums">${state.propertyComments.length}</span>)
               </button>
-              <button type="button" id="detail-share-btn" data-id="${escapeHtml(item.id)}" class="btn-outline w-full py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[44px]">
+              <button type="button" id="detail-share-btn" data-id="${escapeHtml(item.id)}" class="btn-outline w-full py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[46px] sm:min-h-[44px]">
                 Share ↗
               </button>
             </div>
@@ -4108,6 +4180,13 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
   document.getElementById('detail-share-btn')?.addEventListener('click', () => {
     sharePropertyListing(item);
   });
+  document.getElementById('detail-mobile-share-btn')?.addEventListener('click', () => {
+    sharePropertyListing(item);
+  });
+  document.getElementById('detail-mobile-jump-btn')?.addEventListener('click', () => {
+    const actionModule = document.getElementById('detail-action-module');
+    actionModule?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
 
   document.getElementById('detail-receipt-btn')?.addEventListener('click', () => {
     openReceiptModal(item);
@@ -4117,15 +4196,22 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
     releaseRentalProperty(item);
   });
 
-  document.getElementById('detail-save-btn')?.addEventListener('click', async () => {
+  const handleDetailSaveClick = async () => {
     await toggleSaveProperty(item.id);
     const nowSaved = state.savedMap.has(item.id);
     const btn = document.getElementById('detail-save-btn');
     if (btn) {
       btn.textContent = nowSaved ? 'Saved ♥' : 'Save ♡';
-      btn.className = `${nowSaved ? 'btn-accent' : 'btn-outline'} w-full py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[44px]`;
+      btn.className = `${nowSaved ? 'btn-accent' : 'btn-outline'} w-full py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[46px] sm:min-h-[44px]`;
     }
-  });
+    const mobileBtn = document.getElementById('detail-mobile-save-btn');
+    if (mobileBtn) {
+      mobileBtn.textContent = nowSaved ? 'Saved ♥' : 'Save ♡';
+      mobileBtn.className = `${nowSaved ? 'btn-accent' : 'btn-outline'} w-full py-2.5 px-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[46px]`;
+    }
+  };
+  document.getElementById('detail-save-btn')?.addEventListener('click', handleDetailSaveClick);
+  document.getElementById('detail-mobile-save-btn')?.addEventListener('click', handleDetailSaveClick);
 
   document.getElementById('detail-seller-closing-btn')?.addEventListener('click', () => {
     openSoldDocsModal(item, 'property-detail');
@@ -4243,7 +4329,7 @@ function renderDetailSimilarSection(item) {
     item,
     pool,
     getAIActivityContext(),
-    4
+    3
   );
 
   if (!similar || similar.length === 0) {
@@ -4263,7 +4349,7 @@ function renderDetailSimilarSection(item) {
           Explore All →
         </button>
       </div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         ${similar
           .map((rec) =>
             buildPropertyCardHtml(rec.item, {
@@ -4451,8 +4537,9 @@ function renderPropertyCommentsSection() {
       const updatedMs = c.updatedAt?.toMillis?.() || 0;
       const wasEdited = createdMs > 0 && updatedMs > createdMs + 1500;
 
-      const avatarHtml = c.authorAvatar
-        ? `<img src="${escapeHtml(c.authorAvatar)}" alt="${escapeHtml(c.authorName)}" class="w-8 h-8 rounded-full object-cover shrink-0 border border-hairline" />`
+      const safeCommentAvatar = sanitizeMediaUrl(c.authorAvatar, '');
+      const avatarHtml = safeCommentAvatar
+        ? `<img src="${escapeHtml(safeCommentAvatar)}" alt="${escapeHtml(c.authorName)}" loading="lazy" decoding="async" class="w-8 h-8 rounded-full object-cover shrink-0 border border-hairline" />`
         : `<div class="w-8 h-8 rounded-full accent-soft-bg flex items-center justify-center font-display text-xs font-semibold shrink-0 border border-hairline">${escapeHtml(getInitials(c.authorName))}</div>`;
 
       const verifiedIcon = c.authorVerified
@@ -4787,7 +4874,7 @@ function renderFormPhotoPreviews() {
       const sizeLabel = sizeKB > 0 ? `${sizeKB} KB` : 'Preset';
       return `
         <div class="relative rounded-xl overflow-hidden surface-subtle border border-hairline group">
-          <img src="${escapeHtml(photo)}" alt="Property photo ${idx + 1}" class="w-full aspect-[4/3] object-cover" />
+          <img src="${escapeHtml(safeMediaSrc(photo))}" alt="Property photo ${idx + 1}" class="w-full aspect-[4/3] object-cover" />
           <div class="p-1.5 flex items-center justify-between gap-1 text-[10px] text-secondary-theme bg-[var(--bg-surface)]">
             <span class="font-medium tabular-nums truncate">${idx === 0 ? 'Cover' : `#${idx + 1}`} · ${sizeLabel}</span>
             <div class="flex items-center gap-1.5 shrink-0">
@@ -5155,7 +5242,7 @@ function renderEditorReviewSummary() {
     .map(
       (src, idx) =>
         `<div class="aspect-[4/3] rounded-xl overflow-hidden surface-subtle border border-hairline relative">
-          <img src="${escapeHtml(src)}" alt="Preview ${idx + 1}" class="w-full h-full object-cover" />
+          <img src="${escapeHtml(safeMediaSrc(src))}" alt="Preview ${idx + 1}" class="w-full h-full object-cover" />
           ${idx === 0 ? `<span class="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/70 text-white text-[10px] font-semibold">Cover</span>` : ''}
         </div>`
     )
@@ -5742,8 +5829,9 @@ async function handleVerificationFilePreview(e) {
       maxChars: 160000,
       quality: 0.75
     });
-    if (preview) {
-      preview.innerHTML = `<img src="${escapeHtml(pendingVerificationBase64)}" alt="Document preview" class="w-full h-36 object-cover rounded-xl border border-hairline" />`;
+    const safePreview = sanitizeMediaUrl(pendingVerificationBase64, '');
+    if (preview && safePreview) {
+      preview.innerHTML = `<img src="${escapeHtml(safePreview)}" alt="Document preview" class="w-full h-36 object-cover rounded-xl border border-hairline" />`;
     }
   } catch (err) {
     showToast(err instanceof Error ? err.message : 'Could not process document image.', 'error');
@@ -5878,9 +5966,10 @@ async function handleAdminVerificationAction(targetUid, nextStatus, customNote =
 function renderClosingDocPreview(elId, base64, docName, emptyText) {
   const el = document.getElementById(elId);
   if (!el) return;
-  if (base64) {
+  const safeDocSrc = sanitizeMediaUrl(base64, '');
+  if (safeDocSrc) {
     el.innerHTML = `
-      <img src="${escapeHtml(base64)}" alt="${escapeHtml(docName || 'Document')}" class="w-full h-24 object-cover rounded-lg border border-hairline mb-1" />
+      <img src="${escapeHtml(safeDocSrc)}" alt="${escapeHtml(docName || 'Document')}" class="w-full h-24 object-cover rounded-lg border border-hairline mb-1" />
       <span class="block truncate font-medium text-primary-theme">${escapeHtml(docName || 'Uploaded Document')}</span>
     `;
   } else {
@@ -6560,6 +6649,12 @@ async function openClosingForRequest(requestId, propertyId) {
 }
 
 function closeSoldDocsModal() {
+  if (state.soldModalState) {
+    state.soldModalState.sellerPropertyDocBase64 = '';
+    state.soldModalState.sellerPaymentDocBase64 = '';
+    state.soldModalState.buyerDocBase64 = '';
+    state.soldModalState.buyerPaymentDocBase64 = '';
+  }
   if (state.activeView === 'property-closing') {
     switchView(state.soldModalState.returnViewAfterSold || 'property-detail', { replaceHistory: true });
   }
@@ -7618,8 +7713,24 @@ function detachUserListeners() {
   state.initialAdminMessagesLoaded = false;
   state.knownAdminMessageIds.clear();
   state.adminPendingDeletePropId = null;
+  state.serverVerifiedAdmin = false;
   state.adminGateUnlocked = false;
   state.adminPendingAfterSignIn = false;
+  state.adminLockState = {
+    failedAttempts: 0,
+    lockedUntilMs: 0,
+    verifying: false,
+    pinVisible: false
+  };
+  pendingVerificationBase64 = '';
+  state.formPhotos = [];
+  state.commentDraft = '';
+  if (state.soldModalState) {
+    state.soldModalState.sellerPropertyDocBase64 = '';
+    state.soldModalState.sellerPaymentDocBase64 = '';
+    state.soldModalState.buyerDocBase64 = '';
+    state.soldModalState.buyerPaymentDocBase64 = '';
+  }
   state.myListings = [];
   state.incomingRequests = [];
   state.outgoingRequests = [];
@@ -7631,6 +7742,9 @@ function detachUserListeners() {
   state.savedLoaded = false;
   state.myListingsLoaded = false;
   state.savedQueryLimit = DB_QUERY_STEP;
+  if (state.activeView === 'admin') {
+    switchView('explore', { replaceHistory: true });
+  }
   state.myListingsQueryLimit = DB_QUERY_STEP;
   state.savedVisibleCount = VIEW_BATCH_SIZE;
   state.myListingsVisibleCount = VIEW_BATCH_SIZE;
@@ -8023,160 +8137,7 @@ async function refreshAdminDashboardData() {
   }
 }
 
-const PATTERN_DOT_GRID = {
-  1: [0, 0],
-  2: [1, 0],
-  3: [2, 0],
-  4: [0, 1],
-  5: [1, 1],
-  6: [2, 1],
-  7: [0, 2],
-  8: [1, 2],
-  9: [2, 2]
-};
 
-function getSavedAdminPattern() {
-  try {
-    const raw = (localStorage.getItem(ADMIN_PATTERN_STORAGE_KEY) || '').trim();
-    if (/^[1-9](-[1-9]){3,8}$/.test(raw)) {
-      const parts = raw.split('-');
-      if (new Set(parts).size === parts.length) {
-        return raw;
-      }
-    }
-  } catch (err) {
-    console.warn('Could not read saved admin pattern:', err);
-  }
-  return DEFAULT_ADMIN_PATTERN;
-}
-
-function getPatternDotCenterInSvg(dotNumber) {
-  const padEl = document.getElementById('admin-pattern-pad');
-  const dotEl = padEl?.querySelector(`[data-pattern-dot="${dotNumber}"]`);
-  if (padEl && dotEl) {
-    const padRect = padEl.getBoundingClientRect();
-    const dotRect = dotEl.getBoundingClientRect();
-    if (padRect.width > 0 && padRect.height > 0) {
-      const scaleX = 252 / padRect.width;
-      const scaleY = 252 / padRect.height;
-      return {
-        x: (dotRect.left - padRect.left + dotRect.width / 2) * scaleX,
-        y: (dotRect.top - padRect.top + dotRect.height / 2) * scaleY
-      };
-    }
-  }
-  const [col, row] = PATTERN_DOT_GRID[dotNumber] || [1, 1];
-  const cell = (252 - 32) / 3;
-  return {
-    x: 16 + (col + 0.5) * cell,
-    y: 16 + (row + 0.5) * cell
-  };
-}
-
-function renderPatternPadVisuals(tone = 'accent') {
-  const padEl = document.getElementById('admin-pattern-pad');
-  const polyEl = document.getElementById('admin-pattern-line');
-  const dragEl = document.getElementById('admin-pattern-drag-line');
-  if (!padEl || !polyEl || !dragEl) return;
-
-  const toneColor =
-    tone === 'verified'
-      ? 'var(--status-verified)'
-      : tone === 'danger'
-        ? 'var(--status-danger)'
-        : 'var(--accent-primary)';
-  const toneRingBg =
-    tone === 'verified'
-      ? 'rgba(23, 107, 76, 0.16)'
-      : tone === 'danger'
-        ? 'rgba(180, 35, 24, 0.16)'
-        : 'var(--accent-soft)';
-
-  const dots = state.adminLockState.selectedDots;
-  const pts = dots.map((d) => {
-    const c = getPatternDotCenterInSvg(d);
-    return `${c.x.toFixed(1)},${c.y.toFixed(1)}`;
-  });
-
-  polyEl.setAttribute('points', pts.join(' '));
-  polyEl.setAttribute('stroke', toneColor);
-
-  if (state.adminLockState.isDrawing && dots.length > 0 && state.adminLockState.pointerPos) {
-    const lastCenter = getPatternDotCenterInSvg(dots[dots.length - 1]);
-    dragEl.setAttribute('x1', lastCenter.x.toFixed(1));
-    dragEl.setAttribute('y1', lastCenter.y.toFixed(1));
-    dragEl.setAttribute('x2', state.adminLockState.pointerPos.x.toFixed(1));
-    dragEl.setAttribute('y2', state.adminLockState.pointerPos.y.toFixed(1));
-    dragEl.setAttribute('stroke', toneColor);
-    dragEl.setAttribute('opacity', '0.65');
-  } else {
-    dragEl.setAttribute('opacity', '0');
-  }
-
-  padEl.querySelectorAll('[data-pattern-dot]').forEach((btn) => {
-    const num = Number(btn.getAttribute('data-pattern-dot'));
-    const active = dots.includes(num);
-    const ring = btn.querySelector('.pattern-dot-ring');
-    const core = btn.querySelector('.pattern-dot-core');
-    if (ring) {
-      ring.style.backgroundColor = active ? toneRingBg : 'transparent';
-      ring.style.border = active ? `2px solid ${toneColor}` : '2px solid transparent';
-      ring.style.transform = active ? 'scale(1.06)' : 'scale(1)';
-    }
-    if (core) {
-      core.style.backgroundColor = active ? toneColor : 'var(--text-muted)';
-      core.style.transform = active ? 'scale(1.2)' : 'scale(1)';
-    }
-  });
-}
-
-function addPatternDotWithIntermediate(dotNumber) {
-  const selected = state.adminLockState.selectedDots;
-  if (selected.includes(dotNumber)) return;
-
-  if (selected.length > 0) {
-    const prev = selected[selected.length - 1];
-    const [colA, rowA] = PATTERN_DOT_GRID[prev];
-    const [colB, rowB] = PATTERN_DOT_GRID[dotNumber];
-    if ((colA + colB) % 2 === 0 && (rowA + rowB) % 2 === 0) {
-      const midCol = (colA + colB) / 2;
-      const midRow = (rowA + rowB) / 2;
-      const midDot = midRow * 3 + midCol + 1;
-      if (midDot !== prev && midDot !== dotNumber && !selected.includes(midDot)) {
-        selected.push(midDot);
-      }
-    }
-  }
-  selected.push(dotNumber);
-}
-
-function findPatternDotUnderPointer(clientX, clientY) {
-  const padEl = document.getElementById('admin-pattern-pad');
-  if (!padEl) return null;
-  let matched = null;
-  padEl.querySelectorAll('[data-pattern-dot]').forEach((btn) => {
-    const rect = btn.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const radius = Math.min(rect.width, rect.height) * 0.44;
-    if (Math.hypot(clientX - cx, clientY - cy) <= radius) {
-      matched = Number(btn.getAttribute('data-pattern-dot'));
-    }
-  });
-  return matched;
-}
-
-function setPatternStatusMessage(text, tone = 'neutral') {
-  const statusEl = document.getElementById('admin-pattern-status');
-  if (!statusEl) return;
-  statusEl.textContent = text;
-  statusEl.style.color =
-    tone === 'verified'
-      ? 'var(--status-verified)'
-      : tone === 'danger'
-        ? 'var(--status-danger)'
-        : 'var(--text-secondary)';
-}
 
 function triggerShakeAnimation(el) {
   if (!el) return;
@@ -8185,116 +8146,88 @@ function triggerShakeAnimation(el) {
   el.classList.add('animate-shake');
 }
 
-function updateAdminPinDots() {
-  const input = document.getElementById('admin-password-input');
-  const valLen = (input?.value || '').length;
-  document.querySelectorAll('#admin-pin-dots .admin-pin-dot').forEach((dot, idx) => {
-    const filled = idx < valLen;
-    dot.style.backgroundColor = filled ? 'var(--accent-primary)' : 'var(--bg-subtle)';
-    dot.style.borderColor = filled ? 'var(--accent-primary)' : 'var(--border-strong)';
-    dot.style.transform = filled ? 'scale(1.18)' : 'scale(1)';
-  });
+function getAdminLockCooldownRemainingSec() {
+  const lockedUntil = Number(state.adminLockState?.lockedUntilMs || 0);
+  if (lockedUntil <= Date.now()) return 0;
+  return Math.ceil((lockedUntil - Date.now()) / 1000);
 }
 
 function renderAdminLockModalUI() {
   const ls = state.adminLockState;
-  const eyebrow = document.getElementById('admin-lock-eyebrow');
-  const title = document.getElementById('admin-lock-title');
-  const subtitle = document.getElementById('admin-lock-subtitle');
-  const stepsBar = document.getElementById('admin-lock-steps-bar');
-  const step1Pill = document.getElementById('admin-lock-step1-pill');
-  const step2Pill = document.getElementById('admin-lock-step2-pill');
-  const patternStep = document.getElementById('admin-lock-pattern-step');
-  const passwordStep = document.getElementById('admin-lock-password-step');
-  const patternActions = document.getElementById('admin-pattern-actions');
-  const input = document.getElementById('admin-password-input');
-  const errEl = document.getElementById('admin-password-error');
+  const accountEl = document.getElementById('admin-lock-account-info');
+  const signInBtn = document.getElementById('admin-lock-signin-btn');
+  const googleReauthBtn = document.getElementById('admin-reauth-google-btn');
+  const passwordForm = document.getElementById('admin-password-form');
+  const passwordInput = document.getElementById('admin-password-input');
+  const passwordSubmitBtn = document.getElementById('admin-password-submit-btn');
   const toggleBtn = document.getElementById('admin-password-toggle-btn');
+  const errEl = document.getElementById('admin-password-error');
+  const subtitleEl = document.getElementById('admin-lock-subtitle');
 
-  const isSetup = ls.mode === 'change-pattern-first' || ls.mode === 'change-pattern-confirm';
-  stepsBar?.classList.toggle('hidden', isSetup);
-  patternActions?.classList.toggle('hidden', !isSetup);
+  const user = state.user;
+  const providers = Array.isArray(user?.providerData) ? user.providerData.map((p) => p.providerId) : [];
+  const hasPasswordProvider = providers.includes('password');
+  const hasGoogleProvider = providers.includes('google.com') || (!hasPasswordProvider && Boolean(user));
+  const cooldownSec = getAdminLockCooldownRemainingSec();
 
-  if (isSetup) {
-    patternStep?.classList.remove('hidden');
-    passwordStep?.classList.add('hidden');
-    if (eyebrow) eyebrow.textContent = 'Admin Lock Settings';
-    if (title) {
-      title.textContent = ls.mode === 'change-pattern-first' ? 'Draw New Pattern' : 'Confirm New Pattern';
+  if (accountEl) {
+    if (!user) {
+      accountEl.textContent = 'Not signed in';
+    } else if (!user.emailVerified) {
+      accountEl.textContent = `${user.email || 'Account'} (Email not verified)`;
+    } else {
+      accountEl.textContent = `${user.email || 'Administrator Account'} (${hasPasswordProvider ? 'Email & Password' : 'Google Sign-In'})`;
     }
-    if (subtitle) {
-      subtitle.textContent =
-        ls.mode === 'change-pattern-first'
-          ? 'Connect at least 4 dots for your new admin unlock pattern.'
-          : 'Draw the same pattern again to confirm.';
-    }
-    setPatternStatusMessage(
-      ls.mode === 'change-pattern-first'
-        ? 'Touch & drag across at least 4 dots'
-        : 'Redraw the new pattern to save it'
-    );
-    renderPatternPadVisuals('accent');
-    return;
   }
 
-  if (ls.step === 'pattern') {
-    patternStep?.classList.remove('hidden');
-    passwordStep?.classList.add('hidden');
-    if (eyebrow) eyebrow.textContent = 'Restricted Access';
-    if (title) title.textContent = 'Draw Admin Pattern';
-    if (subtitle) subtitle.textContent = 'Step 1 of 2: Draw your unlock pattern to continue.';
-    if (step1Pill) {
-      step1Pill.className = 'px-3 py-1.5 rounded-xl text-xs font-semibold text-center btn-accent';
-      step1Pill.textContent = '1. Draw Pattern';
+  if (subtitleEl) {
+    subtitleEl.textContent = !user
+      ? 'Sign in with an authorized administrator account to continue.'
+      : !user.emailVerified
+        ? 'Verify your account email address first to unlock administrator tools.'
+        : 'Confirm your Firebase administrator credentials to unlock console access.';
+  }
+
+  if (signInBtn) {
+    signInBtn.classList.toggle('hidden', Boolean(user && user.emailVerified));
+    signInBtn.textContent = !user ? 'Sign In with Admin Account' : 'Refresh Email Verification Status';
+  }
+  if (googleReauthBtn) {
+    googleReauthBtn.classList.toggle('hidden', !(user && user.emailVerified && hasGoogleProvider));
+    googleReauthBtn.disabled = Boolean(ls.verifying || cooldownSec > 0);
+  }
+  if (passwordForm) {
+    passwordForm.classList.toggle('hidden', !(user && user.emailVerified && hasPasswordProvider));
+  }
+  if (passwordSubmitBtn) {
+    passwordSubmitBtn.disabled = Boolean(ls.verifying || cooldownSec > 0);
+  }
+  if (passwordInput) {
+    passwordInput.type = ls.pinVisible ? 'text' : 'password';
+    if (user && user.emailVerified && hasPasswordProvider) {
+      setTimeout(() => passwordInput.focus(), 60);
     }
-    if (step2Pill) {
-      step2Pill.className = 'px-3 py-1.5 rounded-xl text-xs font-semibold text-center surface-subtle text-muted-theme';
-      step2Pill.textContent = '2. Enter Password';
-    }
-    setPatternStatusMessage('Touch & drag across at least 4 dots to draw pattern');
-    renderPatternPadVisuals('accent');
-  } else {
-    patternStep?.classList.add('hidden');
-    passwordStep?.classList.remove('hidden');
-    if (eyebrow) eyebrow.textContent = 'Pattern Verified ✓';
-    if (title) title.textContent = 'Enter Admin Password';
-    if (subtitle) subtitle.textContent = 'Step 2 of 2: Enter your admin password to open dashboard.';
-    if (step1Pill) {
-      step1Pill.className = 'px-3 py-1.5 rounded-xl text-xs font-semibold text-center surface-subtle';
-      step1Pill.style.color = 'var(--status-verified)';
-      step1Pill.textContent = '1. Pattern ✓';
-    }
-    if (step2Pill) {
-      step2Pill.className = 'px-3 py-1.5 rounded-xl text-xs font-semibold text-center btn-accent';
-      step2Pill.textContent = '2. Enter Password';
-    }
-    if (input) {
-      input.type = ls.pinVisible ? 'text' : 'password';
-      input.value = '';
-      setTimeout(() => input.focus(), 60);
-    }
-    if (toggleBtn) toggleBtn.textContent = ls.pinVisible ? 'Hide' : 'Show';
-    if (errEl) {
-      errEl.textContent = '';
-      errEl.classList.add('hidden');
-    }
-    updateAdminPinDots();
+  }
+  if (toggleBtn) {
+    toggleBtn.textContent = ls.pinVisible ? 'Hide' : 'Show';
+  }
+  if (errEl && cooldownSec > 0) {
+    errEl.textContent = `Too many verification attempts. Wait ${cooldownSec}s before trying again.`;
+    errEl.classList.remove('hidden');
   }
 }
 
-function openAdminLockModal(mode = 'unlock') {
+function openAdminLockModal() {
   const modal = document.getElementById('admin-lock-modal');
   if (!modal) return;
-  state.adminLockState = {
-    mode,
-    step: 'pattern',
-    isDrawing: false,
-    selectedDots: [],
-    pointerPos: null,
-    wrongPatternAttempts: 0,
-    firstSetupPattern: '',
-    pinVisible: false
-  };
+  const errEl = document.getElementById('admin-password-error');
+  const passwordInput = document.getElementById('admin-password-input');
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+  if (passwordInput) passwordInput.value = '';
+  state.adminLockState.verifying = false;
   renderAdminLockModalUI();
   modal.classList.remove('hidden');
   openOverlayModalHistory('admin-lock-modal');
@@ -8302,150 +8235,106 @@ function openAdminLockModal(mode = 'unlock') {
 
 function closeAdminLockModal(silent = false) {
   const modal = document.getElementById('admin-lock-modal');
+  const passwordInput = document.getElementById('admin-password-input');
+  if (passwordInput) passwordInput.value = '';
   if (!modal || modal.classList.contains('hidden')) return;
   dismissOverlayModal('admin-lock-modal', silent);
 }
 
-function completeAdminPatternStroke() {
-  const ls = state.adminLockState;
-  const padEl = document.getElementById('admin-pattern-pad');
-  const drawnDots = [...ls.selectedDots];
-  ls.isDrawing = false;
-  ls.pointerPos = null;
-
-  if (drawnDots.length === 0) return;
-
-  if (drawnDots.length < 4) {
-    renderPatternPadVisuals('danger');
-    triggerShakeAnimation(padEl);
-    setPatternStatusMessage('Connect at least 4 dots to complete pattern.', 'danger');
-    setTimeout(() => {
-      if (!state.adminLockState.isDrawing) {
-        state.adminLockState.selectedDots = [];
-        renderPatternPadVisuals('accent');
-      }
-    }, 520);
-    return;
-  }
-
-  const drawnStr = drawnDots.join('-');
-
-  if (ls.mode === 'change-pattern-first') {
-    ls.firstSetupPattern = drawnStr;
-    ls.mode = 'change-pattern-confirm';
-    renderPatternPadVisuals('verified');
-    setPatternStatusMessage('Great! Now draw the same pattern again to confirm.', 'verified');
-    setTimeout(() => {
-      state.adminLockState.selectedDots = [];
-      renderAdminLockModalUI();
-    }, 450);
-    return;
-  }
-
-  if (ls.mode === 'change-pattern-confirm') {
-    if (drawnStr === ls.firstSetupPattern) {
-      try {
-        localStorage.setItem(ADMIN_PATTERN_STORAGE_KEY, drawnStr);
-      } catch (err) {
-        console.warn('Could not store custom admin pattern:', err);
-      }
-      renderPatternPadVisuals('verified');
-      setPatternStatusMessage('New unlock pattern saved ✓', 'verified');
-      showToast('Admin unlock pattern updated!');
-      setTimeout(() => {
-        closeAdminLockModal();
-      }, 520);
-    } else {
-      renderPatternPadVisuals('danger');
-      triggerShakeAnimation(padEl);
-      setPatternStatusMessage('Patterns did not match. Draw your new pattern again.', 'danger');
-      ls.mode = 'change-pattern-first';
-      ls.firstSetupPattern = '';
-      setTimeout(() => {
-        state.adminLockState.selectedDots = [];
-        renderAdminLockModalUI();
-      }, 650);
-    }
-    return;
-  }
-
-  const expected = getSavedAdminPattern();
-  if (drawnStr === expected) {
-    renderPatternPadVisuals('verified');
-    setPatternStatusMessage('Pattern verified ✓ Enter password next.', 'verified');
-    setTimeout(() => {
-      state.adminLockState.selectedDots = [];
-      state.adminLockState.step = 'password';
-      renderAdminLockModalUI();
-    }, 360);
-  } else {
-    ls.wrongPatternAttempts += 1;
-    renderPatternPadVisuals('danger');
-    triggerShakeAnimation(padEl);
-    if (ls.wrongPatternAttempts >= 2 && expected === DEFAULT_ADMIN_PATTERN) {
-      setPatternStatusMessage('Wrong pattern. Hint: Draw L-shape (top-left ↓ bottom-left → bottom-right).', 'danger');
-    } else {
-      setPatternStatusMessage(`Incorrect pattern (Attempt ${ls.wrongPatternAttempts}). Try again.`, 'danger');
-    }
-    setTimeout(() => {
-      if (!state.adminLockState.isDrawing) {
-        state.adminLockState.selectedDots = [];
-        renderPatternPadVisuals('accent');
-      }
-    }, 580);
-  }
-}
-
-function finalizeAdminUnlockAfterGate() {
+async function completeVerifiedAdminUnlock() {
+  state.adminPendingAfterSignIn = false;
   state.adminGateUnlocked = true;
+  state.adminLockState.failedAttempts = 0;
+  state.adminLockState.lockedUntilMs = 0;
   closeAdminLockModal(true);
 
-  if (!state.user) {
-    state.adminPendingAfterSignIn = true;
-    showToast('Pattern & password verified! Sign in with your admin account.');
-    openAuthModal('signin');
-    return;
-  }
-  if (!isUserAdmin()) {
-    state.adminGateUnlocked = false;
-    showToast('Access restricted to authorized Gharana administrators.', 'error');
-    return;
-  }
-
-  state.adminPendingAfterSignIn = false;
   if (!state.unsubs.adminUsers) {
     attachAdminListeners();
   }
   switchView('admin');
   refreshAdminDashboardData();
-  showToast('Admin Dashboard unlocked ✓');
+  showToast('Admin Dashboard verified & unlocked ✓');
 }
 
-function verifyAdminPasswordInput(isAutoCheck = false) {
-  const input = document.getElementById('admin-password-input');
+async function handleAdminReauthUnlock(password = '') {
   const errEl = document.getElementById('admin-password-error');
-  const wrapEl = document.getElementById('admin-lock-password-step');
-  if (!input) return;
+  const modalCard = document.querySelector('#admin-lock-modal .surface-card');
+  const passwordInput = document.getElementById('admin-password-input');
 
-  const entered = input.value.trim();
-  if (entered === ADMIN_PASSCODE) {
-    if (errEl) errEl.classList.add('hidden');
-    finalizeAdminUnlockAfterGate();
+  if (!state.user) {
+    state.adminPendingAfterSignIn = true;
+    closeAdminLockModal(true);
+    openAuthModal('signin');
     return;
   }
 
-  if (isAutoCheck && entered.length < ADMIN_PASSCODE.length) {
+  if (!state.user.emailVerified) {
+    if (errEl) {
+      errEl.textContent = 'Please verify your email address before unlocking administrator tools.';
+      errEl.classList.remove('hidden');
+    }
     return;
   }
 
-  if (errEl) {
-    errEl.textContent = 'Incorrect admin password. Please try again.';
-    errEl.classList.remove('hidden');
+  const remainingSec = getAdminLockCooldownRemainingSec();
+  if (remainingSec > 0) {
+    if (errEl) {
+      errEl.textContent = `Too many verification attempts. Wait ${remainingSec}s before trying again.`;
+      errEl.classList.remove('hidden');
+    }
+    triggerShakeAnimation(modalCard);
+    return;
   }
-  triggerShakeAnimation(wrapEl);
-  input.value = '';
-  updateAdminPinDots();
-  input.focus();
+
+  state.adminLockState.verifying = true;
+  if (errEl) errEl.classList.add('hidden');
+  renderAdminLockModalUI();
+
+  try {
+    const verification = await reauthenticateAdminUser(password);
+    state.serverVerifiedAdmin = Boolean(verification.authorized);
+    if (!verification.authorized) {
+      throw new Error('Access restricted to authorized Gharana administrators.');
+    }
+    if (passwordInput) passwordInput.value = '';
+    await completeVerifiedAdminUnlock();
+  } catch (err) {
+    const code = err?.code || '';
+    if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+      state.adminLockState.failedAttempts += 1;
+      if (state.adminLockState.failedAttempts >= ADMIN_REAUTH_MAX_ATTEMPTS) {
+        state.adminLockState.lockedUntilMs = Date.now() + ADMIN_REAUTH_LOCKOUT_MS;
+        state.adminLockState.failedAttempts = 0;
+      }
+    }
+
+    let msg = 'Verification failed. Check your credentials and try again.';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      msg = 'Google verification popup was closed before completing.';
+    } else if (code === 'auth/popup-blocked') {
+      msg = 'Allow popups for this site to complete Google re-verification.';
+    } else if (code === 'auth/user-mismatch') {
+      msg = 'Please verify with the same administrator account currently signed in.';
+    } else if (code === 'auth/too-many-requests') {
+      msg = 'Too many failed attempts. Please try again later.';
+    } else if (err instanceof Error && err.message && !code) {
+      msg = err.message;
+    }
+
+    const cooldownNow = getAdminLockCooldownRemainingSec();
+    if (cooldownNow > 0) {
+      msg = `Too many verification attempts. Wait ${cooldownNow}s before trying again.`;
+    }
+    if (errEl) {
+      errEl.textContent = msg;
+      errEl.classList.remove('hidden');
+    }
+    if (passwordInput) passwordInput.value = '';
+    triggerShakeAnimation(modalCard);
+  } finally {
+    state.adminLockState.verifying = false;
+    renderAdminLockModalUI();
+  }
 }
 
 function lockSecretAdminDashboard(exitToExplore = true) {
@@ -8462,12 +8351,31 @@ function lockSecretAdminDashboard(exitToExplore = true) {
   }
 }
 
-function openSecretAdminDashboard() {
-  if (state.user && !isUserAdmin()) {
+async function openSecretAdminDashboard() {
+  if (!state.user) {
+    state.adminPendingAfterSignIn = true;
+    openAdminLockModal();
+    return;
+  }
+
+  if (!state.user.emailVerified) {
+    showToast('Verify your administrator email address first.', 'error');
+    updateEmailVerifyBanner();
+    return;
+  }
+
+  try {
+    const authCheck = await verifyAdminServerAuthorization(state.user);
+    state.serverVerifiedAdmin = Boolean(authCheck.authorized);
+  } catch (_) {}
+
+  if (!isUserAdmin() || !state.serverVerifiedAdmin) {
+    state.adminGateUnlocked = false;
     showToast('Access restricted to authorized Gharana administrators.', 'error');
     return;
   }
-  if (state.adminGateUnlocked && isUserAdmin()) {
+
+  if (state.adminGateUnlocked) {
     if (!state.unsubs.adminUsers) {
       attachAdminListeners();
     }
@@ -8475,7 +8383,7 @@ function openSecretAdminDashboard() {
     refreshAdminDashboardData();
     return;
   }
-  openAdminLockModal('unlock');
+  openAdminLockModal();
 }
 
 function openAdminDocViewer(src, title = 'Uploaded Document', subtitle = 'Document Preview') {
@@ -8483,8 +8391,14 @@ function openAdminDocViewer(src, title = 'Uploaded Document', subtitle = 'Docume
   const imgEl = document.getElementById('admin-doc-viewer-img');
   const titleEl = document.getElementById('admin-doc-viewer-title');
   const subEl = document.getElementById('admin-doc-viewer-subtitle');
-  if (!modal || !imgEl || !src) return;
-  imgEl.src = src;
+  const safeSrc = sanitizeMediaUrl(src, '');
+  if (!modal || !imgEl || !safeSrc) {
+    if (src && !safeSrc) {
+      showToast('Blocked unsafe document preview source.', 'error');
+    }
+    return;
+  }
+  imgEl.src = safeSrc;
   if (titleEl) titleEl.textContent = title;
   if (subEl) subEl.textContent = subtitle;
   modal.classList.remove('hidden');
@@ -8759,16 +8673,16 @@ function renderAdminDashboardView() {
     return;
   }
 
-  if (!state.adminGateUnlocked) {
+  if (!isUnlockedAdminSession()) {
     container.innerHTML = `
       <div class="surface-card rounded-2xl p-10 text-center max-w-xl mx-auto space-y-4">
-        <h3 class="font-display text-2xl font-semibold text-primary-theme">Security Lock Active</h3>
+        <h3 class="font-display text-2xl font-semibold text-primary-theme">Admin Session Verification Required</h3>
         <p class="text-sm text-secondary-theme">
-          Draw your unlock pattern and enter your admin password to view dashboard records.
+          Verify your Firebase administrator credentials to view Trust Desk and platform management records.
         </p>
         <div class="flex flex-wrap items-center justify-center gap-3 pt-1">
           <button type="button" id="admin-gate-unlock-btn" class="btn-accent px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer">
-            Draw Pattern &amp; Unlock
+            Verify &amp; Unlock Console
           </button>
           <button type="button" id="admin-gate-back-btn" class="btn-outline px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer">
             Back to Explore
@@ -8776,7 +8690,7 @@ function renderAdminDashboardView() {
         </div>
       </div>
     `;
-    document.getElementById('admin-gate-unlock-btn')?.addEventListener('click', () => openAdminLockModal('unlock'));
+    document.getElementById('admin-gate-unlock-btn')?.addEventListener('click', () => openAdminLockModal());
     document.getElementById('admin-gate-back-btn')?.addEventListener('click', () => lockSecretAdminDashboard(true));
     return;
   }
@@ -8965,10 +8879,18 @@ function renderAdminDashboardView() {
 
                           <p class="text-xs text-secondary-theme">${escapeHtml(reqItem.docType)} · <span class="tabular-nums font-medium">${escapeHtml(reqItem.docNumberMasked)}</span></p>
 
-                          <button type="button" data-admin-preview-img="${escapeHtml(reqItem.docImageBase64)}" data-admin-preview-title="${escapeHtml(reqItem.displayName)} — ${escapeHtml(reqItem.docType)}" data-admin-preview-sub="Ref: ${escapeHtml(reqItem.docNumberMasked)}" class="block w-full rounded-xl overflow-hidden border border-hairline bg-white cursor-pointer group relative">
-                            <img src="${escapeHtml(reqItem.docImageBase64)}" alt="Verification doc" class="w-full h-44 object-cover group-hover:scale-[1.02] transition-transform" />
-                            <span class="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/70 text-white text-[10px] font-semibold">Click to Zoom</span>
-                          </button>
+                          ${(() => {
+                            const safeVerifyImg = sanitizeMediaUrl(reqItem.docImageBase64, '');
+                            if (!safeVerifyImg) {
+                              return `<div class="rounded-xl p-4 surface-subtle border border-hairline text-xs text-muted-theme text-center">Document image unavailable</div>`;
+                            }
+                            return `
+                              <button type="button" data-admin-preview-img="${escapeHtml(safeVerifyImg)}" data-admin-preview-title="${escapeHtml(reqItem.displayName)} — ${escapeHtml(reqItem.docType)}" data-admin-preview-sub="Ref: ${escapeHtml(reqItem.docNumberMasked)}" class="block w-full rounded-xl overflow-hidden border border-hairline bg-white cursor-pointer group relative">
+                                <img src="${escapeHtml(safeVerifyImg)}" alt="Verification doc" loading="lazy" decoding="async" class="w-full h-44 object-cover group-hover:scale-[1.02] transition-transform" />
+                                <span class="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/70 text-white text-[10px] font-semibold">Click to Zoom</span>
+                              </button>
+                            `;
+                          })()}
 
                           <div>
                             <label for="admin-verify-note-${escapeHtml(reqItem.userId)}" class="block text-[11px] font-semibold text-secondary-theme mb-1">Review Note (Optional)</label>
@@ -9011,18 +8933,19 @@ function renderAdminDashboardView() {
     });
 
     const renderDocThumb = (src, label, docName, personName) => {
-      if (!src) {
+      const safeDocSrc = sanitizeMediaUrl(src, '');
+      if (!safeDocSrc) {
         return `
           <div class="surface-subtle rounded-xl p-3 border border-hairline text-[11px] text-muted-theme flex flex-col justify-center min-h-[110px] text-center">
             <span class="font-semibold text-secondary-theme">${escapeHtml(label)}</span>
-            <span class="mt-1">Not uploaded yet</span>
+            <span class="mt-1">${src ? 'Blocked unsafe format' : 'Not uploaded yet'}</span>
           </div>
         `;
       }
       return `
-        <button type="button" data-admin-preview-img="${escapeHtml(src)}" data-admin-preview-title="${escapeHtml(label)}" data-admin-preview-sub="${escapeHtml(personName)} · ${escapeHtml(docName || 'Document')}" class="surface-subtle rounded-xl p-2 border border-hairline text-left hover:border-[var(--accent-primary)] transition-colors cursor-pointer group">
+        <button type="button" data-admin-preview-img="${escapeHtml(safeDocSrc)}" data-admin-preview-title="${escapeHtml(label)}" data-admin-preview-sub="${escapeHtml(personName)} · ${escapeHtml(docName || 'Document')}" class="surface-subtle rounded-xl p-2 border border-hairline text-left hover:border-[var(--accent-primary)] transition-colors cursor-pointer group">
           <div class="relative rounded-lg overflow-hidden bg-white h-24">
-            <img src="${escapeHtml(src)}" alt="${escapeHtml(label)}" class="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+            <img src="${escapeHtml(safeDocSrc)}" alt="${escapeHtml(label)}" loading="lazy" decoding="async" class="w-full h-full object-cover group-hover:scale-105 transition-transform" />
             <span class="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/70 text-white text-[9px] font-semibold">Zoom</span>
           </div>
           <p class="text-[11px] font-semibold text-primary-theme truncate mt-1.5">${escapeHtml(label)}</p>
@@ -9221,12 +9144,12 @@ function renderAdminDashboardView() {
               <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 ${filteredProps
                   .map((p) => {
-                    const cover = (p.photos && p.photos[0]) || './src/assets/images/listing_city_apartment_1796656292130.jpg';
+                    const cover = safeMediaSrc(p.photos && p.photos[0]);
                     const isDeleting = state.adminPendingDeletePropId === p.id;
                     return `
                       <article class="surface-card rounded-2xl p-4 flex flex-col justify-between gap-3">
                         <div class="flex items-start gap-3.5 min-w-0">
-                          <img src="${escapeHtml(cover)}" alt="${escapeHtml(p.title)}" class="w-20 h-20 rounded-xl object-cover shrink-0 surface-subtle cursor-pointer" data-action="open-detail" data-id="${escapeHtml(p.id)}" data-return-view="admin" />
+                          <img src="${escapeHtml(cover)}" alt="${escapeHtml(p.title)}" loading="lazy" decoding="async" class="w-20 h-20 rounded-xl object-cover shrink-0 surface-subtle cursor-pointer" data-action="open-detail" data-id="${escapeHtml(p.id)}" data-return-view="admin" />
                           <div class="min-w-0 flex-1">
                             <p class="text-[11px] text-muted-theme truncate">
                               ${escapeHtml(p.listingType)} · ${escapeHtml(p.category)} · ${Number(p.bedrooms)} BHK
@@ -9313,8 +9236,9 @@ function renderAdminDashboardView() {
                             : vStatus === 'rejected'
                               ? 'var(--status-danger)'
                               : 'var(--text-muted)';
-                      const avatarHtml = u.avatarBase64
-                        ? `<img src="${escapeHtml(u.avatarBase64)}" alt="${escapeHtml(u.displayName)}" class="w-11 h-11 rounded-full object-cover shrink-0 border border-hairline" />`
+                      const safeAdminUserAvatar = sanitizeMediaUrl(u.avatarBase64, '');
+                      const avatarHtml = safeAdminUserAvatar
+                        ? `<img src="${escapeHtml(safeAdminUserAvatar)}" alt="${escapeHtml(u.displayName)}" loading="lazy" decoding="async" class="w-11 h-11 rounded-full object-cover shrink-0 border border-hairline" />`
                         : `<div class="w-11 h-11 rounded-full accent-soft-bg flex items-center justify-center font-display text-sm font-semibold shrink-0">${escapeHtml(getInitials(u.displayName))}</div>`;
                       return `
                         <article class="surface-card rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -9636,105 +9560,55 @@ function wireEvents() {
     });
   });
 
-  // Secret Admin Pattern & Password Gate Controls (Pointer + Touch fallback for all Android WebViews)
-  const patternPad = document.getElementById('admin-pattern-pad');
-  if (patternPad) {
-    let activeTouchDraw = false;
-    const updatePointerAndHitDot = (clientX, clientY) => {
-      const rect = patternPad.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        state.adminLockState.pointerPos = {
-          x: Math.max(0, Math.min(252, ((clientX - rect.left) / rect.width) * 252)),
-          y: Math.max(0, Math.min(252, ((clientY - rect.top) / rect.height) * 252))
-        };
+  // CSP-safe delegated image load error handler (replaces inline onerror attributes)
+  document.addEventListener(
+    'error',
+    (e) => {
+      const target = e.target;
+      if (!(target instanceof HTMLImageElement)) return;
+      const mode = target.getAttribute('data-hide-on-error');
+      if (mode === 'display') {
+        target.style.display = 'none';
+      } else if (mode === 'opacity') {
+        target.style.opacity = '0';
       }
-      const hitDot = findPatternDotUnderPointer(clientX, clientY);
-      if (hitDot) {
-        addPatternDotWithIntermediate(hitDot);
-      }
-      renderPatternPadVisuals('accent');
-    };
+    },
+    true
+  );
 
-    patternPad.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'touch') return;
-      e.preventDefault();
-      try {
-        patternPad.setPointerCapture(e.pointerId);
-      } catch (_) {}
-      state.adminLockState.isDrawing = true;
-      state.adminLockState.selectedDots = [];
-      updatePointerAndHitDot(e.clientX, e.clientY);
-    });
-
-    patternPad.addEventListener('pointermove', (e) => {
-      if (e.pointerType === 'touch' || !state.adminLockState.isDrawing) return;
-      e.preventDefault();
-      updatePointerAndHitDot(e.clientX, e.clientY);
-    });
-
-    const finishPatternStroke = (e) => {
-      if (e.pointerType === 'touch' || !state.adminLockState.isDrawing) return;
-      try {
-        if (e.pointerId !== undefined) patternPad.releasePointerCapture(e.pointerId);
-      } catch (_) {}
-      completeAdminPatternStroke();
-    };
-    patternPad.addEventListener('pointerup', finishPatternStroke);
-    patternPad.addEventListener('pointercancel', finishPatternStroke);
-
-    patternPad.addEventListener(
-      'touchstart',
-      (e) => {
-        if (!e.touches || e.touches.length === 0) return;
-        e.preventDefault();
-        activeTouchDraw = true;
-        state.adminLockState.isDrawing = true;
-        state.adminLockState.selectedDots = [];
-        updatePointerAndHitDot(e.touches[0].clientX, e.touches[0].clientY);
-      },
-      { passive: false }
-    );
-
-    patternPad.addEventListener(
-      'touchmove',
-      (e) => {
-        if (!activeTouchDraw || !state.adminLockState.isDrawing || !e.touches || e.touches.length === 0) return;
-        e.preventDefault();
-        updatePointerAndHitDot(e.touches[0].clientX, e.touches[0].clientY);
-      },
-      { passive: false }
-    );
-
-    const finishTouchStroke = () => {
-      if (!activeTouchDraw || !state.adminLockState.isDrawing) return;
-      activeTouchDraw = false;
-      completeAdminPatternStroke();
-    };
-    patternPad.addEventListener('touchend', finishTouchStroke);
-    patternPad.addEventListener('touchcancel', finishTouchStroke);
-  }
-
-  document.getElementById('admin-lock-close-btn')?.addEventListener('click', closeAdminLockModal);
+  // Admin Firebase Re-Authentication Gate Controls
+  document.getElementById('admin-lock-close-btn')?.addEventListener('click', () => closeAdminLockModal());
   document.getElementById('admin-lock-modal')?.addEventListener('click', (e) => {
     if (e.target.id === 'admin-lock-modal') closeAdminLockModal();
   });
-  document.getElementById('admin-pattern-cancel-setup-btn')?.addEventListener('click', closeAdminLockModal);
-  document.getElementById('admin-pattern-reset-default-btn')?.addEventListener('click', () => {
+
+  document.getElementById('admin-lock-signin-btn')?.addEventListener('click', async () => {
+    if (!state.user) {
+      state.adminPendingAfterSignIn = true;
+      closeAdminLockModal(true);
+      openAuthModal('signin');
+      return;
+    }
     try {
-      localStorage.setItem(ADMIN_PATTERN_STORAGE_KEY, DEFAULT_ADMIN_PATTERN);
-    } catch (_) {}
-    showToast('Admin pattern reset to default L-shape.');
-    closeAdminLockModal();
+      const refreshed = await refreshCurrentUser();
+      if (refreshed?.emailVerified) {
+        state.user = refreshed;
+        renderAdminLockModalUI();
+      } else {
+        showToast('Please verify your email via the link sent to your inbox first.', 'error');
+      }
+    } catch (_) {
+      showToast('Could not refresh account status.', 'error');
+    }
+  });
+
+  document.getElementById('admin-reauth-google-btn')?.addEventListener('click', () => {
+    handleAdminReauthUnlock('');
   });
 
   document.getElementById('admin-password-input')?.addEventListener('input', () => {
     const errEl = document.getElementById('admin-password-error');
     if (errEl) errEl.classList.add('hidden');
-    updateAdminPinDots();
-    const val = (document.getElementById('admin-password-input')?.value || '').trim();
-    if (val.length === ADMIN_PASSCODE.length) {
-      verifyAdminPasswordInput(true);
-    }
   });
 
   document.getElementById('admin-password-toggle-btn')?.addEventListener('click', () => {
@@ -9745,44 +9619,21 @@ function wireEvents() {
     if (toggleBtn) toggleBtn.textContent = state.adminLockState.pinVisible ? 'Hide' : 'Show';
   });
 
-  document.querySelectorAll('.admin-keypad-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const key = btn.getAttribute('data-admin-key');
-      const input = document.getElementById('admin-password-input');
-      const errEl = document.getElementById('admin-password-error');
-      if (!input || !key) return;
-      if (errEl) errEl.classList.add('hidden');
-
-      if (key === 'clear') {
-        input.value = '';
-      } else if (key === 'back') {
-        input.value = input.value.slice(0, -1);
-      } else if (input.value.length < 12) {
-        input.value += key;
-      }
-      updateAdminPinDots();
-      if (input.value.trim().length === ADMIN_PASSCODE.length) {
-        verifyAdminPasswordInput(true);
-      }
-    });
-  });
-
-  document.getElementById('admin-password-back-btn')?.addEventListener('click', () => {
-    state.adminLockState.step = 'pattern';
-    state.adminLockState.selectedDots = [];
-    renderAdminLockModalUI();
-  });
-
   document.getElementById('admin-password-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
-    verifyAdminPasswordInput(false);
+    const password = (document.getElementById('admin-password-input')?.value || '').trim();
+    if (!password) {
+      const errEl = document.getElementById('admin-password-error');
+      if (errEl) {
+        errEl.textContent = 'Enter your Firebase account password.';
+        errEl.classList.remove('hidden');
+      }
+      return;
+    }
+    handleAdminReauthUnlock(password);
   });
 
   // Secret Admin Console Controls & Triggers
-  document.getElementById('admin-change-pattern-btn')?.addEventListener('click', () => {
-    if (!isUserAdmin() || !state.adminGateUnlocked) return;
-    openAdminLockModal('change-pattern-first');
-  });
   document.getElementById('admin-refresh-btn')?.addEventListener('click', refreshAdminDashboardData);
   document.getElementById('admin-lock-now-btn')?.addEventListener('click', () => {
     lockSecretAdminDashboard(true);
@@ -10512,11 +10363,22 @@ async function initApp() {
     if (user && user.emailVerified) {
       await ensureUserProfileDocument(user);
       attachUserListeners(user);
+      const authCheck = await verifyAdminServerAuthorization(user).catch(() => ({
+        authorized: false,
+        authTimeSeconds: 0
+      }));
+      state.serverVerifiedAdmin = Boolean(authCheck.authorized);
       const h = window.location.hash.toLowerCase();
-      if (state.adminPendingAfterSignIn && state.adminGateUnlocked && isUserAdmin()) {
+      const signedInFreshly =
+        authCheck.authTimeSeconds > 0 && Math.floor(Date.now() / 1000) - authCheck.authTimeSeconds <= 120;
+      if (state.adminPendingAfterSignIn && authCheck.authorized) {
         state.adminPendingAfterSignIn = false;
-        openSecretAdminDashboard();
-      } else if ((h === '#admin' || h === '#secret-admin') && isUserAdmin() && state.activeView !== 'admin') {
+        if (signedInFreshly) {
+          await completeVerifiedAdminUnlock();
+        } else {
+          openAdminLockModal();
+        }
+      } else if ((h === '#admin' || h === '#secret-admin') && authCheck.authorized && state.activeView !== 'admin') {
         openSecretAdminDashboard();
       }
     } else if (user) {

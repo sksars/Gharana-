@@ -1,6 +1,11 @@
 import { initializeApp } from 'firebase/app';
 import { getAnalytics, isSupported as isAnalyticsSupported } from 'firebase/analytics';
 import {
+  initializeAppCheck,
+  ReCaptchaV3Provider,
+  ReCaptchaEnterpriseProvider
+} from 'firebase/app-check';
+import {
   getAuth,
   initializeAuth,
   indexedDBLocalPersistence,
@@ -9,9 +14,13 @@ import {
   inMemoryPersistence,
   browserPopupRedirectResolver,
   GoogleAuthProvider,
+  EmailAuthProvider,
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
+  reauthenticateWithPopup,
+  reauthenticateWithCredential,
+  getIdTokenResult,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendEmailVerification,
@@ -48,6 +57,29 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
+
+export let appCheckInstance = null;
+function initFirebaseAppCheck() {
+  if (typeof window === 'undefined') return null;
+  const siteKey = String(import.meta.env?.VITE_FIREBASE_APP_CHECK_SITE_KEY || '').trim();
+  if (!siteKey) return null;
+  try {
+    const providerMode = String(import.meta.env?.VITE_FIREBASE_APP_CHECK_PROVIDER || 'v3').toLowerCase();
+    const provider =
+      providerMode === 'enterprise'
+        ? new ReCaptchaEnterpriseProvider(siteKey)
+        : new ReCaptchaV3Provider(siteKey);
+    appCheckInstance = initializeAppCheck(app, {
+      provider,
+      isTokenAutoRefreshEnabled: true
+    });
+    return appCheckInstance;
+  } catch (err) {
+    console.warn('App Check initialization skipped:', err?.code || 'unavailable');
+    return null;
+  }
+}
+initFirebaseAppCheck();
 
 const configuredDatabaseId =
   firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
@@ -116,6 +148,82 @@ export function isAdminEmail(email) {
   return Boolean(email && ADMIN_EMAILS.includes(String(email).toLowerCase()));
 }
 
+export async function verifyAdminServerAuthorization(user = auth.currentUser) {
+  if (!user || !user.emailVerified) {
+    return {
+      authorized: false,
+      viaCustomClaim: false,
+      viaAdminsCollection: false,
+      viaAllowlist: false,
+      authTimeSeconds: 0
+    };
+  }
+
+  let viaCustomClaim = false;
+  let viaAdminsCollection = false;
+  let authTimeSeconds = 0;
+
+  try {
+    const tokenResult = await getIdTokenResult(user, true);
+    viaCustomClaim = Boolean(tokenResult?.claims?.admin === true || tokenResult?.claims?.role === 'admin');
+    authTimeSeconds = Number(tokenResult?.claims?.auth_time || 0);
+  } catch (_) {}
+
+  try {
+    const adminSnap = await getDocFromServer(doc(db, 'admins', user.uid));
+    viaAdminsCollection = adminSnap.exists();
+  } catch (_) {
+    try {
+      const cachedAdminSnap = await getDoc(doc(db, 'admins', user.uid));
+      viaAdminsCollection = cachedAdminSnap.exists();
+    } catch (_) {}
+  }
+
+  const viaAllowlist = isAdminEmail(user.email);
+  return {
+    authorized: Boolean(viaCustomClaim || viaAdminsCollection || viaAllowlist),
+    viaCustomClaim,
+    viaAdminsCollection,
+    viaAllowlist,
+    authTimeSeconds
+  };
+}
+
+export async function reauthenticateAdminUser(password = '') {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Sign in with an administrator account first.');
+  }
+  if (!user.emailVerified) {
+    throw new Error('Verify your account email address before accessing administrator tools.');
+  }
+
+  const providers = Array.isArray(user.providerData) ? user.providerData.map((p) => p.providerId) : [];
+  const hasPasswordProvider = providers.includes('password');
+  const trimmedPassword = String(password || '');
+
+  if (trimmedPassword) {
+    if (!hasPasswordProvider || !user.email) {
+      throw new Error('This account uses Google Sign-In. Continue with Google verification instead.');
+    }
+    const cred = EmailAuthProvider.credential(user.email, trimmedPassword);
+    await reauthenticateWithCredential(user, cred);
+  } else {
+    const reauthProvider = new GoogleAuthProvider();
+    reauthProvider.setCustomParameters({
+      prompt: 'select_account',
+      ...(user.email ? { login_hint: user.email } : {})
+    });
+    await reauthenticateWithPopup(user, reauthProvider);
+  }
+
+  const verification = await verifyAdminServerAuthorization(auth.currentUser);
+  if (!verification.authorized) {
+    throw new Error('Access restricted to authorized Gharana administrators.');
+  }
+  return verification;
+}
+
 export function isEmbeddedAndroidWebView() {
   if (typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent || '';
@@ -147,15 +255,8 @@ export function handleFirestoreError(error, operationType, path) {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
       userId: auth.currentUser?.uid ?? null,
-      email: auth.currentUser?.email ?? null,
       emailVerified: auth.currentUser?.emailVerified ?? null,
-      isAnonymous: auth.currentUser?.isAnonymous ?? null,
-      tenantId: auth.currentUser?.tenantId ?? null,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email
-        })) || []
+      isAnonymous: auth.currentUser?.isAnonymous ?? null
     },
     operationType,
     path

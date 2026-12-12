@@ -3,21 +3,85 @@
  * Keeps property photos, avatars, and verification documents safely within Firestore document limits.
  */
 
+const MAX_UPLOAD_IMAGE_BYTES = 15 * 1024 * 1024;
+const ALLOWED_RASTER_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/bmp',
+  'image/heic',
+  'image/heif',
+  'image/avif'
+]);
+
+export function sanitizeMediaUrl(url, fallback = '') {
+  if (typeof url !== 'string') return fallback;
+  const trimmed = url.trim();
+  if (!trimmed) return fallback;
+
+  // Reject control chars or unsafe HTML/script schemes immediately
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) return fallback;
+
+  // Allow safe bundled raster assets without path traversal
+  if (/^(?:\.\/|\/)src\/assets\/[a-zA-Z0-9_.\-/]+\.(?:jpe?g|png|webp|gif)$/i.test(trimmed)) {
+    if (trimmed.includes('..')) return fallback;
+    return trimmed;
+  }
+
+  // Allow safe base64 raster data URLs only (explicitly block image/svg+xml, text/html, etc.)
+  if (/^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+
+  // Allow strictly HTTPS external URLs (or localhost HTTP during local dev)
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return parsed.href;
+    }
+  } catch (_) {
+    return fallback;
+  }
+
+  return fallback;
+}
+
 function isLikelyImageFile(file) {
   if (!file) return false;
-  const type = String(file.type || '').toLowerCase();
-  if (type.startsWith('image/')) return true;
-  if (!type || type === 'application/octet-stream') {
-    const name = String(file.name || '').toLowerCase();
-    return !name || /\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(name);
+  if (typeof file.size === 'number' && file.size > MAX_UPLOAD_IMAGE_BYTES) {
+    return false;
   }
-  return false;
+  const type = String(file.type || '').toLowerCase();
+  if (type === 'image/svg+xml') return false;
+  if (type) {
+    if (ALLOWED_RASTER_MIME_TYPES.has(type)) return true;
+    if (type !== 'application/octet-stream') return false;
+  }
+  const name = String(file.name || '').toLowerCase();
+  if (name.endsWith('.svg')) return false;
+  return !name || /\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(name);
 }
 
 function readFileAsImageElement(file) {
   return new Promise((resolve, reject) => {
-    if (!isLikelyImageFile(file)) {
+    if (!file) {
       reject(new Error('Please select a valid image file (JPG, PNG, or WebP).'));
+      return;
+    }
+    if (typeof file.size === 'number' && file.size > MAX_UPLOAD_IMAGE_BYTES) {
+      reject(new Error('Image file is too large (max 15 MB). Please choose a smaller photo.'));
+      return;
+    }
+    if (!isLikelyImageFile(file)) {
+      reject(new Error('Unsupported file format. Please select a JPG, PNG, or WebP image.'));
       return;
     }
 
@@ -105,11 +169,16 @@ export function compressImageToBase64(file, options = {}) {
 
 export function loadImageElement(source) {
   if (typeof source === 'string') {
+    const trimmed = source.trim();
+    const safeUrl = trimmed.startsWith('blob:') ? trimmed : sanitizeMediaUrl(trimmed, '');
+    if (!safeUrl) {
+      return Promise.reject(new Error('Blocked unsafe image URL.'));
+    }
     return new Promise((resolve, reject) => {
       const img = new Image();
       img.onerror = () => reject(new Error('Failed to decode the selected image.'));
       img.onload = () => resolve(img);
-      img.src = source;
+      img.src = safeUrl;
     });
   }
   return readFileAsImageElement(source);

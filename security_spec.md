@@ -11,6 +11,8 @@
 8. **Admin Sale Verification & Direct Messaging Integrity**: Only verified admins (`isAdmin()`) can set `saleVerified: true` on `/properties/{propertyId}`, set `adminVerificationStatus` to `'verified'` or `'rejected'` on `/properties/{propertyId}/soldRecords/closing`, list `/users` for analytics, or create `/adminMessages/{msgId}` documents. Users can read and mark `isRead: true` only on their own `/adminMessages/{msgId}` records.
 9. **Verified-Only Buy & Sell Gate**: Only accounts whose `/users/{uid}.verificationStatus` is `'verified'` (`isDocumentVerifiedUser()`) may create or update `/properties/{propertyId}` (selling), create or update `/requests/{requestId}` (buy/visit inquiries), or submit buyer/seller closing documents under `/properties/{propertyId}/soldRecords/closing`.
 10. **Rental Agreement Duration & Lease Lifecycle**: When booking or closing a `Rent` or `PG` property, `agreementStartDate`, `agreementEndDate`, and bounded `agreementMonths` (`0..120`) are validated on both `/properties/{propertyId}` and `/properties/{propertyId}/soldRecords/closing`. Only the verified property owner of a `Rent`/`PG` listing can renew agreement dates on an active lease or atomically end a lease back to `Available` alongside deleting `/soldRecords/closing`.
+11. **Media Format & Full Array Validation**: Every element of `amenities[0..7]` and `photos[0..4]` is validated in rules. Base64 image fields and private KYC/closing documents require raster data URLs (`jpeg`, `jpg`, `png`, `webp`, `gif`), safe local asset paths, or `https://` URLs (`image/svg+xml`, `data:text/html`, and `javascript:` URIs are rejected).
+12. **Existence Oracle, Sold Immutability & Admin Auth**: `/properties/{propertyId}/soldRecords/closing` forbids `get` reads by non-participants even when missing, owner updates are locked once a property is `Sold` (and admin-verified `Sale` closings cannot be altered by non-admins), admin notification types (`verification_update`, `admin_message`) require `isAdmin()`, and admin privileges validate `email_verified`, custom claims (`admin == true`), `/admins/{uid}`, or allowlisted verified emails.
 
 ## 2. Adversarial "Dirty Dozen" Payloads (Expected: PERMISSION_DENIED)
 1. Unauthenticated create on `/properties/prop1`.
@@ -35,3 +37,6 @@
 20. Non-admin creating `/adminMessages/{msgId}` or reading another user's `/adminMessages/{otherMsgId}`.
 21. Unverified user (`verificationStatus != "verified"`) creating a listing on `/properties/{id}`, submitting a buy/visit request on `/requests/{id}`, or writing buyer/seller closing documents on `/properties/{propertyId}/soldRecords/closing`.
 22. Seller resetting a `Sale` property back to `Available` without deleting `soldRecords/closing`, or setting `agreementMonths: 999` out of bounds.
+23. Uploading `data:image/svg+xml` or `javascript:` payloads in `photos[1..4]`, `avatarBase64`, or `docImageBase64`.
+24. Non-participant probing `/properties/{id}/soldRecords/closing` existence, owner editing a `Sold` property, or user self-forging `type: "verification_update"` in `/notifications`.
+

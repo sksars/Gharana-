@@ -192,6 +192,7 @@ export default defineConfig(() => {
       },
     },
     build: {
+      sourcemap: false,
       target: ['es2018', 'chrome70', 'safari12', 'firefox68'],
       cssTarget: ['chrome70', 'safari12', 'firefox68'],
     },
