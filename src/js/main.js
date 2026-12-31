@@ -51,6 +51,17 @@ import {
 import {
   getPropertyShareUrl
 } from './receiptUtils.js';
+import {
+  LISTING_FEE_AMOUNT,
+  LISTING_FEE_CURRENCY,
+  buildUpiIntentUrl,
+  generateListingTxnRef,
+  generateUpiQrDataUrl,
+  getMerchantUpiConfig,
+  isValidTransactionRef,
+  isValidUtr,
+  normalizeUtrInput
+} from './upiPayment.js';
 
 const MAX_PROPERTY_PHOTOS = 5;
 const EXPLORE_PAGE_STEP = 6;
@@ -114,6 +125,13 @@ const state = {
   initialNotificationsLoaded: false,
   knownNotificationIds: new Set(),
   savedMap: new Map(),
+  listingPaymentsMap: new Map(),
+  listingPayment: {
+    txnRef: '',
+    utr: '',
+    qrDataUrl: '',
+    qrForRef: ''
+  },
   activeView: 'explore',
   editorReturnView: 'my-listings',
   detailReturnView: 'explore',
@@ -224,7 +242,8 @@ const state = {
     saved: null,
     myListings: null,
     notifications: null,
-    propertyComments: null
+    propertyComments: null,
+    listingPayments: null
   }
 };
 
@@ -1758,6 +1777,21 @@ function renderMyListingsView() {
                 const isClosed = isSold || item.status === 'Booked';
                 const statusLabel = isSold ? 'Sold' : item.status === 'Booked' ? 'Owner Closed' : 'Active Listing';
                 const statusColor = isSold ? 'var(--status-danger)' : isClosed ? 'var(--text-muted)' : 'var(--status-verified)';
+                const feeRecord = state.listingPaymentsMap.get(item.id);
+                const feeStatusLabel =
+                  feeRecord?.status === 'verified'
+                    ? '₹9 Fee Verified'
+                    : feeRecord?.status === 'rejected'
+                      ? '₹9 Fee Issue'
+                      : feeRecord
+                        ? '₹9 Fee Pending'
+                        : '';
+                const feeStatusColor =
+                  feeRecord?.status === 'verified'
+                    ? 'var(--status-verified)'
+                    : feeRecord?.status === 'rejected'
+                      ? 'var(--status-danger)'
+                      : 'var(--status-pending)';
 
                 return `
                   <article class="property-card rounded-2xl p-4 flex flex-col justify-between gap-3.5 h-full">
@@ -1786,6 +1820,16 @@ function renderMyListingsView() {
                         </span>
                         <span class="text-muted-theme font-medium tabular-nums">${Number(item.bedrooms)} BHK</span>
                       </div>
+                      ${
+                        feeRecord
+                          ? `
+                            <div class="flex items-center justify-between gap-2 text-[11px]">
+                              <span class="font-semibold" style="color: ${feeStatusColor};">${escapeHtml(feeStatusLabel)}</span>
+                              <span class="text-muted-theme font-mono tabular-nums truncate">UTR: ${escapeHtml(String(feeRecord.utr || ''))}</span>
+                            </div>
+                          `
+                          : ''
+                      }
 
                       <div class="flex items-center gap-2 flex-wrap">
                         <button type="button" data-action="open-detail" data-id="${escapeHtml(item.id)}" class="btn-accent px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
@@ -4391,7 +4435,134 @@ function renderEditorStepUI() {
 
   if (step === 4) {
     renderEditorReviewSummary();
+    renderEditorUpiPaymentPanel();
   }
+}
+
+function updateUpiUtrValidationUI() {
+  const input = document.getElementById('upi-utr-input');
+  const hint = document.getElementById('upi-utr-hint');
+  const submitBtn = document.getElementById('submit-property-btn');
+  const editId = (document.getElementById('prop-edit-id')?.value || '').trim();
+  if (editId) return;
+
+  const merchant = getMerchantUpiConfig();
+  const utrVal = normalizeUtrInput(input?.value || state.listingPayment.utr || '');
+  state.listingPayment.utr = utrVal;
+  if (input && input.value !== utrVal) {
+    input.value = utrVal;
+  }
+
+  const validUtr = isValidUtr(utrVal);
+  if (hint) {
+    if (!merchant.configured) {
+      hint.innerHTML = 'Configure <code class="font-mono text-primary-theme">VITE_UPI_ID</code> first to enable ₹9 UPI payments.';
+      hint.style.color = 'var(--text-muted)';
+    } else if (utrVal.length === 0) {
+      hint.innerHTML = 'After paying ₹9 in your UPI app, copy the 12-digit UTR / Ref No. from the payment receipt. Status starts as <strong>Pending Verification</strong>.';
+      hint.style.color = 'var(--text-muted)';
+    } else if (!validUtr) {
+      hint.textContent = `Enter all 12 digits (${utrVal.length}/12 entered).`;
+      hint.style.color = 'var(--status-pending)';
+    } else {
+      hint.textContent = '12-digit UTR format valid. Ready to submit for verification and publish.';
+      hint.style.color = 'var(--status-verified)';
+    }
+  }
+
+  if (submitBtn) {
+    submitBtn.disabled = !merchant.configured;
+  }
+}
+
+async function renderEditorUpiPaymentPanel() {
+  const card = document.getElementById('editor-upi-payment-card');
+  const editId = (document.getElementById('prop-edit-id')?.value || '').trim();
+  const submitBtn = document.getElementById('submit-property-btn');
+  if (!card) return;
+
+  // Editing an existing listing is free
+  if (editId) {
+    card.classList.add('hidden');
+    if (submitBtn) {
+      submitBtn.textContent = 'Save Property Changes';
+      submitBtn.disabled = false;
+    }
+    return;
+  }
+
+  card.classList.remove('hidden');
+  if (submitBtn) {
+    submitBtn.textContent = `Pay ₹${LISTING_FEE_AMOUNT} & Publish`;
+  }
+
+  if (!isValidTransactionRef(state.listingPayment.txnRef)) {
+    state.listingPayment.txnRef = generateListingTxnRef();
+  }
+  const activeRef = state.listingPayment.txnRef;
+  const refEl = document.getElementById('upi-txn-ref');
+  if (refEl) refEl.textContent = activeRef;
+
+  const merchant = getMerchantUpiConfig();
+  const notConfiguredBanner = document.getElementById('upi-not-configured-banner');
+  const paymentBody = document.getElementById('upi-payment-body');
+  const payeeEl = document.getElementById('upi-payee-name');
+  const upiIdEl = document.getElementById('upi-merchant-id');
+  const qrImg = document.getElementById('upi-qr-img');
+  const qrPlaceholder = document.getElementById('upi-qr-placeholder');
+  const payAny = document.getElementById('upi-pay-any-link');
+  const payGpay = document.getElementById('upi-pay-gpay-link');
+  const payPhonePe = document.getElementById('upi-pay-phonepe-link');
+  const payPaytm = document.getElementById('upi-pay-paytm-link');
+
+  if (!merchant.configured) {
+    notConfiguredBanner?.classList.remove('hidden');
+    paymentBody?.classList.add('hidden');
+    updateUpiUtrValidationUI();
+    return;
+  }
+
+  notConfiguredBanner?.classList.add('hidden');
+  paymentBody?.classList.remove('hidden');
+  if (payeeEl) payeeEl.textContent = merchant.payeeName;
+  if (upiIdEl) upiIdEl.textContent = merchant.upiId;
+
+  const titleVal = (document.getElementById('prop-title')?.value || '').trim().slice(0, 26);
+  const note = titleVal ? `Gharana Listing: ${titleVal}` : 'Gharana Property Listing Fee';
+  const baseUrl = buildUpiIntentUrl({ upiId: merchant.upiId, payeeName: merchant.payeeName, txnRef: activeRef, note, app: 'any' });
+  const gpayUrl = buildUpiIntentUrl({ upiId: merchant.upiId, payeeName: merchant.payeeName, txnRef: activeRef, note, app: 'gpay' });
+  const phonePeUrl = buildUpiIntentUrl({ upiId: merchant.upiId, payeeName: merchant.payeeName, txnRef: activeRef, note, app: 'phonepe' });
+  const paytmUrl = buildUpiIntentUrl({ upiId: merchant.upiId, payeeName: merchant.payeeName, txnRef: activeRef, note, app: 'paytm' });
+
+  if (payAny && baseUrl) payAny.setAttribute('href', baseUrl);
+  if (payGpay && gpayUrl) payGpay.setAttribute('href', gpayUrl);
+  if (payPhonePe && phonePeUrl) payPhonePe.setAttribute('href', phonePeUrl);
+  if (payPaytm && paytmUrl) payPaytm.setAttribute('href', paytmUrl);
+
+  if (qrImg && qrPlaceholder && baseUrl) {
+    if (state.listingPayment.qrForRef === activeRef && state.listingPayment.qrDataUrl) {
+      qrImg.src = state.listingPayment.qrDataUrl;
+      qrImg.classList.remove('hidden');
+      qrPlaceholder.classList.add('hidden');
+    } else {
+      qrImg.classList.add('hidden');
+      qrPlaceholder.textContent = 'Preparing QR...';
+      qrPlaceholder.classList.remove('hidden');
+      try {
+        const dataUrl = await generateUpiQrDataUrl(baseUrl);
+        if (state.listingPayment.txnRef !== activeRef || !dataUrl) return;
+        state.listingPayment.qrForRef = activeRef;
+        state.listingPayment.qrDataUrl = dataUrl;
+        qrImg.src = dataUrl;
+        qrImg.classList.remove('hidden');
+        qrPlaceholder.classList.add('hidden');
+      } catch (_) {
+        qrPlaceholder.textContent = 'Use UPI button or copy UPI ID';
+      }
+    }
+  }
+
+  updateUpiUtrValidationUI();
 }
 
 function setEditorStep(nextStep, pushHistory = true) {
@@ -4423,6 +4594,14 @@ function openPropertyEditorPage(existingListing = null, returnView = 'my-listing
 
   form.reset();
   state.formPhotos = [];
+  state.listingPayment = {
+    txnRef: existingListing ? '' : generateListingTxnRef(),
+    utr: '',
+    qrDataUrl: '',
+    qrForRef: ''
+  };
+  const utrInputEl = document.getElementById('upi-utr-input');
+  if (utrInputEl) utrInputEl.value = '';
 
   if (backBtn) {
     const labelMap = {
@@ -4472,7 +4651,7 @@ function openPropertyEditorPage(existingListing = null, returnView = 'my-listing
     state.formPhotos = [...(existingListing.photos || [])].slice(0, MAX_PROPERTY_PHOTOS);
   } else {
     titleEl.textContent = 'Post a Property';
-    submitBtn.textContent = 'Publish Property';
+    submitBtn.textContent = `Pay ₹${LISTING_FEE_AMOUNT} & Publish`;
     editIdEl.value = '';
     if (contactPhoneEl) contactPhoneEl.value = state.profile?.phone || '';
     if (contactWhatsappEl) contactWhatsappEl.value = '';
@@ -4534,6 +4713,29 @@ async function handlePropertyFormSubmit(e) {
 
   const ownerName = (state.profile?.displayName || state.user.displayName || 'Gharana Owner').slice(0, 80);
   const submitBtn = document.getElementById('submit-property-btn');
+
+  // Require ₹9 UPI payment UTR for new listings
+  const merchantUpi = getMerchantUpiConfig();
+  const utrValue = normalizeUtrInput(document.getElementById('upi-utr-input')?.value || state.listingPayment.utr || '');
+  const txnRef = isValidTransactionRef(state.listingPayment.txnRef)
+    ? state.listingPayment.txnRef
+    : generateListingTxnRef();
+  if (!editId) {
+    if (state.editorStep !== 4) {
+      setEditorStep(4);
+      return;
+    }
+    if (!merchantUpi.configured) {
+      showToast('Set VITE_UPI_ID in environment settings to accept ₹9 UPI listing payments.', 'error');
+      return;
+    }
+    if (!isValidUtr(utrValue)) {
+      showToast('Pay ₹9 via UPI and enter the 12-digit UTR / Ref No. to publish.', 'error');
+      document.getElementById('upi-utr-input')?.focus();
+      return;
+    }
+  }
+
   if (submitBtn) submitBtn.disabled = true;
 
   try {
@@ -4563,8 +4765,10 @@ async function handlePropertyFormSubmit(e) {
       });
       showToast('Property listing updated in real time.');
     } else {
+      const batch = writeBatch(db);
       const newRef = doc(collection(db, 'properties'));
-      await setDoc(newRef, {
+      const paymentRef = doc(db, 'users', state.user.uid, 'listingPayments', newRef.id);
+      batch.set(newRef, {
         ownerId: state.user.uid,
         ownerName,
         ownerVerified: false,
@@ -4588,7 +4792,23 @@ async function handlePropertyFormSubmit(e) {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
-      showToast('Property listing published live!');
+      batch.set(paymentRef, {
+        userId: state.user.uid,
+        propertyId: newRef.id,
+        propertyTitle: title.slice(0, 120),
+        amount: LISTING_FEE_AMOUNT,
+        currency: LISTING_FEE_CURRENCY,
+        method: 'upi_intent',
+        merchantUpiId: merchantUpi.upiId,
+        transactionRef: txnRef,
+        utr: utrValue,
+        status: 'pending_verification',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+      await batch.commit();
+      state.listingPayment = { txnRef: '', utr: '', qrDataUrl: '', qrForRef: '' };
+      showToast(`Property published! ₹${LISTING_FEE_AMOUNT} UPI payment submitted (pending verification).`);
     }
 
     switchView(state.editorReturnView || 'my-listings');
@@ -5342,7 +5562,7 @@ async function handleSignOutClick() {
 }
 
 function detachUserListeners() {
-  ['profile', 'saved', 'myListings', 'notifications'].forEach((key) => {
+  ['profile', 'saved', 'myListings', 'notifications', 'listingPayments'].forEach((key) => {
     if (typeof state.unsubs[key] === 'function') {
       state.unsubs[key]();
       state.unsubs[key] = null;
@@ -5358,6 +5578,8 @@ function detachUserListeners() {
   state.initialNotificationsLoaded = false;
   state.knownNotificationIds.clear();
   state.savedMap.clear();
+  state.listingPaymentsMap.clear();
+  state.listingPayment = { txnRef: '', utr: '', qrDataUrl: '', qrForRef: '' };
   state.savedLoaded = false;
   state.myListingsLoaded = false;
   state.savedQueryLimit = DB_QUERY_STEP;
@@ -5475,6 +5697,27 @@ function attachMyListingsListener(uid) {
   );
 }
 
+function attachListingPaymentsListener(uid) {
+  if (state.unsubs.listingPayments) state.unsubs.listingPayments();
+  state.unsubs.listingPayments = onSnapshot(
+    query(collection(db, 'users', uid, 'listingPayments'), limit(100)),
+    (snap) => {
+      state.listingPaymentsMap.clear();
+      snap.forEach((d) => state.listingPaymentsMap.set(d.id, d.data()));
+      if (state.activeView === 'my-listings') {
+        renderMyListingsView();
+      }
+    },
+    (err) => {
+      if (err?.code === 'permission-denied') {
+        console.warn('Listing payment receipts require updated firestore.rules deployed to gharana-s.');
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, `users/${uid}/listingPayments`);
+    }
+  );
+}
+
 function attachUserListeners(user) {
   detachUserListeners();
   const uid = user.uid;
@@ -5528,6 +5771,7 @@ function attachUserListeners(user) {
 
   attachSavedListener(uid);
   attachMyListingsListener(uid);
+  attachListingPaymentsListener(uid);
 
   state.unsubs.notifications = onSnapshot(
     query(collection(db, 'notifications'), where('userId', '==', uid), limit(35)),
@@ -5677,6 +5921,22 @@ function wireEvents() {
       const targetStep = Number(tab.getAttribute('data-editor-step-tab')) || 1;
       setEditorStep(targetStep, true);
     });
+  });
+  document.getElementById('upi-utr-input')?.addEventListener('input', () => {
+    updateUpiUtrValidationUI();
+  });
+  document.getElementById('upi-copy-id-btn')?.addEventListener('click', async () => {
+    const merchant = getMerchantUpiConfig();
+    if (!merchant.configured) {
+      showToast('Merchant UPI ID is not configured yet.', 'error');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(merchant.upiId);
+      showToast('UPI ID copied!');
+    } catch (_) {
+      showToast(`UPI ID: ${merchant.upiId}`);
+    }
   });
 
   // Settings Page Controls

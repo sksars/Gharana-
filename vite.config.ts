@@ -249,7 +249,7 @@ export default defineConfig(() => {
             '**/listing_garden_villa_*.jpg',
             '**/listing_studio_loft_*.jpg',
           ],
-          maximumFileSizeToCacheInBytes: 2 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

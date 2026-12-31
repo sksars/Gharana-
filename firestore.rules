@@ -182,6 +182,34 @@ service cloud.firestore {
         data.savedAt is timestamp;
     }
 
+    // Validation Blueprint: ListingPayment (Private owner-only ₹9 UPI receipt)
+    function isValidListingPayment(data, userId, propertyId) {
+      return data.keys().hasAll([
+          'userId', 'propertyId', 'propertyTitle', 'amount', 'currency',
+          'method', 'merchantUpiId', 'transactionRef', 'utr', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'propertyId', 'propertyTitle', 'amount', 'currency',
+          'method', 'merchantUpiId', 'transactionRef', 'utr', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.userId is string && data.userId == userId && isValidId(data.userId) &&
+        data.propertyId is string && data.propertyId == propertyId && isValidId(data.propertyId) &&
+        data.propertyTitle is string && data.propertyTitle.size() >= 3 && data.propertyTitle.size() <= 120 &&
+        (data.amount is int || data.amount is float) && data.amount == 9 &&
+        data.currency == 'INR' &&
+        data.method == 'upi_intent' &&
+        data.merchantUpiId is string && data.merchantUpiId.size() >= 5 && data.merchantUpiId.size() <= 128 &&
+        data.merchantUpiId.matches('^[a-zA-Z0-9._\\-]{2,256}@[a-zA-Z][a-zA-Z0-9]{1,63}$') &&
+        data.transactionRef is string && data.transactionRef.size() >= 10 && data.transactionRef.size() <= 24 &&
+        data.transactionRef.matches('^GHR-[A-Z0-9]{6,20}$') &&
+        data.utr is string && data.utr.size() == 12 && data.utr.matches('^[0-9]{12}$') &&
+        data.status in ['pending_verification', 'verified', 'rejected'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // Removed blueprints (requests, soldRecords, verificationRequests, adminMessages) are denied below.
 
     // Validation Blueprint: PropertyComment
@@ -278,6 +306,26 @@ service cloud.firestore {
           isValidId(userId) &&
           isValidId(propertyId) &&
           isOwner(userId);
+      }
+
+      // Private ₹9 UPI Intent Listing Payment Receipts (owner-only, immutable)
+      match /listingPayments/{propertyId} {
+        allow get: if isValidId(userId) && isValidId(propertyId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+
+        allow create: if isSignedIn() &&
+          isValidId(userId) &&
+          isValidId(propertyId) &&
+          isOwner(userId) &&
+          isValidListingPayment(incoming(), userId, propertyId) &&
+          incoming().status == 'pending_verification' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/properties/$(propertyId)) &&
+          getAfter(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid;
+
+        allow update: if false;
+        allow delete: if false;
       }
     }
 

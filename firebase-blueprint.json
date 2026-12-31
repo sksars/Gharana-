@@ -808,6 +808,85 @@
         "isRead",
         "createdAt"
       ]
+    },
+    "ListingPayment": {
+      "title": "Property Listing Fee Payment",
+      "description": "Private owner-only ₹9 UPI Intent payment receipt submitted when publishing a new property listing.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "propertyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "propertyTitle": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "amount": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["INR"]
+        },
+        "method": {
+          "type": "string",
+          "enum": ["upi_intent"]
+        },
+        "merchantUpiId": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9._\\-]{2,256}@[a-zA-Z][a-zA-Z0-9]{1,63}$"
+        },
+        "transactionRef": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 24,
+          "pattern": "^GHR-[A-Z0-9]{6,20}$"
+        },
+        "utr": {
+          "type": "string",
+          "minLength": 12,
+          "maxLength": 12,
+          "pattern": "^[0-9]{12}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending_verification", "verified", "rejected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "propertyId",
+        "propertyTitle",
+        "amount",
+        "currency",
+        "method",
+        "merchantUpiId",
+        "transactionRef",
+        "utr",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -838,6 +917,10 @@
     "/users/{userId}/saved/{propertyId}": {
       "schema": { "$ref": "#/entities/SavedProperty" },
       "description": "Saved property bookmarks scoped to each authenticated user."
+    },
+    "/users/{userId}/listingPayments/{propertyId}": {
+      "schema": { "$ref": "#/entities/ListingPayment" },
+      "description": "Private owner-only ₹9 UPI Intent listing fee receipts scoped to the paying user."
     },
     "/requests/{requestId}": {
       "schema": { "$ref": "#/entities/PropertyRequest" },

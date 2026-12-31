@@ -802,12 +802,100 @@
                 <!-- Populated dynamically before displaying page 4 -->
               </div>
 
+              <!-- ₹9 UPI Intent Listing Fee (New Listings Only) -->
+              <div id="editor-upi-payment-card" class="rounded-2xl border border-hairline bg-[var(--bg-elevated)] p-5 sm:p-6 space-y-5">
+                <div class="flex items-start justify-between gap-3 pb-3.5 border-b border-hairline">
+                  <div>
+                    <p class="text-xs font-semibold accent-text">One-Time Listing Fee</p>
+                    <h4 class="font-display text-xl font-semibold text-primary-theme mt-0.5">Pay via UPI Intent</h4>
+                    <p class="text-xs text-muted-theme mt-0.5">Open GPay, PhonePe, Paytm, or scan the QR code to pay ₹9.</p>
+                  </div>
+                  <div class="text-right shrink-0">
+                    <span class="font-display text-2xl sm:text-3xl font-bold accent-text tabular-nums leading-none">₹9</span>
+                    <p class="text-[11px] text-muted-theme mt-1 tabular-nums">Ref: <span id="upi-txn-ref" class="font-mono text-primary-theme">—</span></p>
+                  </div>
+                </div>
+
+                <!-- Shown when VITE_UPI_ID is not configured -->
+                <div id="upi-not-configured-banner" class="hidden rounded-xl border border-hairline surface-subtle p-4 text-xs text-secondary-theme space-y-1.5">
+                  <p class="font-semibold text-primary-theme">Merchant UPI ID not configured yet</p>
+                  <p>
+                    Set <code class="font-mono text-primary-theme">VITE_UPI_ID</code> (for example <code class="font-mono text-primary-theme">yourname@okaxis</code>) and optional <code class="font-mono text-primary-theme">VITE_UPI_PAYEE_NAME</code> in your environment settings, then rebuild to activate live ₹9 UPI payments.
+                  </p>
+                </div>
+
+                <div id="upi-payment-body" class="grid grid-cols-1 md:grid-cols-[190px_1fr] gap-5 items-start">
+                  <!-- Offline Generated QR Code -->
+                  <div class="rounded-2xl border border-hairline bg-white p-3 text-center space-y-2 mx-auto md:mx-0 w-full max-w-[190px]">
+                    <div class="aspect-square w-full rounded-xl overflow-hidden bg-white flex items-center justify-center">
+                      <img id="upi-qr-img" src="" alt="Scan to pay ₹9 via UPI" class="w-full h-full object-contain hidden" />
+                      <span id="upi-qr-placeholder" class="text-[11px] text-neutral-500 px-2">Preparing QR...</span>
+                    </div>
+                    <p class="text-[11px] font-semibold text-neutral-700">Scan with any UPI app</p>
+                  </div>
+
+                  <!-- UPI Intent Buttons & Details -->
+                  <div class="space-y-4 min-w-0">
+                    <div class="surface-subtle rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+                      <div class="min-w-0">
+                        <p class="text-[11px] font-medium text-muted-theme">Payee &amp; UPI ID</p>
+                        <p id="upi-payee-name" class="text-sm font-semibold text-primary-theme truncate">Gharana</p>
+                        <p id="upi-merchant-id" class="text-xs font-mono text-secondary-theme truncate">—</p>
+                      </div>
+                      <button type="button" id="upi-copy-id-btn" class="btn-outline px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer min-h-[40px] shrink-0">
+                        Copy UPI ID
+                      </button>
+                    </div>
+
+                    <div class="space-y-2">
+                      <a
+                        id="upi-pay-any-link"
+                        href="#"
+                        class="btn-accent w-full px-5 py-3 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 text-center min-h-[46px]"
+                      >
+                        Pay ₹9 via UPI App
+                      </a>
+
+                      <div class="grid grid-cols-3 gap-2">
+                        <a id="upi-pay-gpay-link" href="#" class="btn-outline px-2.5 py-2.5 rounded-xl text-xs font-semibold text-center min-h-[42px] inline-flex items-center justify-center">
+                          Google Pay
+                        </a>
+                        <a id="upi-pay-phonepe-link" href="#" class="btn-outline px-2.5 py-2.5 rounded-xl text-xs font-semibold text-center min-h-[42px] inline-flex items-center justify-center">
+                          PhonePe
+                        </a>
+                        <a id="upi-pay-paytm-link" href="#" class="btn-outline px-2.5 py-2.5 rounded-xl text-xs font-semibold text-center min-h-[42px] inline-flex items-center justify-center">
+                          Paytm
+                        </a>
+                      </div>
+                    </div>
+
+                    <div class="pt-3 border-t border-hairline space-y-2">
+                      <label for="upi-utr-input" class="block text-xs font-semibold text-secondary-theme">
+                        Enter 12-digit UTR / UPI Reference Number
+                      </label>
+                      <input
+                        id="upi-utr-input"
+                        type="text"
+                        inputmode="numeric"
+                        maxlength="12"
+                        autocomplete="off"
+                        placeholder="e.g., 436512345678"
+                        class="input-field w-full rounded-xl px-4 py-2.5 text-sm font-mono tabular-nums tracking-wider"
+                      />
+                      <p id="upi-utr-hint" class="text-[11px] text-muted-theme">
+                        After paying ₹9 in your UPI app, copy the 12-digit UTR / Ref No. from the payment receipt. Status starts as <strong>Pending Verification</strong>.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div class="pt-4 border-t border-hairline flex items-center justify-between gap-3">
                 <button type="button" data-editor-prev="3" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer min-h-[44px]">
                   ← Previous
                 </button>
                 <button type="submit" id="submit-property-btn" class="btn-accent px-7 py-3 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
-                  Publish Property
+                  Pay ₹9 &amp; Publish
                 </button>
               </div>
             </div>
