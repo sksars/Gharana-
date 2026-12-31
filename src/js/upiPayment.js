@@ -56,15 +56,27 @@ export function isAndroidBrowser() {
   return /Android/i.test(navigator.userAgent || '');
 }
 
+export function isIOSBrowser() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints) > 1);
+}
+
 export function buildUpiQueryString({ upiId, payeeName, txnRef, note }) {
-  const params = new URLSearchParams();
-  params.set('pa', String(upiId || '').trim());
-  params.set('pn', String(payeeName || 'Gharana').trim().slice(0, 60));
-  params.set('am', LISTING_FEE_AMOUNT_FIXED);
-  params.set('cu', LISTING_FEE_CURRENCY);
-  params.set('tr', String(txnRef || '').trim().slice(0, 35));
-  params.set('tn', String(note || 'Gharana Property Listing Fee').trim().slice(0, 50));
-  return params.toString();
+  const entries = [
+    ['pa', String(upiId || '').trim()],
+    ['pn', String(payeeName || 'Gharana').trim().slice(0, 60)],
+    ['am', LISTING_FEE_AMOUNT_FIXED],
+    ['cu', LISTING_FEE_CURRENCY],
+    ['tr', String(txnRef || '').trim().slice(0, 35)],
+    ['tn', String(note || 'Gharana Property Listing Fee').trim().slice(0, 50)]
+  ];
+  if (typeof URLSearchParams === 'function') {
+    const params = new URLSearchParams();
+    entries.forEach(([k, v]) => params.set(k, v));
+    return params.toString();
+  }
+  return entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
 }
 
 export function buildUpiIntentUrl({ upiId, payeeName, txnRef, note, app = 'any' }) {
@@ -72,7 +84,20 @@ export function buildUpiIntentUrl({ upiId, payeeName, txnRef, note, app = 'any' 
   const query = buildUpiQueryString({ upiId, payeeName, txnRef, note });
   const baseUrl = `upi://pay?${query}`;
 
-  if (!isAndroidBrowser() || app === 'any') {
+  if (app === 'any') {
+    return baseUrl;
+  }
+
+  if (isIOSBrowser()) {
+    const iosSchemeMap = {
+      gpay: `tez://upi/pay?${query}`,
+      phonepe: `phonepe://pay?${query}`,
+      paytm: `paytmmp://pay?${query}`
+    };
+    return iosSchemeMap[app] || baseUrl;
+  }
+
+  if (!isAndroidBrowser()) {
     return baseUrl;
   }
 
@@ -83,19 +108,41 @@ export function buildUpiIntentUrl({ upiId, payeeName, txnRef, note, app = 'any' 
   };
   const pkg = packageMap[app];
   if (!pkg) return baseUrl;
-  return `intent://pay?${query}#Intent;scheme=upi;package=${pkg};end`;
+
+  let fallbackParam = '';
+  try {
+    if (typeof window !== 'undefined' && window.location && /^https?:\/\//i.test(window.location.href)) {
+      fallbackParam = `S.browser_fallback_url=${encodeURIComponent(window.location.href)};`;
+    }
+  } catch (_) {}
+  return `intent://pay?${query}#Intent;scheme=upi;package=${pkg};${fallbackParam}end`;
 }
 
 export async function generateUpiQrDataUrl(upiUrl) {
   const safeUrl = String(upiUrl || '').trim();
   if (!safeUrl.startsWith('upi://pay?')) return '';
-  return QRCode.toDataURL(safeUrl, {
-    width: 240,
-    margin: 2,
-    errorCorrectionLevel: 'M',
-    color: {
-      dark: '#1c1917',
-      light: '#ffffff'
-    }
-  });
+  try {
+    return await QRCode.toDataURL(safeUrl, {
+      width: 240,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#1c1917',
+        light: '#ffffff'
+      }
+    });
+  } catch (_) {
+    // Fallback to offline SVG data URL for WebViews where HTML5 canvas export is restricted
+    const svg = await QRCode.toString(safeUrl, {
+      type: 'svg',
+      width: 240,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#1c1917',
+        light: '#ffffff'
+      }
+    });
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  }
 }

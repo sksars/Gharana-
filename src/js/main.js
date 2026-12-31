@@ -3,6 +3,8 @@ import {
   auth,
   db,
   isEmbeddedAndroidWebView,
+  isEmbeddedWebView,
+  getOpenInChromeIntentUrl,
   isOfflineFirestoreError,
   checkGoogleRedirectResult,
   OperationType,
@@ -108,7 +110,93 @@ function safeScrollToTop() {
   try {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (_) {
-    window.scrollTo(0, 0);
+    try {
+      window.scrollTo(0, 0);
+    } catch (__) {}
+  }
+}
+
+function safeScrollIntoView(el) {
+  if (!el || typeof el.scrollIntoView !== 'function') return;
+  try {
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (_) {
+    try {
+      el.scrollIntoView(true);
+    } catch (__) {}
+  }
+}
+
+function findClosest(target, selector) {
+  if (!target) return null;
+  let el = target.nodeType === 1 ? target : target.parentElement;
+  if (!el) return null;
+  if (typeof el.closest === 'function') {
+    return el.closest(selector);
+  }
+  const matchesFn = el.matches || el.webkitMatchesSelector || el.msMatchesSelector;
+  while (el && el.nodeType === 1) {
+    if (matchesFn && matchesFn.call(el, selector)) return el;
+    el = el.parentElement;
+  }
+  return null;
+}
+
+async function copyTextToClipboard(text) {
+  const value = String(text || '');
+  if (!value) return false;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function' && (typeof window === 'undefined' || window.isSecureContext !== false)) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch (_) {}
+  try {
+    if (typeof document === 'undefined' || !document.body) return false;
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.left = '-9999px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    if (typeof ta.setSelectionRange === 'function') {
+      ta.setSelectionRange(0, value.length);
+    }
+    const ok = Boolean(document.execCommand && document.execCommand('copy'));
+    if (ta.parentNode) ta.parentNode.removeChild(ta);
+    return ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+function syncAmenityOptionSelections() {
+  document.querySelectorAll('.amenity-checkbox').forEach((cb) => {
+    const label = findClosest(cb, '.amenity-option');
+    if (label) {
+      label.classList.toggle('is-selected', Boolean(cb.checked));
+    }
+  });
+}
+
+function syncAuthWebViewHelp(forceShow = false) {
+  const helpBox = document.getElementById('auth-webview-help');
+  const chromeBtn = document.getElementById('auth-open-chrome-btn');
+  if (!helpBox) return;
+  const shouldShow = forceShow || isEmbeddedWebView();
+  helpBox.classList.toggle('hidden', !shouldShow);
+  if (chromeBtn) {
+    const intentUrl = getOpenInChromeIntentUrl();
+    if (intentUrl && shouldShow) {
+      chromeBtn.setAttribute('href', intentUrl);
+      chromeBtn.classList.remove('hidden');
+    } else {
+      chromeBtn.classList.add('hidden');
+    }
   }
 }
 
@@ -853,14 +941,12 @@ async function sharePropertyListing(propertyItem) {
     }
   }
 
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(shareUrl);
-      showToast(`Property link copied: ${shareUrl}`);
-      return;
-    }
-  } catch (_) {}
-  showToast(`Share link: ${shareUrl}`);
+  const copied = await copyTextToClipboard(shareUrl);
+  if (copied) {
+    showToast(`Property link copied: ${shareUrl}`);
+  } else {
+    showToast(`Share link: ${shareUrl}`);
+  }
 }
 
 function handleDeepLinkPropertyFromUrl() {
@@ -3337,7 +3423,7 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
   });
   document.getElementById('detail-mobile-jump-btn')?.addEventListener('click', () => {
     const actionModule = document.getElementById('detail-action-module');
-    actionModule?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    safeScrollIntoView(actionModule);
   });
 
   
@@ -4538,6 +4624,10 @@ async function renderEditorUpiPaymentPanel() {
   if (payGpay && gpayUrl) payGpay.setAttribute('href', gpayUrl);
   if (payPhonePe && phonePeUrl) payPhonePe.setAttribute('href', phonePeUrl);
   if (payPaytm && paytmUrl) payPaytm.setAttribute('href', paytmUrl);
+  const webViewNote = document.getElementById('upi-webview-note');
+  if (webViewNote) {
+    webViewNote.classList.toggle('hidden', !isEmbeddedWebView());
+  }
 
   if (qrImg && qrPlaceholder && baseUrl) {
     if (state.listingPayment.qrForRef === activeRef && state.listingPayment.qrDataUrl) {
@@ -4661,6 +4751,7 @@ function openPropertyEditorPage(existingListing = null, returnView = 'my-listing
     });
   }
 
+  syncAmenityOptionSelections();
   renderFormPhotoPreviews();
   renderEditorStepUI();
   switchView('property-editor');
@@ -5377,11 +5468,14 @@ function getFriendlyAuthError(err) {
     return 'Google sign-in popup was closed before finishing.';
   }
   if (
+    code === 'auth/webview-blocked' ||
     code === 'auth/popup-blocked' ||
     code === 'auth/operation-not-supported-in-this-environment' ||
+    code === 'auth/web-storage-unsupported' ||
+    isEmbeddedWebView() ||
     isEmbeddedAndroidWebView()
   ) {
-    return 'This Android WebView or browser blocked Google popup login. Please use Email & Password above or open Gharana in Chrome.';
+    return 'This in-app WebView blocked Google Sign-In. Please use Email & Password above or open Gharana in Chrome/Safari.';
   }
   return err instanceof Error ? err.message : 'Authentication failed. Please try again.';
 }
@@ -5419,6 +5513,7 @@ function openAuthModal(mode = 'signin') {
   const form = document.getElementById('email-auth-form');
   form?.reset();
   setAuthModalMode(mode);
+  syncAuthWebViewHelp(false);
   modal?.classList.remove('hidden');
   openOverlayModalHistory('auth-modal');
 }
@@ -5458,12 +5553,23 @@ async function handleGoogleSignInAction() {
       }
       domainHelp?.classList.remove('hidden');
     }
+    if (
+      code === 'auth/webview-blocked' ||
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/web-storage-unsupported'
+    ) {
+      syncAuthWebViewHelp(true);
+    }
     showToast(msg, 'error');
     const handledCodes = new Set([
       'auth/unauthorized-domain',
+      'auth/webview-blocked',
       'auth/popup-closed-by-user',
       'auth/cancelled-popup-request',
-      'auth/popup-blocked'
+      'auth/popup-blocked',
+      'auth/operation-not-supported-in-this-environment',
+      'auth/web-storage-unsupported'
     ]);
     if (handledCodes.has(code)) {
       console.warn('Google sign-in notice:', code, msg);
@@ -5925,16 +6031,19 @@ function wireEvents() {
   document.getElementById('upi-utr-input')?.addEventListener('input', () => {
     updateUpiUtrValidationUI();
   });
+  document.querySelectorAll('.amenity-checkbox').forEach((cb) => {
+    cb.addEventListener('change', () => syncAmenityOptionSelections());
+  });
   document.getElementById('upi-copy-id-btn')?.addEventListener('click', async () => {
     const merchant = getMerchantUpiConfig();
     if (!merchant.configured) {
       showToast('Merchant UPI ID is not configured yet.', 'error');
       return;
     }
-    try {
-      await navigator.clipboard.writeText(merchant.upiId);
+    const copied = await copyTextToClipboard(merchant.upiId);
+    if (copied) {
       showToast('UPI ID copied!');
-    } catch (_) {
+    } else {
       showToast(`UPI ID: ${merchant.upiId}`);
     }
   });
@@ -6077,14 +6186,14 @@ function wireEvents() {
   document.getElementById('auth-copy-domain-btn')?.addEventListener('click', async () => {
     const host = typeof window !== 'undefined' ? window.location.hostname : '';
     if (!host) return;
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(host);
-        showToast(`Copied domain: ${host}`);
-        return;
-      }
-    } catch (_) {}
-    showToast(`Domain: ${host}`);
+    const copied = await copyTextToClipboard(host);
+    showToast(copied ? `Copied domain: ${host}` : `Domain: ${host}`);
+  });
+  document.getElementById('auth-copy-link-btn')?.addEventListener('click', async () => {
+    const href = typeof window !== 'undefined' ? window.location.href : '';
+    if (!href) return;
+    const copied = await copyTextToClipboard(href);
+    showToast(copied ? 'Link copied! Open it in Chrome or Safari.' : `Link: ${href}`);
   });
 
   // Photo Resize & Framing Studio
@@ -6141,7 +6250,7 @@ function wireEvents() {
 
   // Global delegated actions inside main-app
   document.getElementById('main-app')?.addEventListener('click', (e) => {
-    const target = e.target.closest('[data-action]');
+    const target = findClosest(e.target, '[data-action]');
     if (!target) return;
     const action = target.getAttribute('data-action');
     const id = target.getAttribute('data-id');
@@ -6298,7 +6407,7 @@ async function triggerAppInstall() {
 
 function initPWAInstallAndOffline() {
   try {
-    if (import.meta.env.DEV) {
+    if (import.meta.env.DEV || isEmbeddedWebView()) {
       if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
         navigator.serviceWorker
           .getRegistrations()

@@ -129,10 +129,20 @@ body {
   min-height: 100dvh;
   overflow-x: hidden;
   overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
   -webkit-tap-highlight-color: transparent;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   transition: background-color 160ms ease, color 160ms ease;
+}
+
+button,
+a,
+input,
+select,
+textarea,
+label {
+  touch-action: manipulation;
 }
 
 .font-display {
@@ -420,6 +430,37 @@ textarea:focus-visible {
 /* Modal & Drawer Backdrop (Solid dimmed scrim — smooth on all devices) */
 .modal-backdrop {
   background-color: rgba(20, 19, 17, 0.58);
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Modal Height Fallbacks for Android WebView <108 & iOS WKWebView <15.4 */
+.modal-max-92 {
+  max-height: 92vh;
+  max-height: 92dvh;
+  -webkit-overflow-scrolling: touch;
+}
+.modal-max-90 {
+  max-height: 90vh;
+  max-height: 90dvh;
+  -webkit-overflow-scrolling: touch;
+}
+.modal-max-88 {
+  max-height: 88vh;
+  max-height: 88dvh;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Fixed-ratio square QR container that works without CSS aspect-ratio */
+.upi-qr-box {
+  width: 100%;
+  height: 164px;
+  background-color: #ffffff;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
 }
 
 /* Toast Notifications */
@@ -526,6 +567,7 @@ textarea:focus-visible {
   border-color: var(--text-muted);
   color: var(--text-primary);
 }
+.amenity-option.is-selected,
 .amenity-option:has(input:checked) {
   background-color: var(--accent-soft);
   border-color: var(--accent-primary);

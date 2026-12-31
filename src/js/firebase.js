@@ -87,33 +87,48 @@ const configuredDatabaseId =
     ? firebaseConfig.firestoreDatabaseId
     : undefined;
 
+function canUsePersistentFirestoreCache() {
+  try {
+    if (typeof window === 'undefined') return false;
+    if (typeof indexedDB === 'undefined' || !indexedDB) return false;
+    if (isEmbeddedWebView()) return false;
+    if (typeof BroadcastChannel === 'undefined') return false;
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 function initFirestoreDb() {
   const baseSettings = {
     experimentalAutoDetectLongPolling: true,
     ignoreUndefinedProperties: true
   };
-  try {
-    const settings = {
-      ...baseSettings,
-      localCache: persistentLocalCache({
-        tabManager: persistentMultipleTabManager()
-      })
-    };
-    return configuredDatabaseId
-      ? initializeFirestore(app, settings, configuredDatabaseId)
-      : initializeFirestore(app, settings);
-  } catch (err) {
+  if (canUsePersistentFirestoreCache()) {
     try {
-      const fallbackSettings = {
+      const settings = {
         ...baseSettings,
-        localCache: memoryLocalCache()
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager()
+        })
       };
       return configuredDatabaseId
-        ? initializeFirestore(app, fallbackSettings, configuredDatabaseId)
-        : initializeFirestore(app, fallbackSettings);
+        ? initializeFirestore(app, settings, configuredDatabaseId)
+        : initializeFirestore(app, settings);
     } catch (_) {
-      return configuredDatabaseId ? getFirestore(app, configuredDatabaseId) : getFirestore(app);
+      // Fall through to memory cache for restricted WebViews
     }
+  }
+  try {
+    const fallbackSettings = {
+      ...baseSettings,
+      localCache: memoryLocalCache()
+    };
+    return configuredDatabaseId
+      ? initializeFirestore(app, fallbackSettings, configuredDatabaseId)
+      : initializeFirestore(app, fallbackSettings);
+  } catch (_) {
+    return configuredDatabaseId ? getFirestore(app, configuredDatabaseId) : getFirestore(app);
   }
 }
 
@@ -232,10 +247,56 @@ export async function reauthenticateAdminUser(password = '') {
   return verification;
 }
 
+export function isAndroidDevice() {
+  if (typeof navigator === 'undefined') return false;
+  return /Android/i.test(navigator.userAgent || '');
+}
+
+export function isIOSDevice() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints) > 1);
+}
+
 export function isEmbeddedAndroidWebView() {
   if (typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent || '';
-  return /\bwv\b|Android.*Version\/[\d.]+.*Chrome\/[\d.]+/i.test(ua);
+  if (/\bwv\b|Android.*Version\/[\d.]+.*Chrome\/[\d.]+/i.test(ua)) return true;
+  return /Android/i.test(ua) && /\b(FBAN|FBAV|FB_IAB|Instagram|WhatsApp|Telegram|Line\/|MicroMessenger|Snapchat|LinkedInApp|Twitter|Paytm|PhonePe|Flipkart|GSA\/)\b/i.test(ua);
+}
+
+export function isEmbeddedIOSWebView() {
+  if (!isIOSDevice() || typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/\b(FBAN|FBAV|FBIOS|Instagram|WhatsApp|Telegram|Line\/|MicroMessenger|Snapchat|LinkedInApp|Twitter|GSA\/|CriOS|EdgiOS|FxiOS|OPiOS|Paytm|PhonePe)\b/i.test(ua)) {
+    return !/\b(CriOS|EdgiOS|FxiOS|OPiOS)\b/i.test(ua);
+  }
+  const hasSafari = /Safari\//i.test(ua);
+  const isAppleWebKit = /AppleWebKit\//i.test(ua);
+  return isAppleWebKit && !hasSafari;
+}
+
+export function isEmbeddedWebView() {
+  return isEmbeddedAndroidWebView() || isEmbeddedIOSWebView();
+}
+
+export function getOpenInChromeIntentUrl(targetUrl = '') {
+  if (!isAndroidDevice() || typeof window === 'undefined' || !window.location) return '';
+  try {
+    const raw = targetUrl || window.location.href;
+    const loc = new URL(raw);
+    if (loc.protocol !== 'https:' && loc.protocol !== 'http:') return '';
+    const scheme = loc.protocol === 'https:' ? 'https' : 'http';
+    const safeHost = String(loc.host || '').replace(/[^a-zA-Z0-9.:-]/g, '');
+    const safePath = String(loc.pathname || '/').replace(/[\r\n;]/g, '');
+    const safeSearch = String(loc.search || '').replace(/[\r\n;]/g, '');
+    const safeHash = String(loc.hash || '').replace(/[\r\n;]/g, '');
+    if (!safeHost) return '';
+    const fallback = encodeURIComponent(loc.href);
+    return `intent://${safeHost}${safePath}${safeSearch}${safeHash}#Intent;scheme=${scheme};package=com.android.chrome;S.browser_fallback_url=${fallback};end`;
+  } catch (_) {
+    return '';
+  }
 }
 
 export function isOfflineFirestoreError(error) {
@@ -308,6 +369,11 @@ export async function checkGoogleRedirectResult() {
 }
 
 export async function signInWithGoogle() {
+  if (isEmbeddedWebView()) {
+    const webViewErr = new Error('Google Sign-In is blocked inside this in-app WebView. Please use Email & Password above or open Gharana in Chrome/Safari.');
+    webViewErr.code = 'auth/webview-blocked';
+    throw webViewErr;
+  }
   try {
     return await signInWithPopup(auth, googleProvider);
   } catch (err) {

@@ -102,6 +102,17 @@ function readFileAsImageElement(file) {
       img.src = url;
     };
 
+    if (typeof FileReader === 'undefined') {
+      if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        try {
+          loadFromUrl(URL.createObjectURL(file), true);
+          return;
+        } catch (_) {}
+      }
+      reject(new Error('Could not read the selected image file in this browser.'));
+      return;
+    }
+
     const reader = new FileReader();
     reader.onerror = () => {
       if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
@@ -125,8 +136,8 @@ export function compressImageToBase64(file, options = {}) {
   const initialQuality = options.quality || 0.72;
 
   return readFileAsImageElement(file).then((img) => {
-    let width = img.naturalWidth || img.width;
-    let height = img.naturalHeight || img.height;
+    let width = Math.max(1, img.naturalWidth || img.width || maxWidth);
+    let height = Math.max(1, img.naturalHeight || img.height || maxHeight);
 
     const ratio = Math.min(maxWidth / width, maxHeight / height, 1);
     width = Math.max(1, Math.round(width * ratio));
