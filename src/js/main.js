@@ -2,9 +2,6 @@ import { registerSW } from 'virtual:pwa-register';
 import {
   auth,
   db,
-  isAdminEmail,
-  verifyAdminServerAuthorization,
-  reauthenticateAdminUser,
   isEmbeddedAndroidWebView,
   isOfflineFirestoreError,
   checkGoogleRedirectResult,
@@ -15,8 +12,6 @@ import {
   signUpWithEmail,
   signInWithEmail,
   resetPasswordEmail,
-  resendVerificationEmail,
-  refreshCurrentUser,
   signOutUser,
   onAuthStateChanged,
   doc,
@@ -27,7 +22,6 @@ import {
   updateDoc,
   deleteDoc,
   collection,
-  collectionGroup,
   query,
   where,
   limit,
@@ -55,25 +49,31 @@ import {
   scorePropertyForUser
 } from './aiEngine.js';
 import {
-  getPropertyShareUrl,
-  getTodayIsoDate,
-  parseIsoDateMidnight,
-  addMonthsToIsoDate,
-  formatShortDisplayDate,
-  getRentalAgreementStats,
-  buildReceiptDescriptor,
-  renderReceiptToCanvas,
-  buildReceiptTextSummary,
-  downloadReceiptPng
+  getPropertyShareUrl
 } from './receiptUtils.js';
 
 const MAX_PROPERTY_PHOTOS = 5;
 const EXPLORE_PAGE_STEP = 6;
 const VIEW_BATCH_SIZE = 6;
-const DB_QUERY_STEP = 8;
-const ADMIN_REAUTH_MAX_ATTEMPTS = 5;
-const ADMIN_REAUTH_LOCKOUT_MS = 60 * 1000;
+const DB_QUERY_STEP = 6;
+const DATA_SAVER_DB_STEP = 4;
 const FALLBACK_PROPERTY_IMAGE = './src/assets/images/listing_city_apartment_1796656292130.jpg';
+
+function detectInitialDataSaver() {
+  try {
+    const saved = localStorage.getItem('gharana_data_saver');
+    if (saved === '1') return true;
+    if (saved === '0') return false;
+    const conn = navigator && (navigator.connection || navigator.mozConnection || navigator.webkitConnection);
+    if (conn) {
+      if (conn.saveData) return true;
+      if (['slow-2g', '2g'].includes(String(conn.effectiveType || '').toLowerCase())) return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+const INITIAL_DATA_SAVER = detectInitialDataSaver();
 
 function safeMediaSrc(url, fallback = FALLBACK_PROPERTY_IMAGE) {
   return sanitizeMediaUrl(url, fallback);
@@ -107,48 +107,12 @@ const state = {
   user: null,
   authReady: false,
   profile: null,
-  verificationRequest: null,
-  adminRequests: [],
-  adminUsers: [],
-  adminProperties: [],
-  adminSoldRecords: [],
-  adminSentMessages: [],
-  adminMessages: [],
-  adminMessagesLoaded: false,
-  initialAdminMessagesLoaded: false,
-  knownAdminMessageIds: new Set(),
-  activeNotifTab: 'alerts',
-  adminTab: 'overview',
-  adminDocFilter: 'pending',
-  adminSaleFilter: 'all',
-  adminPropSearch: '',
-  adminPropTypeFilter: 'All',
-  adminPropStatusFilter: 'All',
-  adminUserSearch: '',
-  adminPendingDeletePropId: null,
-  adminLoading: false,
-  serverVerifiedAdmin: false,
-  adminGateUnlocked: false,
-  adminPendingAfterSignIn: false,
-  adminLockState: {
-    failedAttempts: 0,
-    lockedUntilMs: 0,
-    verifying: false,
-    pinVisible: false
-  },
-  logoTapCount: 0,
-  logoTapTimer: null,
-  logoPressTimer: null,
-  logoLongPressTriggered: false,
   listings: [],
   myListings: [],
-  incomingRequests: [],
-  outgoingRequests: [],
   notifications: [],
   notificationsLoaded: false,
   initialNotificationsLoaded: false,
   knownNotificationIds: new Set(),
-  activeRequestTab: 'incoming',
   savedMap: new Map(),
   activeView: 'explore',
   editorReturnView: 'my-listings',
@@ -156,7 +120,6 @@ const state = {
   ownerProfileReturnView: 'property-detail',
   settingsReturnView: 'explore',
   editorStep: 1,
-  closingStep: 1,
   activeModal: '',
   historyDepth: 0,
   currentDetailProperty: null,
@@ -164,12 +127,8 @@ const state = {
   publicProfileSyncedUid: null,
   profileTab: 'listings',
   myListingsTab: 'all',
-  pendingReleaseId: null,
-  rentExpiryNotifiedIds: new Set(),
-  activeReceiptContext: null,
   authModalMode: 'signin',
   authCooldowns: {
-    verifyEmailUntil: 0,
     resetPasswordUntil: 0
   },
   photoResizeSession: null,
@@ -217,6 +176,7 @@ const state = {
     sort: 'ai-match'
   },
   exploreMode: 'ai',
+  exploreTypeFilter: 'All',
   deletedPropertyIds: new Set(),
   checkedMissingPropertyIds: new Set(),
   randomRanks: new Map(),
@@ -234,11 +194,12 @@ const state = {
   hasUserScrolledExplore: false,
   lastExploreAppendAt: 0,
   lastViewLoadAt: 0,
-  dbQueryLimit: DB_QUERY_STEP,
-  savedQueryLimit: DB_QUERY_STEP,
-  myListingsQueryLimit: DB_QUERY_STEP,
+  dbQueryLimit: INITIAL_DATA_SAVER ? DATA_SAVER_DB_STEP : DB_QUERY_STEP,
+  savedQueryLimit: INITIAL_DATA_SAVER ? DATA_SAVER_DB_STEP : DB_QUERY_STEP,
+  myListingsQueryLimit: INITIAL_DATA_SAVER ? DATA_SAVER_DB_STEP : DB_QUERY_STEP,
   isLoadingMore: false,
   loadingMoreViews: new Set(),
+  dataSaver: INITIAL_DATA_SAVER,
   theme: {
     mode: safeStorageGet('gharana_theme_mode') || safeStorageGet('aangan_theme_mode') || 'light',
     accent: safeStorageGet('gharana_theme_accent') || safeStorageGet('aangan_theme_accent') || 'sage',
@@ -248,6 +209,8 @@ const state = {
   pwaInstalled: false,
   formPhotos: [],
   pendingDeleteId: null,
+  pendingSoldId: null,
+  updatingStatusIds: new Set(),
   propertyComments: [],
   commentsLoaded: false,
   commentsLimit: 20,
@@ -260,15 +223,6 @@ const state = {
     profile: null,
     saved: null,
     myListings: null,
-    incomingRequests: null,
-    outgoingRequests: null,
-    verification: null,
-    adminVerifications: null,
-    adminUsers: null,
-    adminProperties: null,
-    adminSoldRecords: null,
-    adminSentMessages: null,
-    adminMessages: null,
     notifications: null,
     propertyComments: null
   }
@@ -318,122 +272,63 @@ function getInitials(name) {
   return clean.slice(0, 2).toUpperCase();
 }
 
-function isUserAdmin() {
-  return Boolean(
-    state.user &&
-    state.user.emailVerified &&
-    (state.serverVerifiedAdmin || isAdminEmail(state.user.email))
-  );
+function sanitizeContactPhone(raw) {
+  const cleaned = String(raw || '').trim().replace(/[^0-9+]/g, '');
+  const hasPlus = cleaned.startsWith('+');
+  const digits = cleaned.replace(/\+/g, '');
+  if (digits.length < 7 || digits.length > 15) return '';
+  return hasPlus ? `+${digits}` : digits;
 }
 
-function isUnlockedAdminSession() {
-  return Boolean(isUserAdmin() && state.serverVerifiedAdmin && state.adminGateUnlocked);
+function isValidContactEmail(raw) {
+  const email = String(raw || '').trim();
+  if (!email || email.length > 160) return false;
+  return /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(email);
 }
 
-function requireVerifiedUser(actionText = 'continue') {
+function buildTelUrl(phone) {
+  const safe = sanitizeContactPhone(phone);
+  return safe ? `tel:${safe}` : '';
+}
+
+function buildWhatsappUrl(phone, propertyTitle = '', shareUrl = '') {
+  const safe = sanitizeContactPhone(phone);
+  if (!safe) return '';
+  let digits = safe.replace(/\+/g, '');
+  if (digits.length === 10) {
+    digits = `91${digits}`;
+  }
+  const msgParts = [`Hi, I am interested in your property listing "${String(propertyTitle || 'Property').slice(0, 80)}" on Gharana.`];
+  if (shareUrl && /^https?:\/\//i.test(shareUrl)) {
+    msgParts.push(shareUrl);
+  }
+  return `https://wa.me/${digits}?text=${encodeURIComponent(msgParts.join(' '))}`;
+}
+
+function buildMailtoUrl(email, propertyTitle = '', shareUrl = '') {
+  const clean = String(email || '').trim();
+  if (!isValidContactEmail(clean)) return '';
+  const subject = `Inquiry about: ${String(propertyTitle || 'Property Listing').slice(0, 80)}`;
+  const bodyLines = [`Hi, I saw your property listing "${String(propertyTitle || 'Property').slice(0, 80)}" on Gharana and would like to connect.`];
+  if (shareUrl && /^https?:\/\//i.test(shareUrl)) {
+    bodyLines.push('', `Listing link: ${shareUrl}`);
+  }
+  return `mailto:${clean}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bodyLines.join('\n'))}`;
+}
+
+function requireSignedInUser(actionText = 'continue') {
   if (!state.user) {
     showToast(`Please sign in to ${actionText}.`);
     openAuthModal('signin');
     return false;
   }
-  if (!state.user.emailVerified) {
-    showToast('Verify your email via the link in your inbox, then click "I\'ve Verified — Refresh".', 'error');
-    updateEmailVerifyBanner();
-    safeScrollToTop();
-    return false;
-  }
   return true;
-}
-
-function isUserDocumentVerified() {
-  return Boolean(
-    state.user &&
-    state.user.emailVerified &&
-    state.profile?.verificationStatus === 'verified'
-  );
-}
-
-function getVerificationGateDetails(actionText = 'buy or sell properties') {
-  const vStatus = state.profile?.verificationStatus || 'unverified';
-  if (!state.user) {
-    return {
-      status: 'guest',
-      title: 'Sign in & Verify to Continue',
-      description: `Only document-verified Gharana members can ${actionText}. Sign in and verify your ID or property deed first.`,
-      ctaLabel: 'Sign In to Continue',
-      action: 'signin'
-    };
-  }
-  if (!state.user.emailVerified) {
-    return {
-      status: 'email_unverified',
-      title: 'Verify Your Email Address First',
-      description: `Check your inbox for the verification link, then click "I've Verified — Refresh" before submitting identity documents to ${actionText}.`,
-      ctaLabel: 'Check Email Banner',
-      action: 'email'
-    };
-  }
-  if (vStatus === 'pending') {
-    return {
-      status: 'pending',
-      title: 'Document Verification Under Review',
-      description: `Your ID/deed has been submitted and is waiting for admin approval. Buying and selling unlock automatically once verified.`,
-      ctaLabel: 'View Verification Status',
-      action: 'verify'
-    };
-  }
-  if (vStatus === 'rejected') {
-    const note = state.verificationRequest?.reviewNote ? ` Note: ${state.verificationRequest.reviewNote}` : '';
-    return {
-      status: 'rejected',
-      title: 'Verification Document Needs Re-Submission',
-      description: `Your document was not approved.${note} Please upload a clear Aadhaar, PAN, Passport, or Property Deed to ${actionText}.`,
-      ctaLabel: 'Re-Submit Document',
-      action: 'verify'
-    };
-  }
-  return {
-    status: 'unverified',
-    title: 'Document Verification Required',
-    description: `Only document-verified users can ${actionText} on Gharana. Submit your Aadhaar, PAN, Passport, Driving License, or Property Deed in Verify.`,
-    ctaLabel: 'Verify Account Now →',
-    action: 'verify'
-  };
-}
-
-function requireDocumentVerifiedUser(actionText = 'buy or sell properties', navigateToVerify = false) {
-  if (!requireVerifiedUser(actionText)) return false;
-  if (isUserDocumentVerified()) return true;
-
-  const info = getVerificationGateDetails(actionText);
-  if (info.status === 'pending') {
-    showToast('Your verification document is pending admin approval. Verified users only can buy or sell.', 'error');
-  } else if (info.status === 'rejected') {
-    showToast('Your verification was rejected. Please re-submit your document in Verify to buy or sell.', 'error');
-  } else {
-    showToast(`Document verification required to ${actionText}. Please verify your account first.`, 'error');
-  }
-
-  if (navigateToVerify) {
-    switchView('verify');
-  }
-  return false;
-}
-
-function updateEmailVerifyBanner() {
-  const banner = document.getElementById('email-verify-banner');
-  if (!banner) return;
-  const shouldShow = Boolean(state.user && !state.user.emailVerified);
-  banner.classList.toggle('hidden', !shouldShow);
 }
 
 function updateNotificationsBadge() {
   const badge = document.getElementById('header-notifications-badge');
   if (!badge) return;
-  const unreadAlerts = state.notifications.filter((n) => !n.isRead).length;
-  const unreadAdminMsgs = state.adminMessages.filter((m) => !m.isRead).length;
-  const rentalWarnCount = typeof getUserRentalWarnings === 'function' ? getUserRentalWarnings().length : 0;
-  const unreadCount = unreadAlerts + unreadAdminMsgs + rentalWarnCount;
+  const unreadCount = state.notifications.filter((n) => !n.isRead).length;
   if (!state.user || unreadCount === 0) {
     badge.classList.add('hidden');
     badge.textContent = '0';
@@ -451,7 +346,7 @@ function getAIActivityContext() {
   return {
     uid: state.user?.uid || 'guest',
     savedMap: state.savedMap,
-    outgoingRequests: state.outgoingRequests,
+    outgoingRequests: [],
     profile: state.profile
   };
 }
@@ -515,14 +410,36 @@ function initSplashScreen() {
     splash.classList.add('is-hidden');
   };
 
-  const timer = setTimeout(hideSplash, 1150);
+  const timer = setTimeout(hideSplash, state.dataSaver ? 200 : 550);
   skipBtn?.addEventListener('click', () => {
     clearTimeout(timer);
     hideSplash();
   });
 }
 
-// ---------- Friendly Theme Settings (Dedicated Settings Page) ----------
+// ---------- Friendly Theme & Data Saver Settings (Dedicated Settings Page) ----------
+
+function applyDataSaver(enabled, showFeedback = false) {
+  state.dataSaver = Boolean(enabled);
+  document.documentElement.setAttribute('data-data-saver', state.dataSaver ? 'true' : 'false');
+  safeStorageSet('gharana_data_saver', state.dataSaver ? '1' : '0');
+
+  const toggleBtn = document.getElementById('settings-data-saver-toggle');
+  if (toggleBtn) {
+    toggleBtn.setAttribute('aria-checked', state.dataSaver ? 'true' : 'false');
+  }
+
+  const descEl = document.getElementById('settings-data-saver-desc');
+  if (descEl) {
+    descEl.textContent = state.dataSaver
+      ? 'Active — smaller batches, tighter photo compression, and reduced animations'
+      : 'Loads smaller batches, compresses uploads tighter, and reduces animations for slow or limited mobile data';
+  }
+
+  if (showFeedback) {
+    showToast(state.dataSaver ? 'Data Saver enabled for faster low-data browsing.' : 'Data Saver turned off.');
+  }
+}
 
 function applyTheme(nextTheme, persistToFirestore = false) {
   state.theme = { ...state.theme, ...nextTheme };
@@ -538,7 +455,7 @@ function applyTheme(nextTheme, persistToFirestore = false) {
 
   const themeMeta = document.querySelector('meta[name="theme-color"]');
   if (themeMeta) {
-    themeMeta.setAttribute('content', state.theme.mode === 'dark' ? '#111311' : '#f8f7f4');
+    themeMeta.setAttribute('content', state.theme.mode === 'dark' ? '#141311' : '#f6f3ed');
   }
 
   safeStorageSet('gharana_theme_mode', state.theme.mode);
@@ -547,7 +464,7 @@ function applyTheme(nextTheme, persistToFirestore = false) {
 
   updateSettingsPageControls();
 
-  if (persistToFirestore && state.user && state.user.emailVerified && state.profile) {
+  if (persistToFirestore && state.user && state.profile) {
     const userRef = doc(db, 'users', state.user.uid);
     updateDoc(userRef, {
       themeMode: state.theme.mode,
@@ -634,22 +551,8 @@ function hideModalDomById(modalId) {
     document.getElementById('notifications-modal')?.classList.add('hidden');
   } else if (modalId === 'auth-modal') {
     document.getElementById('auth-modal')?.classList.add('hidden');
-  } else if (modalId === 'admin-lock-modal') {
-    state.adminLockState.isDrawing = false;
-    state.adminLockState.selectedDots = [];
-    state.adminLockState.pointerPos = null;
-    document.getElementById('admin-lock-modal')?.classList.add('hidden');
-  } else if (modalId === 'admin-doc-viewer-modal') {
-    const imgEl = document.getElementById('admin-doc-viewer-img');
-    if (imgEl) imgEl.src = '';
-    document.getElementById('admin-doc-viewer-modal')?.classList.add('hidden');
-  } else if (modalId === 'admin-message-modal') {
-    document.getElementById('admin-message-modal')?.classList.add('hidden');
   } else if (modalId === 'install-guide-modal') {
     document.getElementById('install-guide-modal')?.classList.add('hidden');
-  } else if (modalId === 'receipt-modal') {
-    state.activeReceiptContext = null;
-    document.getElementById('receipt-modal')?.classList.add('hidden');
   }
   if (state.activeModal === modalId) {
     state.activeModal = '';
@@ -662,11 +565,7 @@ function hideAllOverlayModalsDom() {
     'photo-resize-modal',
     'notifications-modal',
     'auth-modal',
-    'admin-lock-modal',
-    'admin-doc-viewer-modal',
-    'admin-message-modal',
-    'install-guide-modal',
-    'receipt-modal'
+    'install-guide-modal'
   ].forEach(hideModalDomById);
   state.activeModal = '';
 }
@@ -721,16 +620,11 @@ function handleAppPopState(event) {
     if (targetView === 'property-editor') {
       state.editorStep = Math.min(4, Math.max(1, Number(target.editorStep) || 1));
     }
-    if (targetView === 'property-closing') {
-      state.closingStep = Math.min(3, Math.max(1, Number(target.closingStep) || 1));
-    }
 
     if (state.activeView !== targetView) {
       switchView(targetView, { pushHistory: false });
     } else if (targetView === 'property-editor') {
       renderEditorStepUI();
-    } else if (targetView === 'property-closing') {
-      renderClosingStepUI();
     }
   } finally {
     isRestoringHistory = false;
@@ -739,6 +633,9 @@ function handleAppPopState(event) {
 
 function switchView(viewName, options = {}) {
   const { pushHistory = true, replaceHistory = false } = options;
+  if (['requests', 'verify', 'admin', 'property-closing'].includes(viewName)) {
+    viewName = 'explore';
+  }
   const prevView = state.activeView;
   const hadActiveModal = Boolean(state.activeModal);
 
@@ -748,7 +645,7 @@ function switchView(viewName, options = {}) {
 
   if (
     viewName === 'settings' &&
-    !['settings', 'verify', 'privacy-policy', 'terms'].includes(prevView)
+    !['settings', 'privacy-policy', 'terms'].includes(prevView)
   ) {
     state.settingsReturnView = prevView || 'explore';
   }
@@ -776,8 +673,6 @@ function switchView(viewName, options = {}) {
 
   if (viewName === 'property-editor') {
     renderEditorStepUI();
-  } else if (viewName === 'property-closing') {
-    renderClosingStepUI();
   }
 
   if (!isRestoringHistory) {
@@ -796,7 +691,7 @@ function switchView(viewName, options = {}) {
 function updateHeaderPrimaryAction() {
   const btn = document.getElementById('header-primary-btn');
   if (!btn) return;
-  const isSettingsActive = ['settings', 'verify', 'privacy-policy', 'terms'].includes(state.activeView);
+  const isSettingsActive = ['settings', 'privacy-policy', 'terms'].includes(state.activeView);
   btn.setAttribute('aria-pressed', isSettingsActive ? 'true' : 'false');
   btn.classList.toggle('btn-accent', isSettingsActive);
   btn.classList.toggle('btn-outline', !isSettingsActive);
@@ -804,19 +699,8 @@ function updateHeaderPrimaryAction() {
 
 // ---------- Property Card Rendering ----------
 
-function renderTrustLabel(isVerified) {
-  if (!isVerified) {
-    return `<span class="text-xs text-muted-theme">Standard Host</span>`;
-  }
-  return `
-    <span class="inline-flex items-center gap-1 text-xs font-semibold" style="color: var(--status-verified);">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
-        <path d="M12 2 4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3Z"/>
-        <path d="m9 12 2 2 4-4"/>
-      </svg>
-      Document Verified
-    </span>
-  `;
+function renderTrustLabel() {
+  return `<span class="text-xs text-muted-theme">Direct Lister</span>`;
 }
 
 function renderPropertySkeletonCardsHtml(count = 6, variant = 'grid') {
@@ -917,126 +801,21 @@ function findPropertyById(propertyId) {
 }
 
 function getTenantActiveRentals() {
-  if (!state.user) return [];
-  const uid = state.user.uid;
-  const acceptedPropIds = new Set(
-    state.outgoingRequests
-      .filter((r) => r.status === 'Accepted' || r.status === 'Completed')
-      .map((r) => r.propertyId)
-  );
-  const seen = new Set();
-  const matches = [];
-  state.listings.forEach((item) => {
-    if (!item || seen.has(item.id) || state.deletedPropertyIds.has(item.id)) return;
-    if (!isRentalListingType(item.listingType) || item.status !== 'Booked') return;
-    if (item.ownerId === uid) return;
-    if (item.rentalTenantId === uid || acceptedPropIds.has(item.id)) {
-      seen.add(item.id);
-      matches.push(item);
-    }
-  });
-  return matches;
+  return [];
 }
 
 function getUserRentalWarnings() {
-  if (!state.user) return [];
-  const warnings = [];
-  const seenIds = new Set();
-
-  state.myListings.forEach((item) => {
-    if (!item || state.deletedPropertyIds.has(item.id)) return;
-    if (!isRentalListingType(item.listingType) || item.status !== 'Booked') return;
-    const stats = getRentalAgreementStats(item);
-    if (stats.hasDates && (stats.urgency === 'expiring_soon' || stats.urgency === 'expired')) {
-      seenIds.add(item.id);
-      warnings.push({ item, role: 'Owner', stats });
-    }
-  });
-
-  getTenantActiveRentals().forEach((item) => {
-    if (seenIds.has(item.id)) return;
-    const stats = getRentalAgreementStats(item);
-    if (stats.hasDates && (stats.urgency === 'expiring_soon' || stats.urgency === 'expired')) {
-      seenIds.add(item.id);
-      warnings.push({ item, role: 'Tenant', stats });
-    }
-  });
-
-  warnings.sort((a, b) => a.stats.remainingDays - b.stats.remainingDays);
-  return warnings;
+  return [];
 }
 
 function checkAndWarnRentalExpiry() {
+  // Rental agreement tracking and expiry warnings removed for RERA Act 2016 listings-only compliance.
   if (!state.user) return;
-  const warnings = getUserRentalWarnings();
   updateNotificationsBadge();
-  warnings.forEach(({ item, stats }) => {
-    const key = `${item.id}:${stats.urgency}`;
-    if (state.rentExpiryNotifiedIds.has(key)) return;
-    state.rentExpiryNotifiedIds.add(key);
-    const shortTitle = (item.title || 'Rental property').slice(0, 42);
-    if (stats.urgency === 'expired') {
-      showToast(`Agreement Completed: "${shortTitle}" (${stats.label}). Renew or mark Available.`, 'error');
-    } else {
-      showToast(`Rental Expiring Soon: "${shortTitle}" — ${stats.label}.`);
-    }
-  });
 }
 
-function renderRentalTimerHtml(item, compact = false) {
-  if (!item || !isRentalListingType(item.listingType) || item.status !== 'Booked') return '';
-  const stats = getRentalAgreementStats(item);
-  if (!stats.hasDates) {
-    return `
-      <div class="surface-subtle rounded-xl p-2.5 text-[11px] text-secondary-theme border border-hairline">
-        <span class="font-semibold text-primary-theme">Active Rental</span> · Set agreement dates to track duration &amp; expiry warnings.
-      </div>
-    `;
-  }
-
-  let statusColor = 'var(--accent-primary)';
-  let barColor = 'var(--accent-primary)';
-  let statusBadge = 'Active Rental';
-  let boxClass = 'surface-subtle border-hairline';
-
-  if (stats.urgency === 'expired') {
-    statusColor = '#b42318';
-    barColor = '#b42318';
-    statusBadge = 'Time Completed ⚠';
-    boxClass = 'border-[#b42318]/40 bg-[#b42318]/10';
-  } else if (stats.urgency === 'expiring_soon') {
-    statusColor = '#c2410c';
-    barColor = '#c2410c';
-    statusBadge = 'Expiring Soon ⚠';
-    boxClass = 'border-[#c2410c]/40 bg-[#c2410c]/10';
-  }
-
-  return `
-    <div class="rounded-xl ${compact ? 'p-2.5' : 'p-3.5'} border ${boxClass} space-y-1.5">
-      <div class="flex items-center justify-between gap-2 text-[11px]">
-        <span class="font-bold" style="color: ${statusColor};">${escapeHtml(statusBadge)}</span>
-        <span class="font-semibold tabular-nums" style="color: ${statusColor};">${escapeHtml(stats.label)}</span>
-      </div>
-      <div class="w-full h-1.5 rounded-full overflow-hidden bg-black/10 dark:bg-white/10">
-        <div class="h-full rounded-full transition-all" style="width: ${stats.progressPercent}%; background-color: ${barColor};"></div>
-      </div>
-      <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] text-secondary-theme tabular-nums">
-        <span>${escapeHtml(formatShortDisplayDate(stats.startDate))} → ${escapeHtml(formatShortDisplayDate(stats.endDate))}</span>
-        ${
-          item.rentalTenantName
-            ? `<span class="truncate max-w-[140px]">Tenant: ${escapeHtml(item.rentalTenantName)}</span>`
-            : stats.months > 0
-              ? `<span>${stats.months} mo term</span>`
-              : ''
-        }
-      </div>
-      ${
-        !compact && stats.warningText
-          ? `<p class="text-[11px] font-medium pt-0.5" style="color: ${statusColor};">${escapeHtml(stats.warningText)}</p>`
-          : ''
-      }
-    </div>
-  `;
+function renderRentalTimerHtml() {
+  return '';
 }
 
 async function sharePropertyListing(propertyItem) {
@@ -1095,8 +874,12 @@ function buildPropertyCardHtml(item, options = {}) {
   const aiBadge = options.aiBadge ? String(options.aiBadge) : '';
   const aiReason = options.aiReason ? String(options.aiReason) : '';
   const returnViewAttr = options.returnView ? ` data-return-view="${escapeHtml(options.returnView)}"` : '';
-  const statusText = item.status || 'Available';
-  const isBookedOrSold = statusText !== 'Available';
+  const isSold = item.status === 'Sold';
+  const isBookedOrSold = item.status === 'Booked' || isSold;
+  const statusText = isSold ? 'Sold' : item.status === 'Booked' ? 'Owner Closed' : 'Listed';
+  const soldStampHtml = isSold
+    ? `<span class="sold-stamp pointer-events-none absolute top-2.5 left-2.5 px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase leading-none shadow-sm">Sold</span>`
+    : '';
 
   if (isListLayout) {
     return `
@@ -1111,9 +894,10 @@ function buildPropertyCardHtml(item, options = {}) {
                 decoding="async"
                 referrerPolicy="no-referrer"
                 data-hide-on-error="display"
-                class="w-full h-full object-cover"
+                class="w-full h-full object-cover ${isSold ? 'opacity-80' : ''}"
               />
             </div>
+            ${soldStampHtml}
             <button
               type="button"
               data-action="toggle-save"
@@ -1169,88 +953,80 @@ function buildPropertyCardHtml(item, options = {}) {
 
   return `
     <article class="property-card rounded-2xl overflow-hidden flex flex-col h-full" data-property-id="${escapeHtml(item.id)}">
-      <div class="p-2.5 pb-0">
-        <div class="relative aspect-[16/10] rounded-xl overflow-hidden surface-subtle">
-          <div class="w-full h-full cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}"${returnViewAttr}>
-            <img
-              src="${escapeHtml(coverPhoto)}"
-              alt="${escapeHtml(item.title)}"
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              data-hide-on-error="display"
-              class="w-full h-full object-cover"
-            />
-          </div>
-          <button
-            type="button"
-            data-action="toggle-save"
-            data-id="${escapeHtml(item.id)}"
-            aria-label="${isSaved ? 'Remove from saved' : 'Save property'}"
-            title="${isSaved ? 'Saved' : 'Save property'}"
-            class="card-media-save-btn ${isSaved ? 'is-saved' : ''} absolute top-2.5 right-2.5 w-11 h-11 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center cursor-pointer"
-          >
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="${isSaved ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
-            </svg>
-          </button>
-          <div class="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/75 via-black/25 to-transparent"></div>
-          <div class="pointer-events-none absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 text-[11px] font-semibold text-white">
-            <span class="truncate">${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)}</span>
-            ${isBookedOrSold ? `<span class="shrink-0">${escapeHtml(statusText)}</span>` : aiBadge ? `<span class="shrink-0">${escapeHtml(aiBadge)}</span>` : ''}
-          </div>
+      <div class="relative aspect-[16/10] overflow-hidden surface-subtle">
+        <div class="w-full h-full cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}"${returnViewAttr}>
+          <img
+            src="${escapeHtml(coverPhoto)}"
+            alt="${escapeHtml(item.title)}"
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            data-hide-on-error="display"
+            class="w-full h-full object-cover ${isSold ? 'opacity-80' : ''}"
+          />
+        </div>
+        ${soldStampHtml}
+        <button
+          type="button"
+          data-action="toggle-save"
+          data-id="${escapeHtml(item.id)}"
+          aria-label="${isSaved ? 'Remove from saved' : 'Save property'}"
+          title="${isSaved ? 'Saved' : 'Save property'}"
+          class="card-media-save-btn ${isSaved ? 'is-saved' : ''} absolute top-2.5 right-2.5 w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="${isSaved ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+          </svg>
+        </button>
+        <div class="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/65 to-transparent"></div>
+        <div class="pointer-events-none absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 text-[11px] font-semibold text-white">
+          <span class="truncate">${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)}</span>
+          ${isBookedOrSold ? `<span class="shrink-0 opacity-95">${escapeHtml(statusText)}</span>` : ''}
         </div>
       </div>
 
-      <div class="p-4 pt-3.5 flex-1 flex flex-col justify-between gap-3.5">
-        <div>
-          <p class="text-[11px] font-medium text-muted-theme mb-1 truncate">
-            ${escapeHtml(item.locality)}, ${escapeHtml(item.city)}${item.ownerVerified ? ' &middot; Verified Host' : ''}
-          </p>
-          <h3 class="font-display text-[17px] font-semibold leading-snug text-primary-theme cursor-pointer hover:underline line-clamp-2 min-h-[2.8rem]" data-action="open-detail" data-id="${escapeHtml(item.id)}"${returnViewAttr}>
+      <div class="p-4 flex-1 flex flex-col justify-between gap-3">
+        <div class="space-y-1 min-w-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}"${returnViewAttr}>
+          <div class="flex items-baseline justify-between gap-2">
+            <p class="font-display text-lg font-bold text-primary-theme tabular-nums whitespace-nowrap">${escapeHtml(priceText)}</p>
+            <span class="text-xs text-muted-theme tabular-nums whitespace-nowrap shrink-0">${Number(item.bedrooms)} BHK &middot; ${Number(item.areaSqFt).toLocaleString('en-IN')} sq.ft</span>
+          </div>
+          <h3 class="font-semibold text-[15px] leading-snug text-primary-theme line-clamp-1">
             ${escapeHtml(item.title)}
           </h3>
-          ${aiReason ? `<p class="text-[11px] font-medium accent-text mt-1.5 truncate">${escapeHtml(aiReason)}</p>` : ''}
+          <p class="text-xs text-secondary-theme truncate flex items-center gap-1">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="shrink-0 text-muted-theme" aria-hidden="true">
+              <path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0Z" />
+              <circle cx="12" cy="10" r="3" />
+            </svg>
+            <span class="truncate">${escapeHtml(item.locality)}, ${escapeHtml(item.city)}</span>
+          </p>
         </div>
 
-        <div class="space-y-3">
-          <div class="card-spec-strip">
-            <div class="card-spec-cell">
-              <span class="block text-[10px] font-medium text-muted-theme">Rooms</span>
-              <span class="block text-xs font-semibold text-primary-theme tabular-nums truncate">${Number(item.bedrooms)} BHK</span>
-            </div>
-            <div class="card-spec-cell">
-              <span class="block text-[10px] font-medium text-muted-theme">Area</span>
-              <span class="block text-xs font-semibold text-primary-theme tabular-nums truncate">${Number(item.areaSqFt).toLocaleString('en-IN')} sq.ft</span>
-            </div>
-            <div class="card-spec-cell">
-              <span class="block text-[10px] font-medium text-muted-theme">Status</span>
-              <span class="block text-xs font-semibold ${isBookedOrSold ? 'accent-text' : 'text-primary-theme'} truncate">${escapeHtml(statusText)}</span>
-            </div>
-          </div>
-
-          <div class="pt-3 border-t border-hairline flex items-center justify-between gap-2.5">
-            <p class="font-display text-lg font-bold text-primary-theme tabular-nums whitespace-nowrap truncate">${escapeHtml(priceText)}</p>
-            <div class="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                data-action="share-property"
-                data-id="${escapeHtml(item.id)}"
-                title="Share property link"
-                class="btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px]"
-              >
-                Share
-              </button>
-              <button
-                type="button"
-                data-action="open-detail"
-                data-id="${escapeHtml(item.id)}"${returnViewAttr}
-                class="btn-accent px-4 sm:px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px]"
-              >
-                View
-              </button>
-            </div>
-          </div>
+        <div class="pt-3 border-t border-hairline flex items-center gap-2">
+          <button
+            type="button"
+            data-action="open-detail"
+            data-id="${escapeHtml(item.id)}"${returnViewAttr}
+            class="btn-accent flex-1 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[42px] sm:min-h-[38px]"
+          >
+            View Details
+          </button>
+          <button
+            type="button"
+            data-action="share-property"
+            data-id="${escapeHtml(item.id)}"
+            title="Share property link"
+            aria-label="Share property"
+            class="btn-outline w-11 h-[42px] sm:w-9 sm:h-[38px] rounded-xl inline-flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="18" cy="5" r="3" />
+              <circle cx="6" cy="12" r="3" />
+              <circle cx="18" cy="19" r="3" />
+              <path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98" />
+            </svg>
+          </button>
         </div>
       </div>
     </article>
@@ -1265,94 +1041,54 @@ function updateExploreModeButtons() {
     btn.classList.toggle('btn-accent', active);
     btn.classList.toggle('text-secondary-theme', !active);
   });
+  document.querySelectorAll('.explore-type-btn').forEach((btn) => {
+    const active = (btn.getAttribute('data-explore-type') || 'All') === (state.exploreTypeFilter || 'All');
+    btn.classList.toggle('btn-accent', active);
+    btn.classList.toggle('surface-subtle', !active);
+    btn.classList.toggle('text-secondary-theme', !active);
+  });
 }
 
 function getExploreDisplayFeed() {
-  const source = getActiveExploreListings();
+  const allActive = getActiveExploreListings();
+  const typeFilter = state.exploreTypeFilter || 'All';
+  const source = typeFilter === 'All' ? allActive : allActive.filter((item) => item.listingType === typeFilter);
   const ordered = getExploreOrderedListings(source);
   const base = ordered.slice(0, state.visibleCount);
+  const extraFiltered = typeFilter === 'All' ? state.exploreExtraCycles : [];
   return {
     source,
     ordered,
-    feedItems: [...base, ...state.exploreExtraCycles]
+    feedItems: [...base, ...extraFiltered]
   };
 }
 
 function updateExploreStatusText(sourceCount, feedCount) {
   const statsEl = document.getElementById('live-stats-summary');
   const progressEl = document.getElementById('explore-feed-progress');
+  const typeFilter = state.exploreTypeFilter || 'All';
 
   if (statsEl) {
-    const modeNote = state.exploreMode === 'ai' ? ' · Ranked by your AI activity' : ' · Discovery order';
+    const typeLabel = typeFilter === 'All' ? '' : ` for ${typeFilter}`;
     statsEl.textContent =
       sourceCount > 0
-        ? `${sourceCount} live ${sourceCount === 1 ? 'home' : 'homes'}${modeNote}`
-        : '0 live homes';
+        ? `${sourceCount} ${sourceCount === 1 ? 'property' : 'properties'}${typeLabel}`
+        : `No properties found${typeLabel}`;
   }
 
   if (progressEl) {
     progressEl.textContent =
       feedCount > 0
-        ? `Showing ${feedCount} homes · Scroll down for more`
-        : 'No homes available yet';
+        ? `Showing ${feedCount} ${feedCount === 1 ? 'listing' : 'listings'}`
+        : 'No properties match this filter';
   }
 }
 
-function renderExploreAIRecommendations(source) {
+function renderExploreAIRecommendations() {
   const aiWrap = document.getElementById('explore-ai-recommendations');
   if (!aiWrap) return;
-
-  if (!source || source.length < 2) {
-    aiWrap.classList.add('hidden');
-    aiWrap.innerHTML = '';
-    return;
-  }
-
-  const { prefProfile, recommendations } = getAIRecommendations(source, {
-    ...getAIActivityContext(),
-    limit: 3
-  });
-
-  if (!recommendations || recommendations.length === 0) {
-    aiWrap.classList.add('hidden');
-    aiWrap.innerHTML = '';
-    return;
-  }
-
-  const subtitle = prefProfile.hasSignals
-    ? 'Personalized from your recent views, searches, saves, and requests'
-    : 'Smart picks for you — browse, search, or save homes to personalize';
-
-  aiWrap.classList.remove('hidden');
-  aiWrap.innerHTML = `
-    <div class="surface-card rounded-2xl p-5 sm:p-6 space-y-5">
-      <div class="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p class="text-xs font-semibold accent-text">Personalized Picks</p>
-          <h3 class="font-display text-2xl font-bold text-primary-theme">Recommended For You</h3>
-          <p class="text-xs text-secondary-theme mt-0.5">${escapeHtml(subtitle)}</p>
-        </div>
-        <button type="button" data-nav="search" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
-          AI Search →
-        </button>
-      </div>
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        ${recommendations
-          .map((rec) =>
-            buildPropertyCardHtml(rec.item, {
-              layout: 'grid',
-              aiBadge: `${rec.matchPercent}% Match`,
-              aiReason: rec.reason
-            })
-          )
-          .join('')}
-      </div>
-    </div>
-  `;
-
-  aiWrap.querySelectorAll('[data-nav]').forEach((btn) => {
-    btn.addEventListener('click', () => switchView(btn.getAttribute('data-nav')));
-  });
+  aiWrap.classList.add('hidden');
+  aiWrap.innerHTML = '';
 }
 
 function renderExploreView() {
@@ -1363,12 +1099,12 @@ function renderExploreView() {
   updateExploreModeButtons();
   if (!container) return;
 
-  container.className = 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6';
+  container.className = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6';
+  aiWrap?.classList.add('hidden');
 
   if (!state.initialListingsLoaded) {
     if (statsEl) statsEl.textContent = 'Loading properties...';
-    if (progressEl) progressEl.textContent = 'Fetching initial properties...';
-    aiWrap?.classList.add('hidden');
+    if (progressEl) progressEl.textContent = 'Loading properties...';
     container.innerHTML = renderPropertySkeletonCardsHtml(EXPLORE_PAGE_STEP, 'grid');
     return;
   }
@@ -1377,21 +1113,31 @@ function renderExploreView() {
   updateExploreStatusText(source.length, feedItems.length);
 
   if (feedItems.length === 0) {
-    aiWrap?.classList.add('hidden');
+    const isFiltered = (state.exploreTypeFilter || 'All') !== 'All';
     container.innerHTML = `
       <div class="col-span-full surface-card rounded-2xl p-10 text-center">
-        <p class="font-display text-xl font-semibold text-primary-theme mb-2">No properties listed yet</p>
-        <p class="text-sm text-secondary-theme mb-5">Upload the first property with up to 5 photos.</p>
-        <button type="button" id="explore-empty-upload-btn" class="btn-accent px-5 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
-          + Upload Property
-        </button>
+        <p class="font-display text-xl font-semibold text-primary-theme mb-2">${
+          isFiltered ? `No ${escapeHtml(state.exploreTypeFilter)} properties yet` : 'No properties listed yet'
+        }</p>
+        <p class="text-sm text-secondary-theme mb-5">${
+          isFiltered ? 'Try switching to All to browse every listing.' : 'Upload the first property with up to 5 photos.'
+        }</p>
+        ${
+          isFiltered
+            ? `<button type="button" id="explore-clear-type-btn" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">Show All Properties</button>`
+            : `<button type="button" id="explore-empty-upload-btn" class="btn-accent px-5 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">+ Upload Property</button>`
+        }
       </div>
     `;
+    document.getElementById('explore-clear-type-btn')?.addEventListener('click', () => {
+      state.exploreTypeFilter = 'All';
+      state.visibleCount = EXPLORE_PAGE_STEP;
+      renderExploreView();
+    });
     document.getElementById('explore-empty-upload-btn')?.addEventListener('click', () => openPropertyEditorPage(null, 'explore'));
     return;
   }
 
-  renderExploreAIRecommendations(source);
   container.innerHTML = feedItems.map((item) => buildPropertyCardHtml(item, { layout: 'grid' })).join('');
 }
 
@@ -1419,8 +1165,10 @@ function loadMoreExploreProperties() {
 
   setTimeout(() => {
     if (canFetchMoreFromDb && state.visibleCount >= state.listings.length) {
-      state.visibleCount += EXPLORE_PAGE_STEP;
-      state.dbQueryLimit = Math.min(200, state.dbQueryLimit + DB_QUERY_STEP);
+      const pageStep = state.dataSaver ? DATA_SAVER_DB_STEP : EXPLORE_PAGE_STEP;
+      const dbStep = state.dataSaver ? DATA_SAVER_DB_STEP : DB_QUERY_STEP;
+      state.visibleCount += pageStep;
+      state.dbQueryLimit = Math.min(200, state.dbQueryLimit + dbStep);
       state.hasUserScrolledExplore = false;
       state.lastExploreAppendAt = Date.now();
       attachPublicListingsListener();
@@ -1736,7 +1484,7 @@ function renderSearchView() {
       relatedEl.innerHTML = `
         <div class="pt-6 border-t border-hairline space-y-4">
           <div>
-            <p class="text-[11px] font-semibold uppercase tracking-wide accent-text">AI Keyword Recommendations</p>
+            <p class="text-xs font-semibold accent-text">Suggested for You</p>
             <h3 class="font-display text-2xl font-semibold text-primary-theme">${escapeHtml(heading)}</h3>
             <p class="text-xs text-secondary-theme mt-0.5">${escapeHtml(subtext)}</p>
           </div>
@@ -1881,12 +1629,6 @@ function renderMyListingsView() {
   const allItems = state.myListings;
   const rentItems = allItems.filter((item) => isRentalListingType(item.listingType));
   const saleItems = allItems.filter((item) => !isRentalListingType(item.listingType));
-  const userWarnings = getUserRentalWarnings();
-  const ownerRentWarnCount = rentItems.filter((item) => {
-    if (item.status !== 'Booked') return false;
-    const stats = getRentalAgreementStats(item);
-    return stats.hasDates && (stats.urgency === 'expiring_soon' || stats.urgency === 'expired');
-  }).length;
 
   const countAllEl = document.getElementById('mylist-count-all');
   const countRentEl = document.getElementById('mylist-count-rent');
@@ -1896,8 +1638,8 @@ function renderMyListingsView() {
   if (countRentEl) countRentEl.textContent = String(rentItems.length);
   if (countSaleEl) countSaleEl.textContent = String(saleItems.length);
   if (rentWarnBadge) {
-    rentWarnBadge.textContent = String(userWarnings.length);
-    rentWarnBadge.classList.toggle('hidden', userWarnings.length === 0);
+    rentWarnBadge.textContent = '0';
+    rentWarnBadge.classList.add('hidden');
   }
 
   document.querySelectorAll('.mylist-tab-btn').forEach((btn) => {
@@ -1913,53 +1655,8 @@ function renderMyListingsView() {
   }
 
   if (alertsEl) {
-    if (state.user && userWarnings.length > 0 && state.myListingsTab !== 'sale') {
-      alertsEl.classList.remove('hidden');
-      alertsEl.innerHTML = userWarnings
-        .map(({ item, role, stats }) => {
-          const isExpired = stats.urgency === 'expired';
-          const borderCol = isExpired ? '#b42318' : '#c2410c';
-          const isOwnerRole = role === 'Owner';
-          return `
-            <div class="rounded-2xl p-4 border flex flex-col sm:flex-row sm:items-center justify-between gap-3" style="border-color: ${borderCol}; background-color: ${isExpired ? 'rgba(180, 35, 24, 0.08)' : 'rgba(194, 65, 12, 0.08)'};">
-              <div class="min-w-0 space-y-1">
-                <div class="flex flex-wrap items-center gap-2 text-xs">
-                  <span class="font-bold" style="color: ${borderCol};">${isExpired ? 'Rental Time Completed ⚠' : 'Rental Expiring Soon ⚠'}</span>
-                  <span class="text-muted-theme">&middot;</span>
-                  <span class="font-semibold text-primary-theme truncate">${escapeHtml(item.title)}</span>
-                  <span class="text-[11px] text-secondary-theme">(${escapeHtml(role)})</span>
-                </div>
-                <p class="text-xs text-secondary-theme">${escapeHtml(stats.warningText)}</p>
-              </div>
-              <div class="flex flex-wrap items-center gap-2 shrink-0">
-                <button type="button" data-action="open-receipt" data-id="${escapeHtml(item.id)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
-                  Receipt
-                </button>
-                ${
-                  isOwnerRole
-                    ? `
-                      <button type="button" data-action="renew-rental" data-id="${escapeHtml(item.id)}" class="btn-accent px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
-                        Renew Agreement
-                      </button>
-                      <button type="button" data-action="ask-release" data-id="${escapeHtml(item.id)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
-                        Mark Available
-                      </button>
-                    `
-                    : `
-                      <button type="button" data-action="open-detail" data-id="${escapeHtml(item.id)}" class="btn-accent px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
-                        View Property
-                      </button>
-                    `
-                }
-              </div>
-            </div>
-          `;
-        })
-        .join('');
-    } else {
-      alertsEl.classList.add('hidden');
-      alertsEl.innerHTML = '';
-    }
+    alertsEl.classList.add('hidden');
+    alertsEl.innerHTML = '';
   }
 
   if (!container) return;
@@ -1968,7 +1665,7 @@ function renderMyListingsView() {
     container.innerHTML = `
       <div class="surface-card rounded-2xl p-10 text-center max-w-xl mx-auto">
         <h3 class="font-display text-2xl font-semibold text-primary-theme mb-2">No properties listed yet</h3>
-        <p class="text-sm text-secondary-theme mb-6">Sign in with email or Google to list your apartments, villas, or PGs with up to 5 resized photos.</p>
+        <p class="text-sm text-secondary-theme mb-6">Sign in with email or Google to post your apartments, villas, or PGs with up to 5 photos.</p>
         <div class="flex flex-wrap items-center justify-center gap-3">
           <button type="button" id="mylist-signin-btn" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
             Sign In
@@ -1984,97 +1681,31 @@ function renderMyListingsView() {
     return;
   }
 
-  if (!state.myListingsLoaded && state.user.emailVerified) {
+  if (!state.myListingsLoaded) {
     container.innerHTML = `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">${renderPropertySkeletonCardsHtml(VIEW_BATCH_SIZE, 'mini')}</div>`;
     return;
   }
 
-  const unverifiedSellNoticeHtml = !isUserDocumentVerified()
-    ? (() => {
-        const gateInfo = getVerificationGateDetails('publish or sell properties');
-        return `
-          <div class="surface-card rounded-2xl p-4 sm:p-5 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-[var(--border-strong)]">
-            <div class="min-w-0">
-              <p class="text-sm font-semibold text-primary-theme">${escapeHtml(gateInfo.title)}</p>
-              <p class="text-xs text-secondary-theme mt-0.5">${escapeHtml(gateInfo.description)}</p>
-            </div>
-            <button type="button" id="mylist-verify-now-btn" class="btn-accent px-4 py-2 rounded-xl text-xs font-semibold shrink-0 cursor-pointer min-h-[40px]">
-              ${escapeHtml(gateInfo.ctaLabel)}
-            </button>
-          </div>
-        `;
-      })()
-    : '';
-
-  const tenantRentals = state.myListingsTab === 'rent' ? getTenantActiveRentals() : [];
-
-  if (allItems.length === 0 && tenantRentals.length === 0) {
+  if (allItems.length === 0) {
     container.innerHTML = `
-      ${unverifiedSellNoticeHtml}
       <div class="surface-card rounded-2xl p-10 text-center max-w-xl mx-auto">
         <h3 class="font-display text-2xl font-semibold text-primary-theme mb-2">No property listed yet</h3>
         <p class="text-sm text-secondary-theme mb-6">
-          ${
-            isUserDocumentVerified()
-              ? "You don't have any active listings. Upload your first property with up to 5 photos."
-              : 'Verify your identity or ownership document first to publish and sell properties on Gharana.'
-          }
+          Publish your first direct property listing with up to 5 photos. No brokerage or closing fees.
         </p>
         <button type="button" id="mylist-empty-post-btn" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
-          ${isUserDocumentVerified() ? '+ Upload Property' : 'Verify Account to Sell →'}
+          + Upload Property
         </button>
       </div>
     `;
-    document.getElementById('mylist-verify-now-btn')?.addEventListener('click', () => switchView('verify'));
     document.getElementById('mylist-empty-post-btn')?.addEventListener('click', () => {
-      if (isUserDocumentVerified()) {
-        openPropertyEditorPage(null, 'my-listings');
-      } else {
-        switchView('verify');
-      }
+      openPropertyEditorPage(null, 'my-listings');
     });
     return;
   }
 
-  let filteredListings =
+  const filteredListings =
     state.myListingsTab === 'rent' ? [...rentItems] : state.myListingsTab === 'sale' ? [...saleItems] : [...allItems];
-
-  if (state.myListingsTab === 'rent') {
-    filteredListings.sort((a, b) => {
-      const score = (x) => {
-        if (x.status !== 'Booked') return 2;
-        const st = getRentalAgreementStats(x);
-        if (st.urgency === 'expired') return 0;
-        if (st.urgency === 'expiring_soon') return 1;
-        return 1.5;
-      };
-      return score(a) - score(b);
-    });
-  }
-
-  const rentSummaryStripHtml =
-    state.myListingsTab === 'rent'
-      ? `
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
-          <div class="surface-card rounded-xl p-3.5">
-            <p class="text-[11px] text-muted-theme">Total Rent &amp; PG</p>
-            <p class="font-display text-xl font-semibold text-primary-theme tabular-nums mt-0.5">${rentItems.length}</p>
-          </div>
-          <div class="surface-card rounded-xl p-3.5">
-            <p class="text-[11px] text-muted-theme">Active Rented</p>
-            <p class="font-display text-xl font-semibold accent-text tabular-nums mt-0.5">${rentItems.filter((x) => x.status === 'Booked').length}</p>
-          </div>
-          <div class="surface-card rounded-xl p-3.5">
-            <p class="text-[11px] text-muted-theme">Available for Rent</p>
-            <p class="font-display text-xl font-semibold text-primary-theme tabular-nums mt-0.5">${rentItems.filter((x) => x.status === 'Available').length}</p>
-          </div>
-          <div class="surface-card rounded-xl p-3.5">
-            <p class="text-[11px] text-muted-theme">Expiring / Due</p>
-            <p class="font-display text-xl font-semibold tabular-nums mt-0.5" style="color: ${ownerRentWarnCount > 0 ? '#c2410c' : 'var(--text-primary)'};">${ownerRentWarnCount}</p>
-          </div>
-        </div>
-      `
-      : '';
 
   const visibleListings =
     state.myListingsTab === 'all' ? filteredListings.slice(0, state.myListingsVisibleCount) : filteredListings;
@@ -2102,7 +1733,7 @@ function renderMyListingsView() {
             ${state.myListingsTab === 'rent' ? 'No Rent or PG listings published yet' : 'No Sale listings published yet'}
           </p>
           <p class="text-xs text-secondary-theme mb-4">
-            ${state.myListingsTab === 'rent' ? 'Upload a Rent or PG property to track agreement dates, expiry warnings, and rental receipts.' : 'Upload a Sale property to track buyer closing and sale receipts.'}
+            Upload a direct property listing with up to 5 photos.
           </p>
           <button type="button" id="mylist-tab-empty-post-btn" class="btn-accent px-5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
             + Upload Property
@@ -2111,51 +1742,7 @@ function renderMyListingsView() {
       `
       : '';
 
-  const tenantSectionHtml =
-    tenantRentals.length > 0
-      ? `
-        <div class="mt-8 pt-6 border-t border-hairline space-y-4">
-          <div>
-            <p class="text-xs font-semibold text-muted-theme">Tenant View</p>
-            <h3 class="font-display text-xl font-semibold text-primary-theme">Homes You Currently Rent (${tenantRentals.length})</h3>
-          </div>
-          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            ${tenantRentals
-              .map((item) => {
-                const cover = safeMediaSrc(item.photos && item.photos[0]);
-                return `
-                  <article class="property-card rounded-2xl p-4 flex flex-col justify-between gap-3.5 h-full">
-                    <div class="flex items-start gap-3.5 min-w-0">
-                      <div class="w-24 h-24 rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}">
-                        <img src="${escapeHtml(cover)}" alt="${escapeHtml(item.title)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
-                      </div>
-                      <div class="flex-1 min-w-0">
-                        <p class="text-[11px] font-medium text-muted-theme truncate">${escapeHtml(item.listingType)} &middot; Host: ${escapeHtml(item.ownerName || 'Owner')}</p>
-                        <h4 class="font-display text-base font-semibold text-primary-theme line-clamp-2 leading-snug cursor-pointer hover:underline mt-0.5" data-action="open-detail" data-id="${escapeHtml(item.id)}">${escapeHtml(item.title)}</h4>
-                        <p class="font-display text-sm font-bold accent-text tabular-nums mt-1">${escapeHtml(formatINR(item.price, item.listingType))}</p>
-                      </div>
-                    </div>
-                    ${renderRentalTimerHtml(item, true)}
-                    <div class="pt-3 border-t border-hairline flex items-center justify-end gap-2">
-                      <button type="button" data-action="open-receipt" data-id="${escapeHtml(item.id)}" class="btn-accent px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
-                        Receipt
-                      </button>
-                      <button type="button" data-action="open-detail" data-id="${escapeHtml(item.id)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
-                        View
-                      </button>
-                    </div>
-                  </article>
-                `;
-              })
-              .join('')}
-          </div>
-        </div>
-      `
-      : '';
-
   container.innerHTML = `
-    ${unverifiedSellNoticeHtml}
-    ${rentSummaryStripHtml}
     ${emptyFilteredHtml}
     ${
       visibleListings.length > 0
@@ -2165,109 +1752,66 @@ function renderMyListingsView() {
               .map((item) => {
                 const cover = safeMediaSrc(item.photos && item.photos[0]);
                 const isPendingDelete = state.pendingDeleteId === item.id;
-                const isPendingRelease = state.pendingReleaseId === item.id;
-                const isRental = isRentalListingType(item.listingType);
-                const canReceipt = item.status === 'Booked' || item.status === 'Sold';
-                const rentalTimerHtml = isRental && item.status === 'Booked' ? renderRentalTimerHtml(item, true) : '';
+                const isPendingSold = state.pendingSoldId === item.id;
+                const isUpdatingStatus = state.updatingStatusIds.has(item.id);
+                const isSold = item.status === 'Sold';
+                const isClosed = isSold || item.status === 'Booked';
+                const statusLabel = isSold ? 'Sold' : item.status === 'Booked' ? 'Owner Closed' : 'Active Listing';
+                const statusColor = isSold ? 'var(--status-danger)' : isClosed ? 'var(--text-muted)' : 'var(--status-verified)';
 
                 return `
                   <article class="property-card rounded-2xl p-4 flex flex-col justify-between gap-3.5 h-full">
-                    <div class="space-y-3">
-                      <div class="flex items-start gap-3.5 min-w-0">
-                        <div class="w-24 h-24 rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}">
-                          <img src="${escapeHtml(cover)}" alt="${escapeHtml(item.title)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
-                        </div>
-
-                        <div class="flex-1 min-w-0">
-                          <p class="text-[11px] font-medium text-muted-theme truncate">
-                            ${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)} &middot; ${(item.photos || []).length}/5
-                          </p>
-                          <h3 class="font-display text-base font-semibold text-primary-theme line-clamp-2 leading-snug mt-0.5 cursor-pointer hover:underline" data-action="open-detail" data-id="${escapeHtml(item.id)}">
-                            ${escapeHtml(item.title)}
-                          </h3>
-                          <p class="text-xs text-secondary-theme mt-1 truncate">${escapeHtml(item.locality)}, ${escapeHtml(item.city)}</p>
-                          <div class="flex flex-wrap items-center gap-2 mt-1.5">
-                            <p class="font-display text-sm font-bold text-primary-theme tabular-nums">${escapeHtml(formatINR(item.price, item.listingType))}</p>
-                            ${
-                              item.status === 'Sold' && item.saleVerified
-                                ? `<span class="text-[10px] font-semibold" style="color: var(--status-verified);">Sale Verified ✓</span>`
-                                : item.status === 'Sold'
-                                  ? `<span class="text-[10px] font-semibold" style="color: var(--status-pending);">Verify Pending</span>`
-                                  : ''
-                            }
-                          </div>
-                        </div>
+                    <div class="flex items-start gap-3.5 min-w-0">
+                      <div class="relative w-24 h-24 rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}">
+                        <img src="${escapeHtml(cover)}" alt="${escapeHtml(item.title)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover ${isSold ? 'opacity-75' : ''}" />
+                        ${isSold ? `<span class="sold-stamp pointer-events-none absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase leading-none">Sold</span>` : ''}
                       </div>
 
-                      ${rentalTimerHtml}
+                      <div class="flex-1 min-w-0">
+                        <p class="text-[11px] font-medium text-muted-theme truncate">
+                          ${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)} &middot; ${(item.photos || []).length}/5
+                        </p>
+                        <h3 class="font-display text-base font-semibold text-primary-theme line-clamp-2 leading-snug mt-0.5 cursor-pointer hover:underline" data-action="open-detail" data-id="${escapeHtml(item.id)}">
+                          ${escapeHtml(item.title)}
+                        </h3>
+                        <p class="text-xs text-secondary-theme mt-1 truncate">${escapeHtml(item.locality)}, ${escapeHtml(item.city)}</p>
+                        <p class="font-display text-sm font-bold text-primary-theme tabular-nums mt-1.5">${escapeHtml(formatINR(item.price, item.listingType))}</p>
+                      </div>
                     </div>
 
                     <div class="pt-3 border-t border-hairline space-y-2.5">
                       <div class="flex items-center justify-between gap-2 text-[11px] font-semibold">
-                        <span style="color: ${
-                          item.status === 'Sold'
-                            ? item.saleVerified
-                              ? 'var(--status-verified)'
-                              : 'var(--status-pending)'
-                            : item.status === 'Booked'
-                              ? 'var(--accent-primary)'
-                              : 'var(--text-secondary)'
-                        };">
-                          ${
-                            item.status === 'Sold'
-                              ? item.saleVerified
-                                ? 'Sold · Docs Verified ✓'
-                                : 'Sold · Docs Uploaded'
-                              : item.status === 'Booked'
-                                ? isRental
-                                  ? 'Booked · Active Rental'
-                                  : 'Booked · Docs Uploaded'
-                                : 'Available · Auto'
-                          }
+                        <span style="color: ${statusColor};">
+                          ${escapeHtml(statusLabel)}
                         </span>
                         <span class="text-muted-theme font-medium tabular-nums">${Number(item.bedrooms)} BHK</span>
                       </div>
 
                       <div class="flex items-center gap-2 flex-wrap">
-                        <button type="button" data-action="open-sold-docs" data-id="${escapeHtml(item.id)}" class="btn-outline px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold accent-text cursor-pointer min-h-[42px] sm:min-h-[36px]">
-                          ${
-                            isRental
-                              ? item.status === 'Booked'
-                                ? 'Renew / Docs'
-                                : 'Book / Docs'
-                              : item.status === 'Sold'
-                                ? 'Sale Docs'
-                                : item.status === 'Booked'
-                                  ? 'Closing Docs'
-                                  : 'Close Sale'
-                          }
+                        <button type="button" data-action="open-detail" data-id="${escapeHtml(item.id)}" class="btn-accent px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
+                          View
                         </button>
                         ${
-                          canReceipt
+                          isSold
                             ? `
-                              <button type="button" data-action="open-receipt" data-id="${escapeHtml(item.id)}" class="btn-accent px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
-                                Receipt
+                              <button type="button" data-action="mark-available" data-id="${escapeHtml(item.id)}" ${isUpdatingStatus ? 'disabled' : ''} class="btn-outline px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px] disabled:opacity-60" style="color: var(--status-verified);">
+                                ${isUpdatingStatus ? 'Saving...' : 'Mark Available'}
                               </button>
                             `
-                            : ''
-                        }
-                        ${
-                          isRental && item.status === 'Booked'
-                            ? isPendingRelease
+                            : isPendingSold
                               ? `
-                                <button type="button" data-action="confirm-release" data-id="${escapeHtml(item.id)}" class="btn-accent px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
-                                  Set Available
+                                <button type="button" data-action="confirm-sold" data-id="${escapeHtml(item.id)}" ${isUpdatingStatus ? 'disabled' : ''} class="px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold text-white cursor-pointer min-h-[42px] sm:min-h-[36px] disabled:opacity-60" style="background-color: #6d213c;">
+                                  ${isUpdatingStatus ? 'Saving...' : 'Confirm Sold'}
                                 </button>
-                                <button type="button" data-action="cancel-release" class="btn-outline px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
+                                <button type="button" data-action="cancel-sold" class="btn-outline px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
                                   Cancel
                                 </button>
                               `
                               : `
-                                <button type="button" data-action="ask-release" data-id="${escapeHtml(item.id)}" class="btn-outline px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
-                                  Available
+                                <button type="button" data-action="ask-sold" data-id="${escapeHtml(item.id)}" class="btn-outline px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
+                                  Mark Sold
                                 </button>
                               `
-                            : ''
                         }
                         <button type="button" data-action="share-property" data-id="${escapeHtml(item.id)}" class="btn-outline px-3 py-2 sm:py-1.5 rounded-xl text-xs sm:text-[11px] font-semibold cursor-pointer min-h-[42px] sm:min-h-[36px]">
                           Share
@@ -2302,139 +1846,9 @@ function renderMyListingsView() {
         `
         : ''
     }
-    ${tenantSectionHtml}
   `;
-  document.getElementById('mylist-verify-now-btn')?.addEventListener('click', () => switchView('verify'));
   document.getElementById('mylist-load-more-btn')?.addEventListener('click', loadMoreMyListings);
   document.getElementById('mylist-tab-empty-post-btn')?.addEventListener('click', () => openPropertyEditorPage(null, 'my-listings'));
-}
-
-function renderVerifyView() {
-  const container = document.getElementById('verify-content');
-  if (!container) return;
-
-  if (!state.user) {
-    container.innerHTML = `
-      <div class="surface-card rounded-2xl p-10 text-center max-w-xl mx-auto">
-        <h3 class="font-display text-2xl font-semibold text-primary-theme mb-2">Sign in to verify your identity</h3>
-        <p class="text-sm text-secondary-theme mb-6">
-          Upload an identity document or property deed in compressed Base64 format to earn the Document Verified trust status on your profile and listings.
-        </p>
-        <button type="button" id="verify-signin-btn" class="btn-accent px-6 py-3 rounded-xl text-sm font-semibold cursor-pointer">
-          Sign In
-        </button>
-      </div>
-    `;
-    document.getElementById('verify-signin-btn')?.addEventListener('click', handleSignInClick);
-    return;
-  }
-
-  const p = state.profile || { verificationStatus: 'unverified' };
-  const vr = state.verificationRequest;
-  const vStatus = p.verificationStatus || 'unverified';
-
-  let trustBannerStyle = 'color: var(--text-secondary);';
-  let trustHeading = 'Identity Not Verified Yet';
-  let trustDesc = 'Upload a government ID or property deed to earn the Document Verified trust indicator across all your property listings.';
-
-  if (vStatus === 'pending') {
-    trustBannerStyle = 'color: var(--status-pending);';
-    trustHeading = 'Verification Under Review';
-    trustDesc = 'Your trust document has been securely saved and is awaiting verification review.';
-  } else if (vStatus === 'verified') {
-    trustBannerStyle = 'color: var(--status-verified);';
-    trustHeading = 'Document Verified Account';
-    trustDesc = 'Your trust verification is active. All your property listings display the Document Verified label.';
-  } else if (vStatus === 'rejected') {
-    trustBannerStyle = 'color: var(--status-danger);';
-    trustHeading = 'Document Needs Re-Submission';
-    trustDesc = vr?.reviewNote ? `Review note: ${vr.reviewNote}` : 'Please upload a clearer photo of your document.';
-  }
-
-  container.innerHTML = `
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
-      <!-- Trust Status & Submitted Document -->
-      <div class="lg:col-span-5 space-y-6">
-        <div class="surface-card rounded-2xl p-6 sm:p-7">
-          <p class="text-xs font-semibold text-muted-theme mb-1">Current Trust Status</p>
-          <h3 class="font-display text-2xl font-semibold" style="${trustBannerStyle}">${escapeHtml(trustHeading)}</h3>
-          <p class="text-sm text-secondary-theme mt-3 leading-relaxed">${escapeHtml(trustDesc)}</p>
-
-          ${
-            vr && sanitizeMediaUrl(vr.docImageBase64, '')
-              ? `
-                <div class="mt-6 surface-subtle rounded-xl p-4">
-                  <div class="flex items-center justify-between text-xs mb-2.5">
-                    <span class="font-semibold text-primary-theme">${escapeHtml(vr.docType)} · ${escapeHtml(vr.docNumberMasked)}</span>
-                    <span class="font-semibold" style="${trustBannerStyle}">${escapeHtml(vr.status)}</span>
-                  </div>
-                  <img src="${escapeHtml(sanitizeMediaUrl(vr.docImageBase64, ''))}" alt="Submitted trust document" class="w-full h-44 object-cover rounded-lg bg-white" />
-                </div>
-              `
-              : ''
-          }
-        </div>
-
-        <div class="surface-subtle rounded-2xl p-5 text-xs text-secondary-theme space-y-2">
-          <p class="font-semibold text-primary-theme">Why verify your document?</p>
-          <p>1. Only Document-Verified users can buy properties, send purchase/visit requests, or list &amp; sell properties on Gharana.</p>
-          <p>2. Your submitted document is stored privately and only visible to you and the admin trust desk.</p>
-          <p>3. Verified members display the Document Verified trust label on every profile and property card.</p>
-        </div>
-      </div>
-
-      <!-- Submission Form -->
-      <div class="lg:col-span-7 surface-card rounded-2xl p-6 sm:p-7">
-        <h3 class="font-display text-xl font-semibold text-primary-theme mb-1">Submit Verification Document</h3>
-        <p class="text-xs text-muted-theme mb-6">Images are compressed automatically into lightweight Base64 JPEG.</p>
-
-        ${
-          vStatus === 'verified'
-            ? `
-              <div class="surface-subtle rounded-xl p-5 text-sm text-secondary-theme">
-                Your identity document has been verified. All your current and future listings automatically show as Document Verified.
-              </div>
-            `
-            : `
-              <form id="verification-form" class="space-y-5">
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label for="verify-doc-type" class="block text-xs font-semibold text-secondary-theme mb-1.5">Document Type</label>
-                    <select id="verify-doc-type" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm">
-                      <option value="Aadhaar Card" ${vr?.docType === 'Aadhaar Card' ? 'selected' : ''}>Aadhaar Card</option>
-                      <option value="PAN Card" ${vr?.docType === 'PAN Card' ? 'selected' : ''}>PAN Card</option>
-                      <option value="Passport" ${vr?.docType === 'Passport' ? 'selected' : ''}>Passport</option>
-                      <option value="Driving License" ${vr?.docType === 'Driving License' ? 'selected' : ''}>Driving License</option>
-                      <option value="Property Deed" ${vr?.docType === 'Property Deed' ? 'selected' : ''}>Property Ownership Deed</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label for="verify-doc-num" class="block text-xs font-semibold text-secondary-theme mb-1.5">Document Last 4 Digits / Ref</label>
-                    <input id="verify-doc-num" type="text" required minlength="4" maxlength="32" placeholder="e.g., XXXX-4829" value="${escapeHtml(vr?.docNumberMasked || '')}" class="input-field w-full rounded-xl px-4 py-2.5 text-sm tabular-nums" />
-                  </div>
-                </div>
-
-                <div>
-                  <label for="verify-doc-file" class="block text-xs font-semibold text-secondary-theme mb-1.5">Upload Document Photo (Base64)</label>
-                  <input id="verify-doc-file" type="file" accept="image/*" ${vr?.docImageBase64 ? '' : 'required'} class="input-field w-full rounded-xl px-3 py-2.5 text-xs" />
-                  <div id="verify-doc-preview" class="mt-3"></div>
-                </div>
-
-                <div class="pt-2 flex justify-end">
-                  <button type="submit" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
-                    ${vStatus === 'pending' ? 'Update Submitted Document' : 'Submit for Trust Verification'}
-                  </button>
-                </div>
-              </form>
-            `
-        }
-      </div>
-    </div>
-  `;
-
-  document.getElementById('verification-form')?.addEventListener('submit', handleVerificationSubmit);
-  document.getElementById('verify-doc-file')?.addEventListener('change', handleVerificationFilePreview);
 }
 
 function renderProfileView() {
@@ -2443,17 +1857,33 @@ function renderProfileView() {
 
   if (!state.user) {
     container.innerHTML = `
-      <div class="surface-card rounded-2xl p-10 text-center max-w-xl mx-auto">
-        <h3 class="font-display text-2xl font-semibold text-primary-theme mb-2">Connect your profile</h3>
-        <p class="text-sm text-secondary-theme mb-6">
-          Sign in with email or Google to view your profile, save favorite properties, and publish listings.
-        </p>
-        <button type="button" id="profile-signin-btn" class="btn-accent px-6 py-3 rounded-xl text-sm font-semibold cursor-pointer">
-          Sign In
-        </button>
+      <div class="surface-card rounded-2xl overflow-hidden max-w-xl mx-auto">
+        <div class="profile-classic-band h-20"></div>
+        <div class="p-7 sm:p-10 text-center space-y-5">
+          <div class="w-16 h-16 -mt-15 mx-auto rounded-2xl profile-avatar-frame accent-soft-bg flex items-center justify-center font-display text-2xl font-semibold">
+            G
+          </div>
+          <div class="space-y-1.5">
+            <h3 class="font-display text-2xl font-semibold text-primary-theme">Welcome to Gharana</h3>
+            <p class="text-sm text-secondary-theme leading-relaxed max-w-sm mx-auto">
+              Sign in to manage your property listings, keep a shortlist of saved homes, and customize your reading preferences.
+            </p>
+          </div>
+          <div class="pt-1 flex flex-col sm:flex-row items-center justify-center gap-2.5">
+            <button type="button" id="profile-signin-btn" class="btn-accent w-full sm:w-auto px-7 py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
+              Sign In or Create Account
+            </button>
+            <button type="button" data-nav="explore" class="btn-outline w-full sm:w-auto px-5 py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
+              Browse Homes
+            </button>
+          </div>
+        </div>
       </div>
     `;
     document.getElementById('profile-signin-btn')?.addEventListener('click', handleSignInClick);
+    container.querySelectorAll('[data-nav]').forEach((btn) => {
+      btn.addEventListener('click', () => switchView(btn.getAttribute('data-nav')));
+    });
     return;
   }
 
@@ -2464,51 +1894,35 @@ function renderProfileView() {
     city: '',
     role: 'Seeker',
     bio: '',
-    avatarBase64: '',
-    verificationStatus: 'unverified'
+    avatarBase64: ''
   };
-
-  const vStatus = p.verificationStatus || 'unverified';
-  const isVerified = vStatus === 'verified';
-  const trustSummary = isVerified
-    ? 'Verified Member'
-    : vStatus === 'pending'
-      ? 'Verification Pending'
-      : vStatus === 'rejected'
-        ? 'Verification Rejected'
-        : 'Unverified';
 
   const roleLabel =
     p.role === 'Owner'
       ? 'Property Owner'
       : p.role === 'Broker'
-        ? 'Agent / Broker'
+        ? 'Property Lister'
         : 'Home Seeker';
 
   const safeProfileAvatar = sanitizeMediaUrl(p.avatarBase64, '');
   const avatarHtml = safeProfileAvatar
-    ? `<img src="${escapeHtml(safeProfileAvatar)}" alt="${escapeHtml(p.displayName)}" class="w-20 h-20 sm:w-28 sm:h-28 rounded-full object-cover shrink-0 border-2 border-hairline p-0.5" />`
-    : `<div class="w-20 h-20 sm:w-28 sm:h-28 rounded-full accent-soft-bg flex items-center justify-center font-display text-2xl sm:text-3xl font-semibold shrink-0 border-2 border-hairline">${escapeHtml(getInitials(p.displayName))}</div>`;
+    ? `<img src="${escapeHtml(safeProfileAvatar)}" alt="${escapeHtml(p.displayName)}" loading="lazy" decoding="async" class="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover shrink-0 profile-avatar-frame" />`
+    : `<div class="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl profile-avatar-frame accent-soft-bg flex items-center justify-center font-display text-2xl sm:text-3xl font-semibold shrink-0">${escapeHtml(getInitials(p.displayName))}</div>`;
 
-  const verifiedTickHtml = isVerified
-    ? `<svg class="w-4 h-4 shrink-0 accent-text" viewBox="0 0 24 24" fill="currentColor" aria-label="Verified"><path d="M12 2l2.39 2.09 3.12-.36.93 3 2.75 1.56-.92 3 .92 3-2.75 1.56-.93 3-3.12-.36L12 22l-2.39-2.09-3.12.36-.93-3-2.75-1.56.92-3-.92-3 2.75-1.56.93-3 3.12.36L12 2zm-1.1 13.4l5.2-5.2-1.4-1.4-3.8 3.8-1.7-1.7-1.4 1.4 3.1 3.1z"/></svg>`
-    : '';
-
-  const totalRequests = state.incomingRequests.length + state.outgoingRequests.length;
   const activeTab = state.profileTab === 'saved' ? 'saved' : 'listings';
   const liveById = new Map(state.listings.map((item) => [item.id, item]));
 
   let gridContentHtml = '';
   if (activeTab === 'listings') {
     if (!state.myListingsLoaded) {
-      gridContentHtml = `<div class="grid grid-cols-3 gap-1.5 sm:gap-3 mt-4">${renderPropertySkeletonCardsHtml(VIEW_BATCH_SIZE, 'square')}</div>`;
+      gridContentHtml = `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 mt-5">${renderPropertySkeletonCardsHtml(VIEW_BATCH_SIZE, 'grid')}</div>`;
     } else if (state.myListings.length === 0) {
       gridContentHtml = `
-        <div class="surface-card rounded-2xl p-8 text-center max-w-md mx-auto mt-6">
-          <h4 class="font-display text-lg font-semibold text-primary-theme mb-1.5">No property listed yet</h4>
-          <p class="text-xs text-secondary-theme mb-5">Upload your first property to showcase it on your profile and in Explore.</p>
-          <button type="button" id="profile-empty-post-btn" class="btn-accent px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer">
-            + Upload Property
+        <div class="surface-card rounded-2xl p-8 sm:p-10 text-center max-w-lg mx-auto mt-6">
+          <h4 class="font-display text-xl font-semibold text-primary-theme mb-1.5">No properties listed yet</h4>
+          <p class="text-sm text-secondary-theme mb-5">Post your first rental, sale, or PG listing so visitors can contact you directly.</p>
+          <button type="button" id="profile-empty-post-btn" class="btn-accent px-6 py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px]">
+            + Post a Property
           </button>
         </div>
       `;
@@ -2526,38 +1940,74 @@ function renderProfileView() {
 
       gridContentHtml = `
         <div class="mt-4 flex items-center justify-between gap-3">
-          <p class="text-xs font-medium text-secondary-theme tabular-nums">${state.myListings.length} ${state.myListings.length === 1 ? 'listing' : 'listings'}</p>
-          <div class="flex items-center gap-2">
-            <button type="button" data-nav="my-listings" class="btn-outline px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">
-              Manage
-            </button>
-            <button type="button" id="profile-upload-btn" class="btn-accent px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">
-              + Upload
-            </button>
-          </div>
+          <p class="text-xs sm:text-sm text-secondary-theme tabular-nums">${state.myListings.length} published ${state.myListings.length === 1 ? 'listing' : 'listings'}</p>
+          <button type="button" data-nav="my-listings" class="text-xs font-semibold accent-text hover:underline cursor-pointer py-1">
+            Manage All Listings →
+          </button>
         </div>
-        <div class="grid grid-cols-3 gap-1.5 sm:gap-3 mt-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 mt-3">
           ${visibleListings
             .map((item) => {
               const cover = safeMediaSrc(item.photos && item.photos[0]);
-              const statusTag =
-                item.status && item.status !== 'Available'
-                  ? `<span class="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/70 text-white text-[10px] font-semibold">${escapeHtml(item.status)}</span>`
-                  : '';
+              const isSold = item.status === 'Sold';
+              const isClosed = item.status === 'Booked' || isSold;
+              const isPendingSold = state.pendingSoldId === item.id;
+              const isUpdatingStatus = state.updatingStatusIds.has(item.id);
+              const statusLabel = isSold ? 'Sold' : isClosed ? 'Owner Closed' : 'Listed';
               return `
-                <div class="group relative aspect-square rounded-lg sm:rounded-xl overflow-hidden surface-subtle cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}" data-return-view="profile">
-                  <img src="${escapeHtml(cover)}" alt="${escapeHtml(item.title)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
-                  ${statusTag}
-                  <div class="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 bg-gradient-to-t from-black/80 via-black/35 to-transparent text-white">
-                    <p class="text-[11px] sm:text-xs font-bold tabular-nums leading-tight">${escapeHtml(formatINR(item.price, item.listingType))}</p>
-                    <p class="text-[10px] sm:text-[11px] text-white/90 truncate hidden sm:block">${escapeHtml(item.title)}</p>
+                <article class="property-card rounded-2xl overflow-hidden flex flex-col h-full">
+                  <div class="relative aspect-[16/10] overflow-hidden surface-subtle cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}" data-return-view="profile">
+                    <img src="${escapeHtml(cover)}" alt="${escapeHtml(item.title)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover ${isSold ? 'opacity-80' : ''}" />
+                    ${isSold ? `<span class="sold-stamp pointer-events-none absolute top-2.5 left-2.5 px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase leading-none shadow-sm">Sold</span>` : ''}
+                    <div class="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/60 to-transparent"></div>
+                    <div class="pointer-events-none absolute bottom-2 left-3 right-3 flex items-center justify-between text-[11px] font-semibold text-white">
+                      <span>${escapeHtml(item.listingType || 'Listing')} &middot; ${escapeHtml(item.category || 'Home')}</span>
+                      <span>${escapeHtml(statusLabel)}</span>
+                    </div>
                   </div>
-                </div>
+                  <div class="p-4 flex-1 flex flex-col justify-between gap-3">
+                    <div class="space-y-1 min-w-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(item.id)}" data-return-view="profile">
+                      <div class="flex items-baseline justify-between gap-2">
+                        <p class="font-display text-lg font-bold text-primary-theme tabular-nums whitespace-nowrap">${escapeHtml(formatINR(item.price, item.listingType))}</p>
+                        <span class="text-xs text-muted-theme tabular-nums whitespace-nowrap">${Number(item.bedrooms || 0)} BHK &middot; ${Number(item.areaSqFt || 0).toLocaleString('en-IN')} sq.ft</span>
+                      </div>
+                      <h4 class="font-semibold text-[15px] leading-snug text-primary-theme line-clamp-1">${escapeHtml(item.title)}</h4>
+                      <p class="text-xs text-secondary-theme truncate">${escapeHtml(item.locality || '')}${item.city ? ', ' + escapeHtml(item.city) : ''}</p>
+                    </div>
+                    <div class="pt-3 border-t border-hairline flex items-center gap-2 flex-wrap">
+                      <button type="button" data-action="open-detail" data-id="${escapeHtml(item.id)}" data-return-view="profile" class="btn-accent flex-1 py-2 px-3 rounded-xl text-xs font-semibold cursor-pointer min-h-[40px] whitespace-nowrap">
+                        View
+                      </button>
+                      ${
+                        isSold
+                          ? `
+                            <button type="button" data-action="mark-available" data-id="${escapeHtml(item.id)}" ${isUpdatingStatus ? 'disabled' : ''} class="btn-outline px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer min-h-[40px] whitespace-nowrap disabled:opacity-60" style="color: var(--status-verified);">
+                              ${isUpdatingStatus ? 'Saving...' : 'Mark Available'}
+                            </button>
+                          `
+                          : isPendingSold
+                            ? `
+                              <button type="button" data-action="confirm-sold" data-id="${escapeHtml(item.id)}" ${isUpdatingStatus ? 'disabled' : ''} class="px-3 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer min-h-[40px] whitespace-nowrap disabled:opacity-60" style="background-color: #6d213c;">
+                                ${isUpdatingStatus ? 'Saving...' : 'Confirm Sold'}
+                              </button>
+                              <button type="button" data-action="cancel-sold" class="btn-outline px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer min-h-[40px] whitespace-nowrap">
+                                Cancel
+                              </button>
+                            `
+                            : `
+                              <button type="button" data-action="ask-sold" data-id="${escapeHtml(item.id)}" class="btn-outline px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer min-h-[40px] whitespace-nowrap">
+                                Mark Sold
+                              </button>
+                            `
+                      }
+                    </div>
+                  </div>
+                </article>
               `;
             })
             .join('')}
-          ${footerHtml}
         </div>
+        ${footerHtml}
       `;
     }
   } else {
@@ -2566,13 +2016,13 @@ function renderProfileView() {
       (s) => !state.deletedPropertyIds.has(s.propertyId)
     );
     if (!state.savedLoaded) {
-      gridContentHtml = `<div class="grid grid-cols-3 gap-1.5 sm:gap-3 mt-4">${renderPropertySkeletonCardsHtml(VIEW_BATCH_SIZE, 'square')}</div>`;
+      gridContentHtml = `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 mt-5">${renderPropertySkeletonCardsHtml(VIEW_BATCH_SIZE, 'grid')}</div>`;
     } else if (savedList.length === 0) {
       gridContentHtml = `
-        <div class="surface-card rounded-2xl p-8 text-center max-w-md mx-auto mt-6">
-          <h4 class="font-display text-lg font-semibold text-primary-theme mb-1.5">No saved homes yet</h4>
-          <p class="text-xs text-secondary-theme mb-5">Save homes while browsing Explore or Search to see them here.</p>
-          <button type="button" data-nav="explore" class="btn-accent px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer">
+        <div class="surface-card rounded-2xl p-8 sm:p-10 text-center max-w-lg mx-auto mt-6">
+          <h4 class="font-display text-xl font-semibold text-primary-theme mb-1.5">No saved homes yet</h4>
+          <p class="text-sm text-secondary-theme mb-5">Bookmark any home while browsing Explore or Search to revisit it quickly here.</p>
+          <button type="button" data-nav="explore" class="btn-accent px-6 py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px]">
             Explore Homes
           </button>
         </div>
@@ -2591,140 +2041,165 @@ function renderProfileView() {
 
       gridContentHtml = `
         <div class="mt-4 flex items-center justify-between gap-3">
-          <p class="text-xs font-medium text-secondary-theme tabular-nums">${savedList.length} saved ${savedList.length === 1 ? 'home' : 'homes'}</p>
-          <button type="button" data-nav="saved" class="btn-outline px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">
-            View All Saved
+          <p class="text-xs sm:text-sm text-secondary-theme tabular-nums">${savedList.length} saved ${savedList.length === 1 ? 'home' : 'homes'}</p>
+          <button type="button" data-nav="saved" class="text-xs font-semibold accent-text hover:underline cursor-pointer py-1">
+            Open Full Shortlist →
           </button>
         </div>
-        <div class="grid grid-cols-3 gap-1.5 sm:gap-3 mt-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 mt-3">
           ${visibleSaved
             .map((saved) => {
               const fullItem = liveById.get(saved.propertyId);
               const title = fullItem?.title || saved.title || 'Saved Property';
               const listingType = fullItem?.listingType || saved.listingType || 'Rent';
+              const category = fullItem?.category || saved.category || 'Home';
               const price = fullItem?.price ?? saved.price ?? 0;
+              const city = fullItem?.city || saved.city || '';
+              const locality = fullItem?.locality || saved.locality || '';
               const cover = safeMediaSrc((fullItem?.photos && fullItem.photos[0]) || saved.coverPhoto);
               return `
-                <div class="group relative aspect-square rounded-lg sm:rounded-xl overflow-hidden surface-subtle cursor-pointer" data-action="open-detail" data-id="${escapeHtml(saved.propertyId)}" data-return-view="profile">
-                  <img src="${escapeHtml(cover)}" alt="${escapeHtml(title)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
-                  <button type="button" data-action="toggle-save" data-id="${escapeHtml(saved.propertyId)}" title="Remove from saved" aria-label="Remove from saved" class="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/55 text-white text-[11px] flex items-center justify-center hover:bg-black/75 cursor-pointer">
-                    ♥
-                  </button>
-                  <div class="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 bg-gradient-to-t from-black/80 via-black/35 to-transparent text-white">
-                    <p class="text-[11px] sm:text-xs font-bold tabular-nums leading-tight">${escapeHtml(formatINR(price, listingType))}</p>
-                    <p class="text-[10px] sm:text-[11px] text-white/90 truncate hidden sm:block">${escapeHtml(title)}</p>
+                <article class="property-card rounded-2xl overflow-hidden flex flex-col h-full">
+                  <div class="relative aspect-[16/10] overflow-hidden surface-subtle cursor-pointer" data-action="open-detail" data-id="${escapeHtml(saved.propertyId)}" data-return-view="profile">
+                    <img src="${escapeHtml(cover)}" alt="${escapeHtml(title)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
+                    <div class="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/60 to-transparent"></div>
+                    <div class="pointer-events-none absolute bottom-2 left-3 text-[11px] font-semibold text-white">
+                      ${escapeHtml(listingType)} &middot; ${escapeHtml(category)}
+                    </div>
                   </div>
-                </div>
+                  <div class="p-4 flex-1 flex flex-col justify-between gap-3">
+                    <div class="space-y-1 min-w-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(saved.propertyId)}" data-return-view="profile">
+                      <p class="font-display text-lg font-bold text-primary-theme tabular-nums">${escapeHtml(formatINR(price, listingType))}</p>
+                      <h4 class="font-semibold text-[15px] leading-snug text-primary-theme line-clamp-1">${escapeHtml(title)}</h4>
+                      ${(locality || city) ? `<p class="text-xs text-secondary-theme truncate">${escapeHtml(locality)}${locality && city ? ', ' : ''}${escapeHtml(city)}</p>` : ''}
+                    </div>
+                    <div class="pt-3 border-t border-hairline flex items-center gap-2">
+                      <button type="button" data-action="open-detail" data-id="${escapeHtml(saved.propertyId)}" data-return-view="profile" class="btn-accent flex-1 py-2 rounded-xl text-xs font-semibold cursor-pointer min-h-[40px]">
+                        View Details
+                      </button>
+                      <button type="button" data-action="toggle-save" data-id="${escapeHtml(saved.propertyId)}" title="Remove from saved" aria-label="Remove from saved" class="btn-outline px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer min-h-[40px]">
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                </article>
               `;
             })
             .join('')}
-          ${footerHtml}
         </div>
+        ${footerHtml}
       `;
     }
   }
 
   container.innerHTML = `
-    <div>
-      <!-- Editorial Profile Header -->
-      <div class="surface-card rounded-3xl p-6 sm:p-8">
-        <div class="flex flex-col sm:flex-row sm:items-start gap-5 sm:gap-10">
-          <div class="flex items-center gap-4 sm:block">
-            ${avatarHtml}
-            <div class="sm:hidden min-w-0 flex-1">
-              <div class="flex items-center gap-1.5">
-                <h3 class="font-display text-xl font-semibold text-primary-theme truncate">${escapeHtml(p.displayName)}</h3>
-                ${verifiedTickHtml}
+    <div class="space-y-6">
+      <!-- Classic Heritage Dossier Profile Card -->
+      <div class="surface-card rounded-2xl overflow-hidden">
+        <div class="profile-classic-band h-20 sm:h-24"></div>
+
+        <div class="px-5 sm:px-8 pb-6 sm:pb-7">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 -mt-10 sm:-mt-12">
+            <div class="flex items-end gap-4 min-w-0">
+              ${avatarHtml}
+              <div class="min-w-0 pb-1">
+                <h3 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme leading-tight truncate">${escapeHtml(p.displayName)}</h3>
+                <p class="text-xs sm:text-sm text-secondary-theme mt-0.5 truncate">
+                  ${escapeHtml(roleLabel)}${p.city ? ' &middot; ' + escapeHtml(p.city) : ''} &middot; Gharana Member
+                </p>
               </div>
-              <p class="text-xs text-secondary-theme mt-0.5 truncate">${escapeHtml(roleLabel)}${p.city ? ' &middot; ' + escapeHtml(p.city) : ''}</p>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+              <button type="button" data-nav="profile-edit" class="btn-outline flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[42px] sm:min-h-[38px]">
+                Edit Profile
+              </button>
+              <button type="button" id="profile-upload-btn" class="btn-accent flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[42px] sm:min-h-[38px]">
+                + Post Property
+              </button>
             </div>
           </div>
 
-          <div class="flex-1 min-w-0">
-            <!-- Name + Edit Profile Row -->
-            <div class="flex flex-wrap items-center justify-between sm:justify-start gap-2.5 sm:gap-4">
-              <div class="hidden sm:flex items-center gap-1.5 min-w-0">
-                <h3 class="font-display text-2xl font-semibold text-primary-theme truncate">${escapeHtml(p.displayName)}</h3>
-                ${verifiedTickHtml}
-              </div>
-              <button type="button" data-nav="profile-edit" class="btn-outline w-full sm:w-auto px-4 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer">
-                Edit Profile
-              </button>
-            </div>
+          <!-- Bio & Contact Info -->
+          <div class="mt-5 space-y-2 max-w-2xl">
+            <p class="text-sm text-secondary-theme leading-relaxed">
+              ${escapeHtml(p.bio || 'No bio added yet. Tap Edit Profile to share a short introduction.')}
+            </p>
+            <p class="text-xs text-muted-theme flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>${escapeHtml(p.email)}</span>
+              ${p.phone ? `<span aria-hidden="true">&middot;</span><span class="tabular-nums">${escapeHtml(p.phone)}</span>` : ''}
+            </p>
+          </div>
 
-            <!-- Instagram Stats Row -->
-            <div class="grid grid-cols-3 sm:flex sm:items-center gap-3 sm:gap-9 mt-4 sm:mt-5 py-3 sm:py-0 border-y sm:border-y-0 border-hairline">
-              <button type="button" data-profile-tab="listings" class="text-center sm:text-left cursor-pointer">
-                <span class="block sm:inline font-bold text-base text-primary-theme tabular-nums">${state.myListings.length}</span>
-                <span class="text-xs sm:text-sm text-secondary-theme">listings</span>
-              </button>
-              <button type="button" data-profile-tab="saved" class="text-center sm:text-left cursor-pointer">
-                <span class="block sm:inline font-bold text-base text-primary-theme tabular-nums">${state.savedMap.size}</span>
-                <span class="text-xs sm:text-sm text-secondary-theme">saved</span>
-              </button>
-              <div class="text-center sm:text-left">
-                <span class="block sm:inline font-bold text-base text-primary-theme tabular-nums">${totalRequests}</span>
-                <span class="text-xs sm:text-sm text-secondary-theme">requests</span>
-              </div>
-            </div>
-
-            <!-- Bio Block -->
-            <div class="mt-4 space-y-1">
-              <p class="text-xs font-semibold text-primary-theme">
-                ${escapeHtml(roleLabel)}${p.city ? ' &middot; ' + escapeHtml(p.city) : ''} &middot; <span class="accent-text">${escapeHtml(trustSummary)}</span>
-              </p>
-              <p class="text-sm text-secondary-theme leading-relaxed max-w-xl">
-                ${escapeHtml(p.bio || 'No bio added yet. Tap Edit Profile to introduce yourself to hosts or seekers.')}
-              </p>
-              <p class="text-xs text-muted-theme pt-0.5 flex flex-wrap items-center gap-x-4 gap-y-1">
-                <span>${escapeHtml(p.email)}</span>
-                ${p.phone ? `<span class="tabular-nums">${escapeHtml(p.phone)}</span>` : ''}
-              </p>
-            </div>
+          <!-- Clean Hairline Stats & Quick Actions Strip -->
+          <div class="mt-6 pt-4 border-t border-hairline grid grid-cols-3 divide-x divide-[var(--border-hairline)]">
+            <button type="button" data-profile-tab="listings" class="pr-3 text-left sm:text-center cursor-pointer group">
+              <span class="block font-display text-xl sm:text-2xl font-semibold text-primary-theme tabular-nums group-hover:text-[var(--accent-primary)] transition-colors">${state.myListings.length}</span>
+              <span class="block text-xs text-muted-theme">My Listings</span>
+            </button>
+            <button type="button" data-profile-tab="saved" class="px-3 text-center cursor-pointer group">
+              <span class="block font-display text-xl sm:text-2xl font-semibold text-primary-theme tabular-nums group-hover:text-[var(--accent-primary)] transition-colors">${state.savedMap.size}</span>
+              <span class="block text-xs text-muted-theme">Saved Homes</span>
+            </button>
+            <button type="button" data-nav="settings" class="pl-3 text-right sm:text-center cursor-pointer group">
+              <span class="block font-display text-xl sm:text-2xl font-semibold text-primary-theme group-hover:text-[var(--accent-primary)] transition-colors">${state.dataSaver ? 'On' : 'Off'}</span>
+              <span class="block text-xs text-muted-theme">Data Saver</span>
+            </button>
           </div>
         </div>
       </div>
 
-      <!-- Instagram-style Symmetrical Listings & Saved Tabs -->
-      <div class="mt-6 grid grid-cols-2 border-b border-hairline">
-        <button
-          type="button"
-          data-profile-tab="listings"
-          class="flex items-center justify-center gap-2 py-3 text-xs font-semibold tracking-wider uppercase cursor-pointer -mb-px border-b-2 transition-colors ${
-            activeTab === 'listings'
-              ? 'border-[var(--text-primary)] text-primary-theme'
-              : 'border-transparent text-muted-theme hover:text-primary-theme'
-          }"
-        >
-          <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" />
-            <rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" />
-          </svg>
-          <span>Listings (${state.myListings.length})</span>
-        </button>
+      <!-- Classic Clean Underline Tabs -->
+      <div>
+        <div class="flex items-center gap-6 border-b border-hairline" role="tablist" aria-label="Profile sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${activeTab === 'listings' ? 'true' : 'false'}"
+            data-profile-tab="listings"
+            class="pb-3 pt-1 text-sm font-semibold whitespace-nowrap cursor-pointer -mb-px border-b-2 transition-colors min-h-[44px] ${
+              activeTab === 'listings'
+                ? 'border-[var(--accent-primary)] text-primary-theme'
+                : 'border-transparent text-muted-theme hover:text-primary-theme'
+            }"
+          >
+            Listings <span class="text-xs font-medium text-muted-theme tabular-nums">(${state.myListings.length})</span>
+          </button>
 
-        <button
-          type="button"
-          data-profile-tab="saved"
-          class="flex items-center justify-center gap-2 py-3 text-xs font-semibold tracking-wider uppercase cursor-pointer -mb-px border-b-2 transition-colors ${
-            activeTab === 'saved'
-              ? 'border-[var(--text-primary)] text-primary-theme'
-              : 'border-transparent text-muted-theme hover:text-primary-theme'
-          }"
-        >
-          <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
-          </svg>
-          <span>Saved (${state.savedMap.size})</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${activeTab === 'saved' ? 'true' : 'false'}"
+            data-profile-tab="saved"
+            class="pb-3 pt-1 text-sm font-semibold whitespace-nowrap cursor-pointer -mb-px border-b-2 transition-colors min-h-[44px] ${
+              activeTab === 'saved'
+                ? 'border-[var(--accent-primary)] text-primary-theme'
+                : 'border-transparent text-muted-theme hover:text-primary-theme'
+            }"
+          >
+            Saved Homes <span class="text-xs font-medium text-muted-theme tabular-nums">(${state.savedMap.size})</span>
+          </button>
+        </div>
+
+        ${gridContentHtml}
       </div>
 
-      ${gridContentHtml}
+      <!-- Quiet Account Footer Row -->
+      <div class="pt-5 border-t border-hairline flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div class="flex flex-wrap items-center gap-4">
+          <button type="button" data-nav="profile-edit" class="font-semibold text-secondary-theme hover:text-primary-theme cursor-pointer py-1">Edit Profile</button>
+          <button type="button" data-nav="my-listings" class="font-semibold text-secondary-theme hover:text-primary-theme cursor-pointer py-1">Manage Listings</button>
+          <button type="button" data-nav="settings" class="font-semibold text-secondary-theme hover:text-primary-theme cursor-pointer py-1">Theme &amp; Data Saver</button>
+        </div>
+        <button type="button" id="profile-signout-btn" class="font-semibold cursor-pointer py-1 hover:underline" style="color: var(--status-danger);">
+          Sign Out
+        </button>
+      </div>
     </div>
   `;
 
   document.getElementById('profile-empty-post-btn')?.addEventListener('click', () => openPropertyEditorPage(null, 'profile'));
   document.getElementById('profile-upload-btn')?.addEventListener('click', () => openPropertyEditorPage(null, 'profile'));
+  document.getElementById('profile-signout-btn')?.addEventListener('click', handleSignOutClick);
   document.getElementById('profile-listings-load-more-btn')?.addEventListener('click', () => loadMoreProfileItems('listings'));
   document.getElementById('profile-saved-load-more-btn')?.addEventListener('click', () => loadMoreProfileItems('saved'));
   container.querySelectorAll('[data-nav]').forEach((btn) => {
@@ -2812,8 +2287,7 @@ function renderProfileEditView() {
             <label for="prof-role" class="block text-xs font-semibold text-secondary-theme mb-1.5">Account Role</label>
             <select id="prof-role" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm">
               <option value="Seeker" ${p.role === 'Seeker' ? 'selected' : ''}>Home Seeker</option>
-              <option value="Owner" ${p.role === 'Owner' ? 'selected' : ''}>Property Owner</option>
-              <option value="Broker" ${p.role === 'Broker' ? 'selected' : ''}>Verified Agent / Broker</option>
+              <option value="Owner" ${p.role === 'Owner' || p.role === 'Broker' ? 'selected' : ''}>Property Owner / Lister</option>
             </select>
           </div>
         </div>
@@ -2845,7 +2319,6 @@ function renderProfileEditView() {
 function renderSettingsView() {
   const accountRow = document.getElementById('settings-account-row');
   const statusEl = document.getElementById('settings-verify-status-text');
-  const reqSummaryEl = document.getElementById('settings-requests-summary');
   const listingsSummaryEl = document.getElementById('settings-listings-summary');
   const savedSummaryEl = document.getElementById('settings-saved-summary');
 
@@ -2885,12 +2358,6 @@ function renderSettingsView() {
     }
   }
 
-  if (reqSummaryEl) {
-    reqSummaryEl.textContent = state.user
-      ? `${state.incomingRequests.length} incoming · ${state.outgoingRequests.length} outgoing`
-      : 'Incoming & outgoing property visits';
-  }
-
   if (listingsSummaryEl) {
     listingsSummaryEl.textContent = state.user
       ? `${state.myListings.length} uploaded ${state.myListings.length === 1 ? 'property' : 'properties'}`
@@ -2904,27 +2371,8 @@ function renderSettingsView() {
   }
 
   if (!statusEl) return;
-
-  if (!state.user) {
-    statusEl.textContent = 'Sign in to verify Aadhaar, PAN, Passport, or Deed';
-    statusEl.style.color = 'var(--text-muted)';
-    return;
-  }
-
-  const vStatus = state.profile?.verificationStatus || 'unverified';
-  if (vStatus === 'verified') {
-    statusEl.textContent = 'Verified — Trust badge active on your listings';
-    statusEl.style.color = 'var(--status-verified)';
-  } else if (vStatus === 'pending') {
-    statusEl.textContent = 'Under review — Tap to view submitted document';
-    statusEl.style.color = 'var(--status-pending)';
-  } else if (vStatus === 'rejected') {
-    statusEl.textContent = 'Needs re-submission — Tap to upload clearer scan';
-    statusEl.style.color = 'var(--status-danger)';
-  } else {
-    statusEl.textContent = 'Not verified yet — Submit ID or property deed';
-    statusEl.style.color = 'var(--text-muted)';
-  }
+  statusEl.textContent = 'Property listings only · No brokerage or transaction handling';
+  statusEl.style.color = 'var(--text-muted)';
 }
 
 function formatRequestTime(ts) {
@@ -2940,346 +2388,27 @@ function formatRequestTime(ts) {
   }
 }
 
-function renderRequestsView() {
-  const container = document.getElementById('requests-content');
-  const navCount = document.getElementById('nav-requests-count');
-  const incomingBadge = document.getElementById('incoming-count-badge');
-  const outgoingBadge = document.getElementById('outgoing-count-badge');
-
-  const totalCount = state.incomingRequests.length + state.outgoingRequests.length;
-  if (navCount) navCount.textContent = String(totalCount);
-  if (incomingBadge) incomingBadge.textContent = String(state.incomingRequests.length);
-  if (outgoingBadge) outgoingBadge.textContent = String(state.outgoingRequests.length);
-
-  document.querySelectorAll('.request-tab-btn').forEach((btn) => {
-    const active = btn.getAttribute('data-request-tab') === state.activeRequestTab;
-    btn.classList.toggle('btn-accent', active);
-    btn.classList.toggle('text-secondary-theme', !active);
-  });
-
-  if (!container) return;
-
-  if (!state.user) {
-    container.innerHTML = `
-      <div class="surface-card rounded-2xl p-10 text-center max-w-xl mx-auto">
-        <h3 class="font-display text-2xl font-semibold text-primary-theme mb-2">Sign in to view visit requests</h3>
-        <p class="text-sm text-secondary-theme mb-6">
-          Track incoming visit inquiries for your listings and outgoing requests you have sent to property owners in real time.
-        </p>
-        <button type="button" id="requests-signin-btn" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
-          Sign In
-        </button>
-      </div>
-    `;
-    document.getElementById('requests-signin-btn')?.addEventListener('click', handleSignInClick);
-    return;
-  }
-
-  const isIncoming = state.activeRequestTab === 'incoming';
-  const rows = (isIncoming ? state.incomingRequests : state.outgoingRequests).filter(
-    (r) => !state.deletedPropertyIds.has(r.propertyId)
-  );
-  const verifyBannerHtml = !isUserDocumentVerified()
-    ? (() => {
-        const gateInfo = getVerificationGateDetails('buy, sell, or complete property closing');
-        return `
-          <div class="surface-card rounded-2xl p-4 sm:p-5 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-[var(--border-strong)]">
-            <div class="min-w-0">
-              <p class="text-sm font-semibold text-primary-theme">${escapeHtml(gateInfo.title)}</p>
-              <p class="text-xs text-secondary-theme mt-0.5">${escapeHtml(gateInfo.description)}</p>
-            </div>
-            <button type="button" id="requests-verify-now-btn" class="btn-accent px-4 py-2 rounded-xl text-xs font-semibold shrink-0 cursor-pointer min-h-[40px]">
-              ${escapeHtml(gateInfo.ctaLabel)}
-            </button>
-          </div>
-        `;
-      })()
-    : '';
-
-  if (rows.length === 0) {
-    container.innerHTML = `
-      ${verifyBannerHtml}
-      <div class="surface-card rounded-2xl p-10 text-center max-w-xl mx-auto">
-        <h3 class="font-display text-2xl font-semibold text-primary-theme mb-2">
-          ${isIncoming ? 'No incoming requests yet' : 'No outgoing requests yet'}
-        </h3>
-        <p class="text-sm text-secondary-theme mb-6">
-          ${
-            isIncoming
-              ? 'When seekers request a visit or contact on your published properties, their inquiries appear here live.'
-              : 'Open any live property in Explore and submit a visit request to track owner responses here.'
-          }
-        </p>
-        <button type="button" data-nav="explore" class="btn-accent px-5 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
-          Explore Properties
-        </button>
-      </div>
-    `;
-    document.getElementById('requests-verify-now-btn')?.addEventListener('click', () => switchView('verify'));
-    container.querySelectorAll('[data-nav]').forEach((btn) => {
-      btn.addEventListener('click', () => switchView(btn.getAttribute('data-nav')));
-    });
-    return;
-  }
-
-  container.innerHTML = `
-    ${verifyBannerHtml}
-    <div class="space-y-4">
-      ${rows
-        .map((req) => {
-          const thumb = safeMediaSrc(req.propertyPhoto);
-          let statusColor = 'var(--status-pending)';
-          if (req.status === 'Accepted' || req.status === 'Completed') {
-            statusColor = 'var(--status-verified)';
-          } else if (req.status === 'Declined') {
-            statusColor = 'var(--status-danger)';
-          }
-
-          if (isIncoming) {
-            return `
-              <article class="surface-card rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row gap-4 sm:gap-5">
-                <div class="w-full sm:w-36 h-40 sm:h-auto rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(req.propertyId)}">
-                  <img src="${escapeHtml(thumb)}" alt="${escapeHtml(req.propertyTitle)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
-                </div>
-                <div class="flex-1 flex flex-col justify-between gap-3 min-w-0">
-                  <div>
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                      <p class="text-xs text-muted-theme">
-                        ${escapeHtml(req.propertyCity)} &middot; ${escapeHtml(formatRequestTime(req.createdAt))}
-                      </p>
-                      <span class="text-xs font-semibold" style="color: ${statusColor};">${escapeHtml(req.status)}</span>
-                    </div>
-                    <h3 class="font-display text-lg font-semibold text-primary-theme mt-0.5 cursor-pointer hover:underline truncate" data-action="open-detail" data-id="${escapeHtml(req.propertyId)}">
-                      ${escapeHtml(req.propertyTitle)}
-                    </h3>
-                    <p class="text-xs text-secondary-theme mt-1">
-                      From
-                      <button
-                        type="button"
-                        data-action="open-owner-profile"
-                        data-owner-id="${escapeHtml(req.requesterId)}"
-                        data-owner-name="${escapeHtml(req.requesterName)}"
-                        data-owner-verified="0"
-                        data-profile-context="requester"
-                        class="font-semibold accent-text hover:underline cursor-pointer"
-                      >
-                        ${escapeHtml(req.requesterName)}
-                      </button>
-                      ${req.requesterContact ? ` &middot; ${escapeHtml(req.requesterContact)}` : ''}
-                      ${req.visitDate ? ` &middot; Visit: ${escapeHtml(req.visitDate)}` : ''}
-                    </p>
-                    <p class="text-sm text-secondary-theme mt-2">${escapeHtml(req.message)}</p>
-                    ${
-                      req.ownerNote
-                        ? `<p class="text-xs text-muted-theme mt-1.5">Note: ${escapeHtml(req.ownerNote)}</p>`
-                        : ''
-                    }
-                  </div>
-
-                  <div class="pt-3 border-t border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                    ${
-                      req.status === 'Pending' || req.status === 'Accepted'
-                        ? `
-                          <input
-                            id="req-note-${escapeHtml(req.id)}"
-                            type="text"
-                            maxlength="250"
-                            value="${escapeHtml(req.ownerNote || '')}"
-                            placeholder="Optional reply note..."
-                            class="input-field flex-1 rounded-xl px-3.5 py-2 sm:py-1.5 text-xs min-h-[44px] sm:min-h-[36px]"
-                          />
-                        `
-                        : `<span class="text-xs text-muted-theme">Completed</span>`
-                    }
-                    <div class="flex flex-wrap items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        data-action="open-owner-profile"
-                        data-owner-id="${escapeHtml(req.requesterId)}"
-                        data-owner-name="${escapeHtml(req.requesterName)}"
-                        data-owner-verified="0"
-                        data-profile-context="requester"
-                        class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]"
-                      >
-                        Requester Profile
-                      </button>
-                      ${
-                        req.status === 'Pending'
-                          ? `
-                            <button type="button" data-action="accept-request" data-id="${escapeHtml(req.id)}" class="btn-accent px-4 sm:px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]">
-                              Accept
-                            </button>
-                            <button type="button" data-action="decline-request" data-id="${escapeHtml(req.id)}" class="btn-outline px-4 sm:px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]" style="color: var(--status-danger);">
-                              Decline
-                            </button>
-                          `
-                          : ''
-                      }
-                      ${
-                        req.status === 'Accepted' || req.status === 'Completed'
-                          ? (() => {
-                              const linkedProp = findPropertyById(req.propertyId);
-                              const isRentalReq = linkedProp && isRentalListingType(linkedProp.listingType);
-                              const canReceipt = linkedProp && (linkedProp.status === 'Booked' || linkedProp.status === 'Sold');
-                              return `
-                                <button type="button" data-action="open-closing-for-request" data-id="${escapeHtml(req.id)}" data-property-id="${escapeHtml(req.propertyId)}" class="btn-accent px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]">
-                                  ${isRentalReq ? 'Rent Agreement' : 'Sale Closing'}
-                                </button>
-                                ${
-                                  canReceipt
-                                    ? `
-                                      <button type="button" data-action="open-receipt" data-id="${escapeHtml(req.propertyId)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold accent-text cursor-pointer min-h-[44px] sm:min-h-[38px]">
-                                        Receipt
-                                      </button>
-                                    `
-                                    : ''
-                                }
-                              `;
-                            })()
-                          : ''
-                      }
-                      ${
-                        req.status === 'Accepted'
-                          ? `
-                            <button type="button" data-action="complete-request" data-id="${escapeHtml(req.id)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]">
-                              Complete
-                            </button>
-                            <button type="button" data-action="decline-request" data-id="${escapeHtml(req.id)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]" style="color: var(--status-danger);">
-                              Decline
-                            </button>
-                          `
-                          : ''
-                      }
-                      <button type="button" data-action="open-detail" data-id="${escapeHtml(req.propertyId)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]">
-                        View Property
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </article>
-            `;
-          }
-
-          return `
-            <article class="surface-card rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row gap-4 sm:gap-5">
-              <div class="w-full sm:w-36 h-40 sm:h-auto rounded-xl overflow-hidden surface-subtle shrink-0 cursor-pointer" data-action="open-detail" data-id="${escapeHtml(req.propertyId)}">
-                <img src="${escapeHtml(thumb)}" alt="${escapeHtml(req.propertyTitle)}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
-              </div>
-              <div class="flex-1 flex flex-col justify-between gap-3 min-w-0">
-                <div>
-                  <div class="flex flex-wrap items-center justify-between gap-2">
-                    <p class="text-xs text-muted-theme">
-                      ${escapeHtml(req.propertyCity)} &middot; ${escapeHtml(formatRequestTime(req.createdAt))}
-                    </p>
-                    <span class="text-xs font-semibold" style="color: ${statusColor};">${escapeHtml(req.status)}</span>
-                  </div>
-                  <h3 class="font-display text-lg font-semibold text-primary-theme mt-0.5 cursor-pointer hover:underline truncate" data-action="open-detail" data-id="${escapeHtml(req.propertyId)}">
-                    ${escapeHtml(req.propertyTitle)}
-                  </h3>
-                  <p class="text-xs text-secondary-theme mt-1">
-                    Host:
-                    <button
-                      type="button"
-                      data-action="open-owner-profile"
-                      data-owner-id="${escapeHtml(req.ownerId)}"
-                      data-owner-name="${escapeHtml(req.ownerName)}"
-                      data-owner-verified="0"
-                      data-profile-context="host"
-                      class="font-semibold accent-text hover:underline cursor-pointer"
-                    >
-                      ${escapeHtml(req.ownerName)}
-                    </button>
-                    ${req.visitDate ? ` &middot; Visit: ${escapeHtml(req.visitDate)}` : ''}
-                  </p>
-                  <p class="text-sm text-secondary-theme mt-2">${escapeHtml(req.message)}</p>
-                  ${
-                    req.ownerNote
-                      ? `<p class="text-xs font-medium accent-text mt-1.5">Reply: ${escapeHtml(req.ownerNote)}</p>`
-                      : ''
-                  }
-                </div>
-
-                <div class="pt-3 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
-                  <span class="text-xs text-muted-theme">
-                    ${req.requesterContact ? escapeHtml(req.requesterContact) : 'No contact attached'}
-                  </span>
-                  <div class="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      data-action="open-owner-profile"
-                      data-owner-id="${escapeHtml(req.ownerId)}"
-                      data-owner-name="${escapeHtml(req.ownerName)}"
-                      data-owner-verified="0"
-                      data-profile-context="host"
-                      class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]"
-                    >
-                      Host Profile
-                    </button>
-                    ${
-                      req.status === 'Accepted' || req.status === 'Completed'
-                        ? (() => {
-                            const linkedProp = findPropertyById(req.propertyId);
-                            const isRentalReq = linkedProp && isRentalListingType(linkedProp.listingType);
-                            const canReceipt = linkedProp && (linkedProp.status === 'Booked' || linkedProp.status === 'Sold');
-                            return `
-                              <button type="button" data-action="open-closing-for-request" data-id="${escapeHtml(req.id)}" data-property-id="${escapeHtml(req.propertyId)}" class="btn-accent px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]">
-                                ${isRentalReq ? 'Rent Agreement / Docs' : 'Complete Buy / Docs'}
-                              </button>
-                              ${
-                                canReceipt
-                                  ? `
-                                    <button type="button" data-action="open-receipt" data-id="${escapeHtml(req.propertyId)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold accent-text cursor-pointer min-h-[44px] sm:min-h-[38px]">
-                                      Receipt
-                                    </button>
-                                  `
-                                  : ''
-                              }
-                            `;
-                          })()
-                        : ''
-                    }
-                    ${
-                      req.status === 'Pending'
-                        ? `
-                          <button type="button" data-action="cancel-request" data-id="${escapeHtml(req.id)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]" style="color: var(--status-danger);">
-                            Cancel
-                          </button>
-                        `
-                        : ''
-                    }
-                    <button type="button" data-action="open-detail" data-id="${escapeHtml(req.propertyId)}" class="btn-outline px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-[38px]">
-                      View Property
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </article>
-          `;
-        })
-        .join('')}
-    </div>
-  `;
-  document.getElementById('requests-verify-now-btn')?.addEventListener('click', () => switchView('verify'));
-}
-
 function renderPropertyEditorGate() {
   const gate = document.getElementById('property-editor-auth-gate');
   const form = document.getElementById('property-form');
   if (!gate || !form) return;
 
-  if (isUserDocumentVerified()) {
+  if (state.user) {
     gate.classList.add('hidden');
     form.classList.remove('hidden');
     return;
   }
 
-  const info = getVerificationGateDetails('list or sell a property');
   gate.innerHTML = `
-    <h3 class="font-display text-2xl font-semibold text-primary-theme mb-2">${escapeHtml(info.title)}</h3>
-    <p class="text-sm text-secondary-theme mb-6">${escapeHtml(info.description)}</p>
+    <h3 class="font-display text-2xl font-semibold text-primary-theme mb-2">
+      Sign in to post a property listing
+    </h3>
+    <p class="text-sm text-secondary-theme mb-6">
+      Sign in with Google or email to upload property photos, add your contact details, and publish your listing directly.
+    </p>
     <div class="flex flex-wrap items-center justify-center gap-3">
       <button type="button" id="editor-gate-action-btn" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
-        ${escapeHtml(info.ctaLabel)}
+        Sign In
       </button>
       <button type="button" id="editor-gate-explore-btn" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
         Back to Explore
@@ -3289,17 +2418,7 @@ function renderPropertyEditorGate() {
   gate.classList.remove('hidden');
   form.classList.add('hidden');
 
-  document.getElementById('editor-gate-action-btn')?.addEventListener('click', () => {
-    if (info.action === 'signin') {
-      handleSignInClick();
-    } else if (info.action === 'email') {
-      updateEmailVerifyBanner();
-      safeScrollToTop();
-      showToast('Please verify your email via the top banner first.', 'error');
-    } else {
-      switchView('verify');
-    }
-  });
+  document.getElementById('editor-gate-action-btn')?.addEventListener('click', handleSignInClick);
   document.getElementById('editor-gate-explore-btn')?.addEventListener('click', () => switchView('explore'));
 }
 
@@ -3327,28 +2446,21 @@ function renderOwnerProfileView() {
   const p = viewed.profile || {};
   const isRequesterContext = viewed.profileContext === 'requester' || p.role === 'Seeker';
   const displayName = p.displayName || (isRequesterContext ? 'Gharana Member' : 'Property Host');
-  const isVerified = p.verificationStatus === 'verified';
-  const trustSummary = isVerified
-    ? 'Verified Member'
-    : p.verificationStatus === 'pending'
-      ? 'Verification Pending'
-      : isRequesterContext
-        ? 'Standard Member'
-        : 'Standard Host';
+  const trustSummary = isRequesterContext ? 'Registered Member' : 'Property Lister';
   const roleLabel =
     p.role === 'Owner'
       ? 'Property Owner'
       : p.role === 'Broker'
-        ? 'Agent / Broker'
+        ? 'Property Lister'
         : p.role === 'Seeker'
           ? 'Home Seeker'
-          : 'Host';
+          : 'Property Lister';
 
   const ownerSection = document.getElementById('view-owner-profile');
   if (ownerSection) {
     const kickerEl = ownerSection.querySelector('p');
     const titleEl = ownerSection.querySelector('h2');
-    if (kickerEl) kickerEl.textContent = isRequesterContext ? 'Requester Profile' : 'Host Profile';
+    if (kickerEl) kickerEl.textContent = isRequesterContext ? 'Member Profile' : 'Owner Profile';
     if (titleEl) titleEl.textContent = isRequesterContext ? `${displayName}'s Profile` : 'Owner & Listings';
   }
 
@@ -3357,9 +2469,7 @@ function renderOwnerProfileView() {
     ? `<img src="${escapeHtml(safeOwnerAvatar)}" alt="${escapeHtml(displayName)}" class="w-20 h-20 sm:w-28 sm:h-28 rounded-full object-cover shrink-0 border-2 border-hairline p-0.5" />`
     : `<div class="w-20 h-20 sm:w-28 sm:h-28 rounded-full accent-soft-bg flex items-center justify-center font-display text-2xl sm:text-3xl font-semibold shrink-0 border-2 border-hairline">${escapeHtml(getInitials(displayName))}</div>`;
 
-  const verifiedTickHtml = isVerified
-    ? `<svg class="w-4 h-4 shrink-0 accent-text" viewBox="0 0 24 24" fill="currentColor" aria-label="Verified"><path d="M12 2l2.39 2.09 3.12-.36.93 3 2.75 1.56-.92 3 .92 3-2.75 1.56-.93 3-3.12-.36L12 22l-2.39-2.09-3.12.36-.93-3-2.75-1.56.92-3-.92-3 2.75-1.56.93-3 3.12.36L12 2zm-1.1 13.4l5.2-5.2-1.4-1.4-3.8 3.8-1.7-1.7-1.4 1.4 3.1 3.1z"/></svg>`
-    : '';
+  const verifiedTickHtml = '';
 
   const listings = viewed.listings || [];
   const availableCount = listings.filter((item) => (item.status || 'Available') === 'Available').length;
@@ -3442,7 +2552,7 @@ function renderOwnerProfileView() {
                 ${escapeHtml(roleLabel)}${p.city ? ' &middot; ' + escapeHtml(p.city) : ''} &middot; <span class="accent-text">${escapeHtml(trustSummary)}</span>
               </p>
               <p class="text-sm text-secondary-theme leading-relaxed max-w-xl">
-                ${escapeHtml(p.bio || `${displayName} shares verified homes on Gharana.`)}
+                ${escapeHtml(p.bio || `${displayName} shares direct property listings on Gharana.`)}
               </p>
             </div>
           </div>
@@ -3552,8 +2662,8 @@ async function openOwnerProfile(
     backBtn.textContent =
       returnView === 'property-detail'
         ? '← Back to Property'
-        : returnView === 'requests'
-          ? '← Back to Requests'
+        : returnView === 'saved'
+          ? '← Back to Saved'
           : '← Back';
   }
 
@@ -3641,24 +2751,26 @@ async function openOwnerProfile(
 
 function renderAllViews() {
   updateHeaderPrimaryAction();
-  updateEmailVerifyBanner();
   updateNotificationsBadge();
   updateSettingsPageControls();
-  renderSettingsView();
-  renderExploreView();
-  renderSearchView();
-  renderSavedView();
-  renderMyListingsView();
-  renderRequestsView();
-  renderVerifyView();
-  renderProfileView();
-  renderProfileEditView();
-  renderOwnerProfileView();
-  renderPropertyEditorGate();
-  renderNotificationsDrawer();
-  renderAdminDashboardView();
-  if (state.activeView === 'property-detail' && state.currentDetailProperty) {
+
+  // Lazy rendering: only re-render the currently visible view to keep mobile scrolling fast & battery-friendly
+  const active = state.activeView || 'explore';
+  if (active === 'explore') renderExploreView();
+  else if (active === 'search') renderSearchView();
+  else if (active === 'saved') renderSavedView();
+  else if (active === 'my-listings') renderMyListingsView();
+  else if (active === 'profile') renderProfileView();
+  else if (active === 'profile-edit') renderProfileEditView();
+  else if (active === 'owner-profile') renderOwnerProfileView();
+  else if (active === 'property-editor') renderPropertyEditorGate();
+  else if (active === 'settings') renderSettingsView();
+  else if (active === 'property-detail' && state.currentDetailProperty) {
     renderPropertyCommentsSection();
+  }
+
+  if (state.activeModal === 'notifications-modal') {
+    renderNotificationsDrawer();
   }
 }
 
@@ -3676,16 +2788,15 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
       search: '← Back to Search',
       saved: '← Back to Saved',
       'my-listings': '← Back to My Listings',
-      requests: '← Back to Requests',
       profile: '← Back to Profile',
-      'owner-profile': '← Back to Host Profile',
-      admin: '← Back to Admin Console'
+      'owner-profile': '← Back to Host Profile'
     };
     backBtn.textContent = labelMap[state.detailReturnView] || '← Back';
   }
-  const saleVerifiedLabel = item.status === 'Sold' && item.saleVerified ? ' · Sale Verified ✓' : '';
+  const isSold = item.status === 'Sold';
   if (headerMeta) {
-    headerMeta.textContent = `${item.listingType || 'Rent'} · ${item.category || 'Apartment'} · ${item.status || 'Available'}${saleVerifiedLabel}`;
+    const statusDisplay = isSold ? 'Sold' : item.status === 'Booked' ? 'Owner Closed' : 'Active Listing';
+    headerMeta.textContent = `${item.listingType || 'Rent'} · ${item.category || 'Apartment'} · ${statusDisplay}`;
   }
 
   const rawPhotos =
@@ -3717,19 +2828,18 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
       : `<p class="text-sm text-muted-theme">Standard residential amenities included.</p>`;
 
   const hostName = ownerPublicProfile?.displayName || item.ownerName || 'Property Host';
-  const hostVerified =
-    ownerPublicProfile?.verificationStatus === 'verified' || Boolean(item.ownerVerified);
+  const hostVerified = false;
   const hostCity = ownerPublicProfile?.city || '';
   const hostRole =
     ownerPublicProfile?.role === 'Broker'
-      ? 'Agent / Broker'
+      ? 'Property Lister'
       : ownerPublicProfile?.role === 'Owner'
         ? 'Property Owner'
-        : 'Host';
+        : 'Property Lister';
   const safeHostAvatar = sanitizeMediaUrl(ownerPublicProfile?.avatarBase64, '');
   const hostAvatarHtml = safeHostAvatar
-    ? `<img src="${escapeHtml(safeHostAvatar)}" alt="${escapeHtml(hostName)}" class="w-12 h-12 rounded-full object-cover shrink-0 border border-hairline" />`
-    : `<div class="w-12 h-12 rounded-full accent-soft-bg flex items-center justify-center font-display text-base font-semibold shrink-0 border border-hairline">${escapeHtml(getInitials(hostName))}</div>`;
+    ? `<img src="${escapeHtml(safeHostAvatar)}" alt="${escapeHtml(hostName)}" loading="lazy" decoding="async" class="w-12 h-12 rounded-xl object-cover shrink-0 border border-hairline" />`
+    : `<div class="w-12 h-12 rounded-xl accent-soft-bg flex items-center justify-center font-display text-base font-semibold shrink-0 border border-hairline">${escapeHtml(getInitials(hostName))}</div>`;
 
   const areaNum = Number(item.areaSqFt) || 0;
   const priceNum = Number(item.price) || 0;
@@ -3748,123 +2858,147 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
       : `${latestComment.authorName}: ${String(latestComment.text || '').slice(0, 95)}${String(latestComment.text || '').length > 95 ? '...' : ''}`;
 
   body.innerHTML = `
-    <div class="space-y-7">
-      <!-- Title & Price Header -->
-      <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 border-b border-hairline">
-        <div class="min-w-0 max-w-3xl">
-          <p class="text-xs font-medium text-muted-theme mb-1.5">
-            ${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)} &middot; ${escapeHtml(item.status || 'Available')}${
-              item.status === 'Sold' && item.saleVerified
-                ? ` &middot; <span class="font-semibold" style="color: var(--status-verified);">Sale Verified ✓</span>`
-                : ''
-            }
-          </p>
-          <h2 class="font-display text-2xl sm:text-4xl font-semibold text-primary-theme leading-tight">${escapeHtml(item.title)}</h2>
-          <p class="text-sm text-secondary-theme mt-1.5">${escapeHtml(item.locality)}, ${escapeHtml(item.city)}</p>
-        </div>
-
-        <div class="md:text-right shrink-0">
-          <p class="text-xs text-muted-theme">${escapeHtml(priceSubNote)}</p>
-          <p class="font-display text-2xl sm:text-4xl font-bold text-primary-theme tabular-nums">${escapeHtml(formatINR(item.price, item.listingType))}</p>
-        </div>
-      </div>
-
-      <!-- Showcase Photo Gallery -->
+    <div class="space-y-6 sm:space-y-7">
+      <!-- Showcase Photo Gallery (Gallery-First Classic Frame) -->
       <div class="space-y-3">
-        <div class="relative aspect-[4/3] sm:aspect-[16/9] max-h-[540px] w-full rounded-2xl sm:rounded-3xl overflow-hidden surface-subtle border border-hairline">
+        <div class="relative aspect-[4/3] sm:aspect-[16/9] max-h-[520px] w-full rounded-2xl overflow-hidden surface-subtle border border-hairline">
           <img
             id="detail-main-photo"
             src="${escapeHtml(photos[0])}"
             alt="${escapeHtml(item.title)}"
+            decoding="async"
             referrerPolicy="no-referrer"
             data-hide-on-error="opacity"
-            class="w-full h-full object-cover transition-opacity duration-200"
+            class="w-full h-full object-cover transition-opacity duration-200 ${isSold ? 'opacity-85' : ''}"
           />
-          <div class="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/70 via-black/25 to-transparent"></div>
+          ${isSold ? `<span class="sold-stamp pointer-events-none absolute top-3.5 left-3.5 px-3 py-1.5 rounded-lg text-xs font-bold uppercase leading-none shadow-sm">Sold</span>` : ''}
+          <div class="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/65 to-transparent"></div>
 
           ${
             photos.length > 1
               ? `
-                <button type="button" id="detail-photo-prev" aria-label="Previous photo" class="absolute left-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-xl bg-black/55 hover:bg-black/75 text-white flex items-center justify-center text-lg cursor-pointer transition-colors">
+                <button type="button" id="detail-photo-prev" aria-label="Previous photo" class="absolute left-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center text-lg cursor-pointer transition-colors">
                   ‹
                 </button>
-                <button type="button" id="detail-photo-next" aria-label="Next photo" class="absolute right-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-xl bg-black/55 hover:bg-black/75 text-white flex items-center justify-center text-lg cursor-pointer transition-colors">
+                <button type="button" id="detail-photo-next" aria-label="Next photo" class="absolute right-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center text-lg cursor-pointer transition-colors">
                   ›
                 </button>
               `
               : ''
           }
 
-          <div class="absolute bottom-3.5 right-4 text-xs font-semibold text-white tabular-nums">
-            <span id="detail-photo-counter">1 / ${photos.length}</span>
+          <div class="pointer-events-none absolute bottom-3 left-4 right-4 flex items-center justify-between text-xs font-semibold text-white">
+            <span>${escapeHtml(item.listingType)} &middot; ${escapeHtml(item.category)}</span>
+            <span id="detail-photo-counter" class="tabular-nums">1 / ${photos.length}</span>
           </div>
         </div>
 
         ${
           photos.length > 1
-            ? `
-              <div class="grid grid-cols-5 gap-2 sm:gap-2.5">
-                ${photos
-                  .map(
-                    (src, idx) => `
-                    <button
-                      type="button"
-                      data-gallery-idx="${idx}"
-                      data-gallery-src="${escapeHtml(src)}"
-                      class="detail-thumb-btn aspect-[4/3] rounded-xl overflow-hidden border-2 surface-subtle cursor-pointer transition-opacity min-h-[44px] ${idx === 0 ? 'border-[var(--accent-primary)] opacity-100' : 'border-transparent opacity-75 hover:opacity-100'}"
-                    >
-                      <img src="${escapeHtml(src)}" alt="Photo ${idx + 1}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
-                    </button>
-                  `
-                  )
-                  .join('')}
-              </div>
-            `
+            ? state.dataSaver
+              ? `
+                <button type="button" id="detail-show-thumbs-btn" class="btn-outline w-full sm:w-auto px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer min-h-[40px]">
+                  Show all ${photos.length} thumbnails
+                </button>
+                <div id="detail-thumbs-strip" class="hidden grid grid-cols-5 gap-2 sm:gap-2.5">
+                  ${photos
+                    .map(
+                      (src, idx) => `
+                      <button
+                        type="button"
+                        data-gallery-idx="${idx}"
+                        data-gallery-src="${escapeHtml(src)}"
+                        class="detail-thumb-btn aspect-[4/3] rounded-xl overflow-hidden border-2 surface-subtle cursor-pointer transition-opacity min-h-[44px] ${idx === 0 ? 'border-[var(--accent-primary)] opacity-100' : 'border-transparent opacity-75 hover:opacity-100'}"
+                      >
+                        <img data-deferred-src="${escapeHtml(src)}" alt="Photo ${idx + 1}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
+                      </button>
+                    `
+                    )
+                    .join('')}
+                </div>
+              `
+              : `
+                <div id="detail-thumbs-strip" class="grid grid-cols-5 gap-2 sm:gap-2.5">
+                  ${photos
+                    .map(
+                      (src, idx) => `
+                      <button
+                        type="button"
+                        data-gallery-idx="${idx}"
+                        data-gallery-src="${escapeHtml(src)}"
+                        class="detail-thumb-btn aspect-[4/3] rounded-xl overflow-hidden border-2 surface-subtle cursor-pointer transition-opacity min-h-[44px] ${idx === 0 ? 'border-[var(--accent-primary)] opacity-100' : 'border-transparent opacity-75 hover:opacity-100'}"
+                      >
+                        <img src="${escapeHtml(src)}" alt="Photo ${idx + 1}" loading="lazy" decoding="async" referrerPolicy="no-referrer" class="w-full h-full object-cover" />
+                      </button>
+                    `
+                    )
+                    .join('')}
+                </div>
+              `
             : ''
         }
 
-        <!-- Mobile Quick Action Strip (saves vertical scrolling on phones) -->
+        <!-- Mobile Quick Action Strip -->
         <div class="lg:hidden grid grid-cols-3 gap-2 pt-1">
-          <button type="button" id="detail-mobile-save-btn" class="${isSaved ? 'btn-accent' : 'btn-outline'} w-full py-2.5 px-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[46px]">
+          <button type="button" id="detail-mobile-save-btn" class="${isSaved ? 'btn-accent' : 'btn-outline'} w-full py-2.5 px-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[44px]">
             ${isSaved ? 'Saved ♥' : 'Save ♡'}
           </button>
-          <button type="button" id="detail-mobile-share-btn" class="btn-outline w-full py-2.5 px-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[46px]">
+          <button type="button" id="detail-mobile-share-btn" class="btn-outline w-full py-2.5 px-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[44px]">
             Share ↗
           </button>
-          <button type="button" id="detail-mobile-jump-btn" class="btn-accent w-full py-2.5 px-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[46px]">
-            ${isOwnerSelf ? 'Manage ↓' : item.status === 'Sold' ? 'Details ↓' : 'Inquire ↓'}
+          <button type="button" id="detail-mobile-jump-btn" class="btn-accent w-full py-2.5 px-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[44px]">
+            ${isOwnerSelf ? 'Manage ↓' : item.status === 'Sold' ? 'Details ↓' : 'Contact ↓'}
           </button>
         </div>
       </div>
 
-      <!-- Full-Width Key Specifications Strip -->
-      <div class="surface-card rounded-3xl grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x divide-[var(--border-hairline)] overflow-hidden">
-        <div class="p-4 sm:p-5">
-          <span class="block text-xs text-muted-theme">Bedrooms</span>
-          <span class="block text-lg font-bold text-primary-theme tabular-nums mt-0.5">${Number(item.bedrooms)} BHK</span>
+      <!-- Classic Editorial Title & Price Masthead -->
+      <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div class="min-w-0 max-w-3xl space-y-1.5">
+          <h2 class="font-display text-2xl sm:text-4xl font-semibold text-primary-theme leading-tight">${escapeHtml(item.title)}</h2>
+          <p class="text-sm text-secondary-theme flex items-center gap-1.5">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="shrink-0 text-muted-theme" aria-hidden="true">
+              <path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0Z" />
+              <circle cx="12" cy="10" r="3" />
+            </svg>
+            <span>${escapeHtml(item.locality)}, ${escapeHtml(item.city)}</span>
+          </p>
         </div>
-        <div class="p-4 sm:p-5">
-          <span class="block text-xs text-muted-theme">Bathrooms</span>
-          <span class="block text-lg font-bold text-primary-theme tabular-nums mt-0.5">${Number(item.bathrooms)} ${Number(item.bathrooms) === 1 ? 'Bath' : 'Baths'}</span>
-        </div>
-        <div class="p-4 sm:p-5">
-          <span class="block text-xs text-muted-theme">Carpet Area</span>
-          <span class="block text-lg font-bold text-primary-theme tabular-nums mt-0.5">${Number(item.areaSqFt).toLocaleString('en-IN')} sq.ft</span>
-        </div>
-        <div class="p-4 sm:p-5">
-          <span class="block text-xs text-muted-theme">Availability</span>
-          <span class="block text-lg font-bold text-primary-theme mt-0.5 truncate">${escapeHtml(item.status || 'Available')}${item.status === 'Sold' && item.saleVerified ? ' ✓' : ''}</span>
+
+        <div class="md:text-right shrink-0">
+          <p class="font-display text-2xl sm:text-4xl font-bold text-primary-theme tabular-nums">${escapeHtml(formatINR(item.price, item.listingType))}</p>
+          <p class="text-xs text-muted-theme mt-0.5">${escapeHtml(priceSubNote)}</p>
         </div>
       </div>
 
-      <!-- Two-Column Details & Contiguous Action Module -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
-        <!-- Left: Story, Amenities & Comments Popup Trigger -->
-        <div class="lg:col-span-7 space-y-6">
-          <div class="surface-card rounded-3xl p-6 sm:p-7 space-y-6">
+      <!-- Clean Unboxed Hairline Specifications Band -->
+      <div class="py-4 sm:py-5 border-y border-hairline grid grid-cols-2 sm:grid-cols-4 gap-y-4 divide-x divide-[var(--border-hairline)]">
+        <div class="pr-4">
+          <span class="block text-xs text-muted-theme">Bedrooms</span>
+          <span class="block font-display text-lg sm:text-xl font-semibold text-primary-theme tabular-nums mt-0.5">${Number(item.bedrooms)} BHK</span>
+        </div>
+        <div class="pl-4 sm:px-5">
+          <span class="block text-xs text-muted-theme">Bathrooms</span>
+          <span class="block font-display text-lg sm:text-xl font-semibold text-primary-theme tabular-nums mt-0.5">${Number(item.bathrooms)} ${Number(item.bathrooms) === 1 ? 'Bath' : 'Baths'}</span>
+        </div>
+        <div class="pr-4 sm:px-5 border-l-0 sm:border-l">
+          <span class="block text-xs text-muted-theme">Carpet Area</span>
+          <span class="block font-display text-lg sm:text-xl font-semibold text-primary-theme tabular-nums mt-0.5">${Number(item.areaSqFt).toLocaleString('en-IN')} sq.ft</span>
+        </div>
+        <div class="pl-4">
+          <span class="block text-xs text-muted-theme">Status</span>
+          <span class="block font-display text-lg sm:text-xl font-semibold mt-0.5 truncate" style="color: ${isSold ? 'var(--status-danger)' : 'var(--text-primary)'};">${isSold ? 'Sold' : item.status === 'Booked' ? 'Owner Closed' : 'Listed'}</span>
+        </div>
+      </div>
+
+      <!-- Two-Column Monograph Reading & Contact Dossier -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
+        <!-- Left: Story, Amenities & Discussion -->
+        <div class="lg:col-span-7 space-y-5">
+          <div class="surface-card rounded-2xl p-5 sm:p-7 space-y-6">
             <div>
               <h3 class="font-display text-xl font-semibold text-primary-theme mb-2.5">About this home</h3>
-              <p class="text-[15px] text-secondary-theme leading-relaxed whitespace-pre-line">${escapeHtml(item.description)}</p>
+              <p class="text-[15px] text-secondary-theme leading-relaxed whitespace-pre-line max-w-[68ch]">${escapeHtml(item.description)}</p>
             </div>
 
             <div class="pt-5 border-t border-hairline">
@@ -3873,14 +3007,12 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
             </div>
           </div>
 
-          <!-- Comments Popup Trigger Card -->
-          <div class="surface-card rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <!-- Compact Discussion Row -->
+          <div class="surface-card rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div class="min-w-0 space-y-1">
-              <div class="flex items-center gap-2 text-xs text-muted-theme">
-                <span class="font-semibold text-primary-theme">Public Q&amp;A</span>
-                <span aria-hidden="true">&middot;</span>
-                <span class="tabular-nums"><span id="detail-comments-summary-count">${state.propertyComments.length}</span> ${state.propertyComments.length === 1 ? 'comment' : 'comments'}</span>
-              </div>
+              <p class="text-xs text-muted-theme tabular-nums">
+                Public Q&amp;A &middot; <span id="detail-comments-summary-count">${state.propertyComments.length}</span> ${state.propertyComments.length === 1 ? 'comment' : 'comments'}
+              </p>
               <h3 class="font-display text-lg font-semibold text-primary-theme">Comments &amp; Questions</h3>
               <p id="detail-comments-summary-preview" class="text-xs text-secondary-theme truncate">${escapeHtml(commentsPreviewText)}</p>
             </div>
@@ -3888,248 +3020,213 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
             <button
               type="button"
               id="detail-open-comments-btn"
-              class="btn-accent px-5 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px]"
+              class="btn-outline px-4 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px]"
             >
               Open Comments
             </button>
           </div>
         </div>
 
-        <!-- Right: Host Card & Contiguous Inquiry / Closing Module -->
-        <div class="lg:col-span-5 space-y-5 lg:sticky lg:top-24">
-          <div class="surface-card rounded-3xl p-5 sm:p-6 space-y-4">
-            <p class="text-xs font-medium text-muted-theme">Listed By</p>
-            <div
-              class="flex items-center gap-3.5 cursor-pointer group"
-              data-action="open-owner-profile"
-              data-owner-id="${escapeHtml(item.ownerId || '')}"
-              data-owner-name="${escapeHtml(hostName)}"
-              data-owner-verified="${hostVerified ? '1' : '0'}"
-            >
-              ${hostAvatarHtml}
-              <div class="min-w-0 flex-1">
-                <p class="font-display text-lg font-semibold text-primary-theme truncate group-hover:underline">${escapeHtml(hostName)}</p>
-                <p class="text-xs text-secondary-theme truncate">${escapeHtml(hostRole)}${hostCity ? ' · ' + escapeHtml(hostCity) : ''}</p>
-                <div class="mt-1">${renderTrustLabel(hostVerified)}</div>
+        <!-- Right: Single Combined Classic Host & Contact Dossier -->
+        <div class="lg:col-span-5 lg:sticky lg:top-24">
+          <div id="detail-action-module" class="surface-card rounded-2xl overflow-hidden scroll-mt-20">
+            <!-- Host Header Band -->
+            <div class="p-5 sm:p-6 bg-[var(--bg-elevated)] border-b border-hairline space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-medium text-muted-theme">Listed By</span>
+                <button
+                  type="button"
+                  data-action="open-owner-profile"
+                  data-owner-id="${escapeHtml(item.ownerId || '')}"
+                  data-owner-name="${escapeHtml(hostName)}"
+                  data-owner-verified="${hostVerified ? '1' : '0'}"
+                  class="text-xs font-semibold accent-text hover:underline cursor-pointer"
+                >
+                  View Profile →
+                </button>
+              </div>
+              <div
+                class="flex items-center gap-3.5 cursor-pointer group"
+                data-action="open-owner-profile"
+                data-owner-id="${escapeHtml(item.ownerId || '')}"
+                data-owner-name="${escapeHtml(hostName)}"
+                data-owner-verified="${hostVerified ? '1' : '0'}"
+              >
+                ${hostAvatarHtml}
+                <div class="min-w-0 flex-1">
+                  <p class="font-display text-lg font-semibold text-primary-theme truncate group-hover:underline">${escapeHtml(hostName)}</p>
+                  <p class="text-xs text-secondary-theme truncate">${escapeHtml(hostRole)}${hostCity ? ' · ' + escapeHtml(hostCity) : ''}</p>
+                </div>
               </div>
             </div>
 
-            <button
-              type="button"
-              data-action="open-owner-profile"
-              data-owner-id="${escapeHtml(item.ownerId || '')}"
-              data-owner-name="${escapeHtml(hostName)}"
-              data-owner-verified="${hostVerified ? '1' : '0'}"
-              class="btn-outline w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px]"
-            >
-              View Host Profile &amp; Listings →
-            </button>
-          </div>
+            <!-- Direct Contact & Actions -->
+            <div class="p-5 sm:p-6 space-y-5">
+              ${(() => {
+                const shareUrl = getPropertyShareUrl(item.id);
+                const safePhone = sanitizeContactPhone(item.contactPhone || '');
+                const safeWhatsapp = sanitizeContactPhone(item.contactWhatsapp || item.contactPhone || '');
+                const safeEmail = isValidContactEmail(item.contactEmail || '') ? String(item.contactEmail).trim() : '';
+                const telHref = buildTelUrl(safePhone);
+                const waHref = buildWhatsappUrl(safeWhatsapp, item.title, shareUrl);
+                const mailHref = buildMailtoUrl(safeEmail, item.title, shareUrl);
+                const hasDirectContact = Boolean(telHref || waHref || mailHref);
 
-          <div id="detail-action-module" class="surface-card rounded-3xl p-5 sm:p-6 space-y-4 scroll-mt-20">
-            <div class="grid grid-cols-3 gap-2">
-              <button type="button" id="detail-save-btn" data-id="${escapeHtml(item.id)}" class="${isSaved ? 'btn-accent' : 'btn-outline'} w-full py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[46px] sm:min-h-[44px]">
-                ${isSaved ? 'Saved ♥' : 'Save ♡'}
-              </button>
-              <button type="button" id="detail-action-comments-btn" class="btn-outline w-full py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[46px] sm:min-h-[44px]">
-                Comments (<span id="detail-comments-btn-count" class="tabular-nums">${state.propertyComments.length}</span>)
-              </button>
-              <button type="button" id="detail-share-btn" data-id="${escapeHtml(item.id)}" class="btn-outline w-full py-2.5 px-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer min-h-[46px] sm:min-h-[44px]">
-                Share ↗
-              </button>
-            </div>
-
-            ${(() => {
-              const isRental = isRentalListingType(item.listingType);
-              const matchingBuyerReq =
-                !isOwnerSelf && state.user
-                  ? state.outgoingRequests.find(
-                      (r) => r.propertyId === item.id && (r.status === 'Accepted' || r.status === 'Completed')
-                    )
-                  : null;
-              const matchingPendingReq =
-                !isOwnerSelf && state.user && !matchingBuyerReq
-                  ? state.outgoingRequests.find((r) => r.propertyId === item.id && r.status === 'Pending')
-                  : null;
-              const isLinkedTenant = Boolean(state.user && item.rentalTenantId === state.user.uid);
-              const canViewReceipt =
-                (item.status === 'Booked' || item.status === 'Sold') &&
-                (isOwnerSelf || Boolean(matchingBuyerReq) || isLinkedTenant || isUserAdmin());
-              const rentalTimerBlock =
-                isRental && item.status === 'Booked' && (isOwnerSelf || Boolean(matchingBuyerReq) || isLinkedTenant)
-                  ? `<div class="pt-3 border-t border-hairline">${renderRentalTimerHtml(item, false)}</div>`
-                  : '';
-              const receiptBtnHtml = canViewReceipt
-                ? `
-                  <button type="button" id="detail-receipt-btn" class="btn-outline w-full py-2.5 rounded-xl text-xs sm:text-sm font-semibold accent-text cursor-pointer min-h-[42px]">
-                    Download / Share Receipt
-                  </button>
-                `
-                : '';
-
-              if (isOwnerSelf) {
-                if (!isUserDocumentVerified()) {
-                  const sellerGate = getVerificationGateDetails('manage or close property sales');
+                if (isOwnerSelf) {
+                  const isPendingSold = state.pendingSoldId === item.id;
+                  const isUpdatingStatus = state.updatingStatusIds.has(item.id);
                   return `
-                    ${rentalTimerBlock}
-                    <div class="pt-3 border-t border-hairline space-y-2.5">
-                      <div class="surface-subtle rounded-xl p-3.5 space-y-2">
-                        <p class="text-xs font-semibold text-primary-theme">${escapeHtml(sellerGate.title)}</p>
-                        <p class="text-[11px] text-secondary-theme">${escapeHtml(sellerGate.description)}</p>
-                        <button type="button" id="detail-verify-gate-btn" class="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px]">
-                          ${escapeHtml(sellerGate.ctaLabel)}
-                        </button>
+                    <div class="space-y-3">
+                      <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-hairline">
+                        <span class="text-xs font-medium text-muted-theme">Listing Status</span>
+                        <span class="text-xs font-semibold" style="color: ${isSold ? 'var(--status-danger)' : 'var(--status-verified)'};">
+                          ${isSold ? 'Marked as Sold' : 'Active &amp; Live'}
+                        </span>
                       </div>
+                      ${
+                        isSold
+                          ? `
+                            <button type="button" data-action="mark-available" data-id="${escapeHtml(item.id)}" ${isUpdatingStatus ? 'disabled' : ''} class="btn-outline w-full py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px] disabled:opacity-60" style="color: var(--status-verified); border-color: var(--status-verified);">
+                              ${isUpdatingStatus ? 'Updating...' : 'Mark as Available Again'}
+                            </button>
+                          `
+                          : isPendingSold
+                            ? `
+                              <div class="surface-subtle rounded-xl p-3.5 space-y-2.5">
+                                <p class="text-xs font-medium text-primary-theme">Mark this property as <strong>Sold</strong>? Direct contact buttons will be hidden for visitors.</p>
+                                <div class="grid grid-cols-2 gap-2">
+                                  <button type="button" data-action="confirm-sold" data-id="${escapeHtml(item.id)}" ${isUpdatingStatus ? 'disabled' : ''} class="py-2.5 rounded-xl text-xs font-semibold text-white cursor-pointer min-h-[42px] disabled:opacity-60" style="background-color: #6d213c;">
+                                    ${isUpdatingStatus ? 'Saving...' : 'Confirm Sold'}
+                                  </button>
+                                  <button type="button" data-action="cancel-sold" class="btn-outline py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px]">
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            `
+                            : `
+                              <button type="button" data-action="ask-sold" data-id="${escapeHtml(item.id)}" class="btn-outline w-full py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]" style="color: #6d213c;">
+                                Mark as Sold
+                              </button>
+                            `
+                      }
+                      <button type="button" id="detail-edit-own-btn" class="btn-accent w-full py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
+                        Edit Listing &amp; Contact Info
+                      </button>
+                      ${
+                        hasDirectContact
+                          ? `
+                            <div class="surface-subtle rounded-xl p-3.5 text-xs text-secondary-theme space-y-1">
+                              <p class="font-semibold text-primary-theme">Published Contact Details</p>
+                              ${safePhone ? `<p class="tabular-nums">Call: ${escapeHtml(safePhone)}</p>` : ''}
+                              ${safeWhatsapp ? `<p class="tabular-nums">WhatsApp: ${escapeHtml(safeWhatsapp)}</p>` : ''}
+                              ${safeEmail ? `<p class="truncate">Email: ${escapeHtml(safeEmail)}</p>` : ''}
+                            </div>
+                          `
+                          : `<p class="text-xs text-muted-theme">No direct phone, WhatsApp, or email added yet. Edit this listing to let visitors reach you directly.</p>`
+                      }
                     </div>
                   `;
                 }
+
+                if (isSold) {
+                  return `
+                    <div class="surface-subtle rounded-xl p-4 text-xs space-y-1.5 border border-hairline">
+                      <p class="font-semibold text-sm" style="color: var(--status-danger);">Marked as Sold</p>
+                      <p class="text-secondary-theme">The owner has marked this property as sold. Direct contact is now closed.</p>
+                      <p class="text-muted-theme">You can still browse similar homes below.</p>
+                    </div>
+                  `;
+                }
+
                 return `
-                  ${rentalTimerBlock}
-                  <div class="pt-3 border-t border-hairline space-y-2.5">
-                    <button type="button" id="detail-seller-closing-btn" class="btn-accent w-full py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
-                      ${
-                        isRental
-                          ? item.status === 'Booked'
-                            ? 'Renew / Manage Rental Agreement'
-                            : 'Book Rental & Agreement Docs'
-                          : item.status === 'Sold'
-                            ? 'View Buy/Sale Closing Docs'
-                            : 'Sale Closing (Seller & Buyer Docs)'
-                      }
-                    </button>
-                    ${receiptBtnHtml}
+                  <div class="space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                      <p class="text-xs font-semibold text-primary-theme">Contact Owner Directly</p>
+                      <span class="text-xs text-muted-theme">No brokerage</span>
+                    </div>
                     ${
-                      isRental && item.status === 'Booked'
+                      hasDirectContact
                         ? `
-                          <button type="button" id="detail-release-rental-btn" class="btn-outline w-full py-2.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer min-h-[42px]">
-                            Mark Rental Available Again
-                          </button>
+                          <div class="space-y-2.5">
+                            ${
+                              waHref
+                                ? `
+                                  <a
+                                    href="${escapeHtml(waHref)}"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="w-full py-2.5 px-4 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 min-h-[46px] transition-opacity hover:opacity-90"
+                                    style="background-color: #15803d; color: #ffffff;"
+                                  >
+                                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                      <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+                                    </svg>
+                                    <span>WhatsApp Owner</span>
+                                  </a>
+                                `
+                                : ''
+                            }
+                            ${
+                              telHref
+                                ? `
+                                  <a
+                                    href="${escapeHtml(telHref)}"
+                                    class="btn-accent w-full py-2.5 px-4 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 min-h-[46px]"
+                                  >
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+                                    </svg>
+                                    <span class="tabular-nums">Call ${escapeHtml(safePhone)}</span>
+                                  </a>
+                                `
+                                : ''
+                            }
+                            ${
+                              mailHref
+                                ? `
+                                  <a
+                                    href="${escapeHtml(mailHref)}"
+                                    class="btn-outline w-full py-2.5 px-4 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 min-h-[46px]"
+                                  >
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                      <rect x="2" y="4" width="20" height="16" rx="2" />
+                                      <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+                                    </svg>
+                                    <span class="truncate">Email ${escapeHtml(safeEmail)}</span>
+                                  </a>
+                                `
+                                : ''
+                            }
+                          </div>
                         `
-                        : ''
-                    }
-                    <button type="button" id="detail-edit-own-btn" class="btn-outline w-full py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
-                      Edit This Property
-                    </button>
-                  </div>
-                `;
-              }
-
-              if (state.user && !isUserDocumentVerified()) {
-                const buyerGate = getVerificationGateDetails('buy properties or send inquiries');
-                return `
-                  <div class="pt-3 border-t border-hairline space-y-3">
-                    <div class="surface-subtle rounded-xl p-4 space-y-2">
-                      <p class="text-xs font-semibold text-primary-theme">${escapeHtml(buyerGate.title)}</p>
-                      <p class="text-[11px] text-secondary-theme leading-relaxed">${escapeHtml(buyerGate.description)}</p>
-                      <button type="button" id="detail-verify-gate-btn" class="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[44px]">
-                        ${escapeHtml(buyerGate.ctaLabel)}
-                      </button>
-                    </div>
-                  </div>
-                `;
-              }
-
-              const buyerClosingCard = matchingBuyerReq
-                ? `
-                  ${rentalTimerBlock}
-                  <div class="pt-3 border-t border-hairline space-y-2.5">
-                    <div class="accent-soft-bg rounded-xl p-3.5 space-y-2">
-                      <p class="text-xs font-semibold text-primary-theme">
-                        ${
-                          isRental
-                            ? item.status === 'Booked'
-                              ? 'Rental Agreement Active'
-                              : 'Approved for Rental Booking'
-                            : item.status === 'Sold'
-                              ? 'Property Purchase Completed'
-                              : 'Approved for Purchase Closing'
-                        }
-                      </p>
-                      <p class="text-[11px] text-secondary-theme">
-                        ${
-                          isRental
-                            ? 'Upload your tenant ID & payment proof or review your rental agreement details.'
-                            : item.status === 'Sold'
-                              ? 'View the uploaded buyer & seller documents and payment proofs.'
-                              : 'Upload your buyer document and payment proof alongside the seller to complete buying this property.'
-                        }
-                      </p>
-                      <button type="button" id="detail-buyer-closing-btn" class="btn-accent w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px]">
-                        ${
-                          isRental
-                            ? 'Upload / View Rental Docs'
-                            : item.status === 'Sold'
-                              ? 'View Closing Docs & Proofs'
-                              : 'Upload Buyer Docs & Payment'
-                        }
-                      </button>
-                      ${receiptBtnHtml}
-                    </div>
-                  </div>
-                `
-                : matchingPendingReq && item.status !== 'Sold'
-                  ? `
-                    ${rentalTimerBlock}
-                    <div class="pt-3 border-t border-hairline space-y-2.5">
-                      <div class="surface-subtle rounded-xl p-3.5 text-xs text-secondary-theme space-y-1.5">
-                        <p class="font-semibold text-primary-theme">Request Sent (Pending Host Approval)</p>
-                        <p class="text-[11px]">Once the host accepts your request, you can upload your ${isRental ? 'tenant' : 'buyer'} document &amp; payment proof here.</p>
-                      </div>
-                      ${receiptBtnHtml}
-                    </div>
-                  `
-                  : `${rentalTimerBlock}${receiptBtnHtml ? `<div class="pt-3 border-t border-hairline">${receiptBtnHtml}</div>` : ''}`;
-
-              if (item.status === 'Sold') {
-                return `
-                  ${buyerClosingCard}
-                  <div class="pt-3 border-t border-hairline text-xs space-y-1">
-                    <p class="font-semibold ${item.saleVerified ? '' : 'text-primary-theme'}" ${item.saleVerified ? 'style="color: var(--status-verified);"' : ''}>
-                      ${item.saleVerified ? 'Sale Verified ✓ by Gharana Admin' : 'This property has been marked Sold.'}
-                    </p>
-                    ${
-                      !item.saleVerified
-                        ? `<p class="text-[11px] text-muted-theme">Closing documents are pending admin verification.</p>`
-                        : ''
+                        : `
+                          <div class="surface-subtle rounded-xl p-3.5 text-xs text-secondary-theme space-y-2">
+                            <p class="font-medium text-primary-theme">No direct contact details added yet.</p>
+                            <p class="text-muted-theme">Ask the owner in the public Comments section.</p>
+                            <button type="button" id="detail-contact-comments-fallback-btn" class="btn-outline w-full py-2 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px]">
+                              Ask in Comments
+                            </button>
+                          </div>
+                        `
                     }
                   </div>
                 `;
-              }
+              })()}
 
-              return `
-                ${buyerClosingCard}
-                <form id="detail-visit-form" class="pt-3 border-t border-hairline space-y-3">
-                  <div class="flex items-center justify-between gap-2">
-                    <p class="text-xs font-semibold text-primary-theme">${item.listingType === 'Sale' ? 'Schedule Visit or Buy Inquiry' : 'Request Rental Visit / Booking'}</p>
-                    <span class="text-[10px] font-medium text-muted-theme">Verified Users Only</span>
-                  </div>
-                  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3">
-                    <div>
-                      <label for="detail-visit-date" class="block text-[11px] font-medium text-muted-theme mb-1">Preferred Visit Date</label>
-                      <input id="detail-visit-date" type="date" class="input-field w-full rounded-xl px-3 py-2 text-xs" />
-                    </div>
-                    <div>
-                      <label for="detail-visit-contact" class="block text-[11px] font-medium text-muted-theme mb-1">Phone / Contact</label>
-                      <input id="detail-visit-contact" type="text" maxlength="60" placeholder="+91 98765 43210" value="${escapeHtml(state.profile?.phone || '')}" class="input-field w-full rounded-xl px-3 py-2 text-xs" />
-                    </div>
-                  </div>
-                  <div>
-                    <label for="detail-visit-message" class="block text-[11px] font-medium text-muted-theme mb-1">Message to Host</label>
-                    <textarea id="detail-visit-message" rows="3" required minlength="3" maxlength="500" placeholder="${item.listingType === 'Sale' ? 'Hi, I am interested in buying this property and would like to schedule a visit.' : 'Hi, I would love to visit and rent this home.'}" class="input-field w-full rounded-xl px-3 py-2 text-xs"></textarea>
-                  </div>
-                  <button type="submit" id="detail-inquire-btn" class="btn-accent w-full py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
-                    ${item.listingType === 'Sale' ? 'Send Buy / Visit Request' : 'Send Rent / Visit Request'}
-                  </button>
-                </form>
-
-                <div id="detail-inquire-note" class="hidden text-xs text-secondary-theme pt-1 space-y-2">
-                  <p>Request sent to ${escapeHtml(hostName)}! Track updates in Outgoing Requests.</p>
-                  <button type="button" id="detail-open-requests-btn" class="btn-outline w-full py-2 rounded-xl text-xs font-semibold cursor-pointer">
-                    View Outgoing Requests
-                  </button>
-                </div>
-              `;
-            })()}
+              <!-- Quiet Secondary Actions Footer -->
+              <div class="pt-4 border-t border-hairline grid grid-cols-3 gap-2">
+                <button type="button" id="detail-save-btn" data-id="${escapeHtml(item.id)}" class="${isSaved ? 'btn-accent' : 'btn-outline'} w-full py-2 px-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[42px]">
+                  ${isSaved ? 'Saved ♥' : 'Save ♡'}
+                </button>
+                <button type="button" id="detail-share-btn" data-id="${escapeHtml(item.id)}" class="btn-outline w-full py-2 px-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[42px]">
+                  Share ↗
+                </button>
+                <button type="button" id="detail-action-comments-btn" class="btn-outline w-full py-2 px-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[42px]">
+                  Q&amp;A (<span id="detail-comments-btn-count" class="tabular-nums">${state.propertyComments.length}</span>)
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -4173,6 +3270,17 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
   document.getElementById('detail-photo-next')?.addEventListener('click', () => {
     setDetailPhoto(currentPhotoIdx + 1);
   });
+  document.getElementById('detail-show-thumbs-btn')?.addEventListener('click', (e) => {
+    const strip = document.getElementById('detail-thumbs-strip');
+    if (strip) {
+      strip.querySelectorAll('img[data-deferred-src]').forEach((imgEl) => {
+        imgEl.setAttribute('src', imgEl.getAttribute('data-deferred-src') || '');
+        imgEl.removeAttribute('data-deferred-src');
+      });
+      strip.classList.remove('hidden');
+    }
+    e.currentTarget?.classList.add('hidden');
+  });
 
   document.getElementById('detail-open-comments-btn')?.addEventListener('click', openPropertyCommentsModal);
   document.getElementById('detail-action-comments-btn')?.addEventListener('click', openPropertyCommentsModal);
@@ -4188,13 +3296,7 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
     actionModule?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
-  document.getElementById('detail-receipt-btn')?.addEventListener('click', () => {
-    openReceiptModal(item);
-  });
-
-  document.getElementById('detail-release-rental-btn')?.addEventListener('click', () => {
-    releaseRentalProperty(item);
-  });
+  
 
   const handleDetailSaveClick = async () => {
     await toggleSaveProperty(item.id);
@@ -4213,98 +3315,11 @@ function renderPropertyDetailPage(item, ownerPublicProfile = null) {
   document.getElementById('detail-save-btn')?.addEventListener('click', handleDetailSaveClick);
   document.getElementById('detail-mobile-save-btn')?.addEventListener('click', handleDetailSaveClick);
 
-  document.getElementById('detail-seller-closing-btn')?.addEventListener('click', () => {
-    openSoldDocsModal(item, 'property-detail');
-  });
-
-  document.getElementById('detail-buyer-closing-btn')?.addEventListener('click', () => {
-    const req = state.outgoingRequests.find(
-      (r) => r.propertyId === item.id && (r.status === 'Accepted' || r.status === 'Completed')
-    );
-    openSoldDocsModal(item, 'property-detail', req || null);
-  });
-
   document.getElementById('detail-edit-own-btn')?.addEventListener('click', () => {
     openPropertyEditorPage(item, 'property-detail');
   });
 
-  document.getElementById('detail-verify-gate-btn')?.addEventListener('click', () => {
-    if (!state.user) {
-      openAuthModal('signin');
-    } else if (!state.user.emailVerified) {
-      updateEmailVerifyBanner();
-      safeScrollToTop();
-      showToast('Please verify your email via the top banner first.', 'error');
-    } else {
-      switchView('verify');
-    }
-  });
-
-  document.getElementById('detail-open-requests-btn')?.addEventListener('click', () => {
-    state.activeRequestTab = 'outgoing';
-    switchView('requests');
-  });
-
-  document.getElementById('detail-visit-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if (!requireDocumentVerifiedUser('buy properties or send visit inquiries', true)) {
-      return;
-    }
-
-    const visitDate = (document.getElementById('detail-visit-date')?.value || '').trim().slice(0, 32);
-    const requesterContact = (document.getElementById('detail-visit-contact')?.value || '').trim().slice(0, 60);
-    const message = (document.getElementById('detail-visit-message')?.value || '').trim().slice(0, 500);
-    if (message.length < 3) {
-      showToast('Please enter a short message (at least 3 characters).', 'error');
-      return;
-    }
-
-    const submitBtn = document.getElementById('detail-inquire-btn');
-    if (submitBtn) submitBtn.disabled = true;
-
-    const reqRef = doc(collection(db, 'requests'));
-    const coverPhoto = photos[0] && photos[0].length <= 180000 ? photos[0] : '';
-    const senderName = (state.profile?.displayName || state.user.displayName || 'Gharana Member').slice(0, 80);
-
-    try {
-      await setDoc(reqRef, {
-        propertyId: item.id,
-        propertyTitle: (item.title || 'Property').slice(0, 120),
-        propertyCity: (item.city || 'India').slice(0, 60),
-        propertyPhoto: coverPhoto,
-        ownerId: item.ownerId,
-        ownerName: (item.ownerName || 'Property Host').slice(0, 80),
-        requesterId: state.user.uid,
-        requesterName: senderName,
-        requesterContact,
-        visitDate,
-        message,
-        status: 'Pending',
-        ownerNote: '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      });
-
-      await createAppNotification({
-        userId: item.ownerId,
-        type: 'visit_request',
-        title: `New visit request from ${senderName}`,
-        body: `${senderName} wants to visit "${(item.title || 'your property').slice(0, 70)}"${visitDate ? ` on ${visitDate}` : ''}.`,
-        relatedId: item.id,
-        targetView: 'requests'
-      });
-
-      document.getElementById('detail-visit-form')?.classList.add('hidden');
-      document.getElementById('detail-inquire-note')?.classList.remove('hidden');
-      recordPropertyActivity(state.user?.uid || 'guest', 'request', item);
-      showToast(`Visit request sent to ${hostName}.`);
-    } catch (err) {
-      showToast('Could not send visit request. Please try again.', 'error');
-      handleFirestoreError(err, OperationType.CREATE, 'requests');
-    } finally {
-      if (submitBtn) submitBtn.disabled = false;
-    }
-  });
+  document.getElementById('detail-contact-comments-fallback-btn')?.addEventListener('click', openPropertyCommentsModal);
 
   renderPropertyCommentsSection();
   renderDetailSimilarSection(item);
@@ -4523,13 +3538,12 @@ function renderPropertyCommentsSection() {
 
   const currentUid = state.user?.uid || '';
   const isPropOwner = Boolean(currentUid && item.ownerId === currentUid);
-  const adminFlag = isUserAdmin();
 
   const commentsHtml = state.propertyComments
     .map((c) => {
       const isAuthor = Boolean(currentUid && c.authorId === currentUid);
       const canEdit = isAuthor;
-      const canDelete = isAuthor || isPropOwner || adminFlag;
+      const canDelete = isAuthor || isPropOwner;
       const isEditing = state.editingCommentId === c.id;
       const isConfirmingDelete = state.deletingCommentId === c.id;
 
@@ -4542,9 +3556,7 @@ function renderPropertyCommentsSection() {
         ? `<img src="${escapeHtml(safeCommentAvatar)}" alt="${escapeHtml(c.authorName)}" loading="lazy" decoding="async" class="w-8 h-8 rounded-full object-cover shrink-0 border border-hairline" />`
         : `<div class="w-8 h-8 rounded-full accent-soft-bg flex items-center justify-center font-display text-xs font-semibold shrink-0 border border-hairline">${escapeHtml(getInitials(c.authorName))}</div>`;
 
-      const verifiedIcon = c.authorVerified
-        ? `<svg class="w-3.5 h-3.5 shrink-0 accent-text" viewBox="0 0 24 24" fill="currentColor" aria-label="Verified"><path d="M12 2l2.39 2.09 3.12-.36.93 3 2.75 1.56-.92 3 .92 3-2.75 1.56-.93 3-3.12-.36L12 22l-2.39-2.09-3.12.36-.93-3-2.75-1.56.92-3-.92-3 2.75-1.56.93-3 3.12.36L12 2zm-1.1 13.4l5.2-5.2-1.4-1.4-3.8 3.8-1.7-1.7-1.4 1.4 3.1 3.1z"/></svg>`
-        : '';
+      const verifiedIcon = '';
 
       const hostTag = c.isOwnerReply
         ? `<span class="text-[11px] font-semibold accent-text">&middot; Owner</span>`
@@ -4709,7 +3721,7 @@ function renderPropertyCommentsSection() {
 
 async function handlePostPropertyComment(e, propertyItem) {
   e.preventDefault();
-  if (!requireVerifiedUser('post a comment')) return;
+  if (!requireSignedInUser('post a comment')) return;
   if (!propertyItem?.id) return;
 
   const inputEl = document.getElementById('comments-modal-input');
@@ -4726,7 +3738,7 @@ async function handlePostPropertyComment(e, propertyItem) {
 
   const authorName = (state.profile?.displayName || state.user.displayName || 'Gharana Member').trim().slice(0, 80) || 'Gharana Member';
   const authorAvatar = (state.profile?.avatarBase64 || '').slice(0, 120000);
-  const authorVerified = state.profile?.verificationStatus === 'verified';
+  const authorVerified = false;
   const isOwnerReply = Boolean(propertyItem.ownerId && propertyItem.ownerId === state.user.uid);
   const commentRef = doc(collection(db, 'properties', propertyItem.id, 'comments'));
 
@@ -4768,7 +3780,7 @@ async function handlePostPropertyComment(e, propertyItem) {
 }
 
 async function handleSavePropertyCommentEdit(propertyId, commentId) {
-  if (!requireVerifiedUser('edit your comment')) return;
+  if (!requireSignedInUser('edit your comment')) return;
   const inputEl = document.getElementById(`comment-edit-input-${commentId}`);
   const text = (inputEl?.value || '').trim().slice(0, 600);
   if (text.length < 1) {
@@ -4795,7 +3807,7 @@ async function handleSavePropertyCommentEdit(propertyId, commentId) {
 }
 
 async function handleDeletePropertyComment(propertyId, commentId) {
-  if (!requireVerifiedUser('delete a comment')) return;
+  if (!requireSignedInUser('delete a comment')) return;
   try {
     await deleteDoc(doc(db, 'properties', propertyId, 'comments', commentId));
     state.deletingCommentId = null;
@@ -4825,7 +3837,7 @@ async function openPropertyDetail(propertyId, returnViewOverride = null, pushHis
   }
   if (!item) {
     removePropertyFromLocalState(propertyId);
-    if (state.user?.emailVerified && state.savedMap.has(propertyId)) {
+    if (state.user && state.savedMap.has(propertyId)) {
       deleteDoc(doc(db, 'users', state.user.uid, 'saved', propertyId)).catch(() => {});
     }
     renderAllViews();
@@ -5067,7 +4079,7 @@ async function handlePropertyPhotoFiles(fileList) {
     img: null,
     aspectRatio: '4:3',
     fitMode: 'cover',
-    maxLongSide: 820,
+    maxLongSide: state.dataSaver ? 600 : 760,
     zoom: 1,
     offsetX: 0,
     offsetY: 0
@@ -5079,6 +4091,9 @@ async function applyCurrentResizedPhoto(autoApplyRemaining = false) {
   const s = state.photoResizeSession;
   if (!s || !s.img) return;
 
+  const targetMaxChars = state.dataSaver ? 55000 : 90000;
+  const targetQuality = state.dataSaver ? 0.58 : 0.68;
+
   const options = {
     aspectRatio: s.aspectRatio,
     fitMode: s.fitMode,
@@ -5086,8 +4101,8 @@ async function applyCurrentResizedPhoto(autoApplyRemaining = false) {
     zoom: s.zoom,
     offsetX: s.offsetX,
     offsetY: s.offsetY,
-    maxChars: 135000,
-    quality: 0.76
+    maxChars: targetMaxChars,
+    quality: targetQuality
   };
 
   try {
@@ -5115,8 +4130,8 @@ async function applyCurrentResizedPhoto(autoApplyRemaining = false) {
           zoom: 1,
           offsetX: 0,
           offsetY: 0,
-          maxChars: 135000,
-          quality: 0.76
+          maxChars: targetMaxChars,
+          quality: targetQuality
         });
         state.formPhotos.push(nextUrl);
       }
@@ -5193,6 +4208,29 @@ function validateEditorStep(step) {
       document.getElementById('prop-description')?.focus();
       return false;
     }
+    const rawPhone = (document.getElementById('prop-contact-phone')?.value || '').trim();
+    const rawWhatsapp = (document.getElementById('prop-contact-whatsapp')?.value || '').trim();
+    const rawEmail = (document.getElementById('prop-contact-email')?.value || '').trim();
+    if (rawPhone && !sanitizeContactPhone(rawPhone)) {
+      showToast('Please enter a valid contact phone number (7–15 digits).', 'error');
+      document.getElementById('prop-contact-phone')?.focus();
+      return false;
+    }
+    if (rawWhatsapp && !sanitizeContactPhone(rawWhatsapp)) {
+      showToast('Please enter a valid WhatsApp number (7–15 digits).', 'error');
+      document.getElementById('prop-contact-whatsapp')?.focus();
+      return false;
+    }
+    if (rawEmail && !isValidContactEmail(rawEmail)) {
+      showToast('Please enter a valid contact email address.', 'error');
+      document.getElementById('prop-contact-email')?.focus();
+      return false;
+    }
+    if (!rawPhone && !rawWhatsapp && !rawEmail) {
+      showToast('Please add at least one contact method (Phone, WhatsApp, or Email).', 'error');
+      document.getElementById('prop-contact-phone')?.focus();
+      return false;
+    }
   } else if (step === 3) {
     if (state.formPhotos.length < 1) {
       showToast('Please upload at least 1 property photo before continuing.', 'error');
@@ -5215,12 +4253,17 @@ function renderEditorReviewSummary() {
   const existing = editId ? state.myListings.find((l) => l.id === editId) : null;
   const resolvedStatus = existing?.status || 'Available';
   if (statusTag) {
-    statusTag.textContent = `Auto Status: ${resolvedStatus}`;
+    statusTag.textContent =
+      resolvedStatus === 'Sold'
+        ? 'Listing: Sold'
+        : resolvedStatus === 'Booked'
+          ? 'Listing: Owner Closed'
+          : 'Listing: Active';
     statusTag.style.color =
       resolvedStatus === 'Sold'
-        ? 'var(--status-pending)'
+        ? 'var(--status-danger)'
         : resolvedStatus === 'Booked'
-          ? 'var(--accent-primary)'
+          ? 'var(--text-muted)'
           : 'var(--status-verified)';
   }
 
@@ -5234,50 +4277,97 @@ function renderEditorReviewSummary() {
   const baths = Number(document.getElementById('prop-baths')?.value) || 1;
   const area = Number(document.getElementById('prop-area')?.value) || 0;
   const description = (document.getElementById('prop-description')?.value || '').trim();
+  const contactPhone = sanitizeContactPhone(document.getElementById('prop-contact-phone')?.value || '');
+  const contactWhatsapp = sanitizeContactPhone(document.getElementById('prop-contact-whatsapp')?.value || '') || contactPhone;
+  const contactEmail = (document.getElementById('prop-contact-email')?.value || '').trim();
   const amenities = Array.from(document.querySelectorAll('.amenity-checkbox:checked'))
     .map((cb) => cb.value)
     .slice(0, 8);
 
-  const photosStrip = state.formPhotos
+  const coverSrc = state.formPhotos[0] ? safeMediaSrc(state.formPhotos[0]) : '';
+  const extraPhotos = state.formPhotos.slice(1);
+  const extraStrip = extraPhotos
     .map(
       (src, idx) =>
-        `<div class="aspect-[4/3] rounded-xl overflow-hidden surface-subtle border border-hairline relative">
-          <img src="${escapeHtml(safeMediaSrc(src))}" alt="Preview ${idx + 1}" class="w-full h-full object-cover" />
-          ${idx === 0 ? `<span class="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/70 text-white text-[10px] font-semibold">Cover</span>` : ''}
+        `<div class="aspect-[4/3] rounded-lg overflow-hidden surface-subtle border border-hairline">
+          <img src="${escapeHtml(safeMediaSrc(src))}" alt="Photo ${idx + 2}" loading="lazy" decoding="async" class="w-full h-full object-cover" />
         </div>`
     )
     .join('');
 
   container.innerHTML = `
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      <div class="surface-subtle rounded-xl p-4 space-y-1.5">
-        <p class="text-[11px] font-semibold text-muted-theme uppercase tracking-wide">Basics &amp; Location</p>
-        <p class="text-sm font-semibold text-primary-theme">${escapeHtml(title)}</p>
-        <p class="text-xs text-secondary-theme">${escapeHtml(listingType)} · ${escapeHtml(category)}</p>
-        <p class="text-sm font-bold accent-text tabular-nums">${escapeHtml(formatINR(price, listingType))}</p>
-        <p class="text-xs text-muted-theme">${escapeHtml(locality)}, ${escapeHtml(city)}</p>
-      </div>
-      <div class="surface-subtle rounded-xl p-4 space-y-1.5">
-        <p class="text-[11px] font-semibold text-muted-theme uppercase tracking-wide">Specifications</p>
-        <p class="text-xs text-primary-theme font-medium">${beds} BHK · ${baths} Baths · ${area.toLocaleString('en-IN')} sq.ft</p>
-        <p class="text-xs text-secondary-theme line-clamp-3">${escapeHtml(description)}</p>
+    <div class="rounded-2xl overflow-hidden border border-hairline bg-[var(--bg-elevated)]">
+      ${
+        coverSrc
+          ? `
+            <div class="relative aspect-[16/9] max-h-[280px] w-full overflow-hidden surface-subtle">
+              <img src="${escapeHtml(coverSrc)}" alt="${escapeHtml(title)}" decoding="async" class="w-full h-full object-cover" />
+              <div class="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/65 to-transparent"></div>
+              <div class="pointer-events-none absolute bottom-2.5 left-4 right-4 flex items-center justify-between text-xs font-semibold text-white">
+                <span>${escapeHtml(listingType)} &middot; ${escapeHtml(category)}</span>
+                <span class="tabular-nums">${state.formPhotos.length} / ${MAX_PROPERTY_PHOTOS} photos</span>
+              </div>
+            </div>
+          `
+          : ''
+      }
+      <div class="p-5 sm:p-6 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
+          <div class="min-w-0">
+            <h4 class="font-display text-xl sm:text-2xl font-semibold text-primary-theme leading-snug">${escapeHtml(title)}</h4>
+            <p class="text-xs sm:text-sm text-secondary-theme mt-0.5">${escapeHtml(locality)}, ${escapeHtml(city)}</p>
+          </div>
+          <p class="font-display text-xl font-bold accent-text tabular-nums shrink-0">${escapeHtml(formatINR(price, listingType))}</p>
+        </div>
+
+        <div class="pt-3 border-t border-hairline flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-primary-theme font-medium tabular-nums">
+          <span>${beds} BHK</span>
+          <span aria-hidden="true" class="text-muted-theme">&middot;</span>
+          <span>${baths} ${baths === 1 ? 'Bath' : 'Baths'}</span>
+          <span aria-hidden="true" class="text-muted-theme">&middot;</span>
+          <span>${area.toLocaleString('en-IN')} sq.ft</span>
+        </div>
+
+        <p class="text-sm text-secondary-theme leading-relaxed whitespace-pre-line">${escapeHtml(description)}</p>
+
+        ${
+          contactPhone || contactWhatsapp || contactEmail
+            ? `
+              <div class="pt-3 border-t border-hairline space-y-1">
+                <p class="text-xs font-semibold text-muted-theme">Direct Contact</p>
+                <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-primary-theme">
+                  ${contactPhone ? `<span class="tabular-nums">Call: ${escapeHtml(contactPhone)}</span>` : ''}
+                  ${contactWhatsapp ? `<span class="tabular-nums">WhatsApp: ${escapeHtml(contactWhatsapp)}</span>` : ''}
+                  ${contactEmail ? `<span class="truncate">Email: ${escapeHtml(contactEmail)}</span>` : ''}
+                </div>
+              </div>
+            `
+            : ''
+        }
+
         ${
           amenities.length > 0
-            ? `<p class="text-[11px] text-muted-theme pt-1">Amenities: ${escapeHtml(amenities.join(', '))}</p>`
+            ? `
+              <div class="pt-3 border-t border-hairline">
+                <p class="text-xs font-semibold text-muted-theme mb-1">Amenities</p>
+                <p class="text-xs text-secondary-theme leading-relaxed">${escapeHtml(amenities.join(' · '))}</p>
+              </div>
+            `
+            : ''
+        }
+
+        ${
+          extraPhotos.length > 0
+            ? `
+              <div class="pt-3 border-t border-hairline space-y-2">
+                <p class="text-xs font-semibold text-muted-theme">Additional Photos (${extraPhotos.length})</p>
+                <div class="grid grid-cols-4 gap-2">${extraStrip}</div>
+              </div>
+            `
             : ''
         }
       </div>
     </div>
-    ${
-      state.formPhotos.length > 0
-        ? `
-          <div class="space-y-2">
-            <p class="text-xs font-semibold text-secondary-theme">Photos (${state.formPhotos.length} / ${MAX_PROPERTY_PHOTOS})</p>
-            <div class="grid grid-cols-3 sm:grid-cols-5 gap-2.5">${photosStrip}</div>
-          </div>
-        `
-        : ''
-    }
   `;
 }
 
@@ -5294,10 +4384,8 @@ function renderEditorStepUI() {
     const tNum = Number(tabEl.getAttribute('data-editor-step-tab'));
     const isActive = tNum === step;
     const isDone = tNum < step;
-    tabEl.classList.toggle('btn-accent', isActive);
-    tabEl.classList.toggle('surface-subtle', !isActive);
-    tabEl.classList.toggle('text-primary-theme', !isActive && isDone);
-    tabEl.classList.toggle('text-secondary-theme', !isActive && !isDone);
+    tabEl.classList.toggle('is-active', isActive);
+    tabEl.classList.toggle('is-done', isDone && !isActive);
     tabEl.setAttribute('aria-selected', isActive ? 'true' : 'false');
   });
 
@@ -5340,7 +4428,7 @@ function openPropertyEditorPage(existingListing = null, returnView = 'my-listing
     const labelMap = {
       explore: '← Back to Explore',
       search: '← Back to Search',
-      requests: '← Back to Requests',
+      saved: '← Back to Saved',
       profile: '← Back to Profile',
       settings: '← Back to Settings',
       'property-detail': '← Back to Property',
@@ -5351,6 +4439,10 @@ function openPropertyEditorPage(existingListing = null, returnView = 'my-listing
 
   const typeSelect = document.getElementById('prop-type');
   if (typeSelect) typeSelect.disabled = false;
+
+  const contactPhoneEl = document.getElementById('prop-contact-phone');
+  const contactWhatsappEl = document.getElementById('prop-contact-whatsapp');
+  const contactEmailEl = document.getElementById('prop-contact-email');
 
   if (existingListing) {
     titleEl.textContent = 'Edit Property Listing';
@@ -5369,6 +4461,9 @@ function openPropertyEditorPage(existingListing = null, returnView = 'my-listing
     document.getElementById('prop-baths').value = String(existingListing.bathrooms ?? 2);
     document.getElementById('prop-area').value = String(existingListing.areaSqFt ?? 1200);
     document.getElementById('prop-description').value = existingListing.description || '';
+    if (contactPhoneEl) contactPhoneEl.value = existingListing.contactPhone || '';
+    if (contactWhatsappEl) contactWhatsappEl.value = existingListing.contactWhatsapp || '';
+    if (contactEmailEl) contactEmailEl.value = existingListing.contactEmail || '';
 
     const selectedAmenities = new Set(existingListing.amenities || []);
     document.querySelectorAll('.amenity-checkbox').forEach((cb) => {
@@ -5379,6 +4474,9 @@ function openPropertyEditorPage(existingListing = null, returnView = 'my-listing
     titleEl.textContent = 'Post a Property';
     submitBtn.textContent = 'Publish Property';
     editIdEl.value = '';
+    if (contactPhoneEl) contactPhoneEl.value = state.profile?.phone || '';
+    if (contactWhatsappEl) contactWhatsappEl.value = '';
+    if (contactEmailEl) contactEmailEl.value = state.profile?.email || state.user?.email || '';
     document.querySelectorAll('.amenity-checkbox').forEach((cb) => {
       cb.checked = false;
     });
@@ -5391,7 +4489,7 @@ function openPropertyEditorPage(existingListing = null, returnView = 'my-listing
 
 async function handlePropertyFormSubmit(e) {
   e.preventDefault();
-  if (!requireDocumentVerifiedUser('publish or sell a property', true)) {
+  if (!requireSignedInUser('publish a property listing')) {
     return;
   }
 
@@ -5425,6 +4523,10 @@ async function handlePropertyFormSubmit(e) {
   const bathrooms = Number(document.getElementById('prop-baths').value);
   const areaSqFt = Number(document.getElementById('prop-area').value);
   const description = document.getElementById('prop-description').value.trim();
+  const contactPhone = sanitizeContactPhone(document.getElementById('prop-contact-phone')?.value || '');
+  const contactWhatsapp = sanitizeContactPhone(document.getElementById('prop-contact-whatsapp')?.value || '') || contactPhone;
+  const rawContactEmail = (document.getElementById('prop-contact-email')?.value || '').trim();
+  const contactEmail = isValidContactEmail(rawContactEmail) ? rawContactEmail : '';
 
   const amenities = Array.from(document.querySelectorAll('.amenity-checkbox:checked'))
     .map((cb) => cb.value)
@@ -5451,6 +4553,9 @@ async function handlePropertyFormSubmit(e) {
         bathrooms,
         areaSqFt,
         description,
+        contactPhone,
+        contactWhatsapp,
+        contactEmail,
         amenities,
         photos: state.formPhotos,
         status: preservedStatus,
@@ -5462,7 +4567,7 @@ async function handlePropertyFormSubmit(e) {
       await setDoc(newRef, {
         ownerId: state.user.uid,
         ownerName,
-        ownerVerified: state.profile?.verificationStatus === 'verified',
+        ownerVerified: false,
         title,
         listingType,
         category,
@@ -5473,6 +4578,9 @@ async function handlePropertyFormSubmit(e) {
         bathrooms,
         areaSqFt,
         description,
+        contactPhone,
+        contactWhatsapp,
+        contactEmail,
         amenities,
         photos: state.formPhotos,
         status: 'Available',
@@ -5480,12 +4588,16 @@ async function handlePropertyFormSubmit(e) {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
-      showToast('Property published live as Available!');
+      showToast('Property listing published live!');
     }
 
     switchView(state.editorReturnView || 'my-listings');
   } catch (err) {
-    showToast('Could not save property. Please check all fields.', 'error');
+    if (err?.code === 'permission-denied') {
+      showToast('Firestore rules rejected this listing. Deploy the updated firestore.rules to gharana-s.', 'error');
+    } else {
+      showToast('Could not save property. Please check all fields.', 'error');
+    }
     handleFirestoreError(err, editId ? OperationType.UPDATE : OperationType.CREATE, editId ? `properties/${editId}` : 'properties');
   } finally {
     if (submitBtn) submitBtn.disabled = false;
@@ -5495,7 +4607,7 @@ async function handlePropertyFormSubmit(e) {
 // ---------- Firestore Actions ----------
 
 async function toggleSaveProperty(propertyId) {
-  if (!requireVerifiedUser('save properties')) {
+  if (!requireSignedInUser('save properties')) {
     return;
   }
 
@@ -5540,11 +4652,7 @@ function removePropertyFromLocalState(propertyId) {
   state.deletedPropertyIds.add(propertyId);
   state.listings = state.listings.filter((l) => l.id !== propertyId);
   state.myListings = state.myListings.filter((l) => l.id !== propertyId);
-  state.adminProperties = state.adminProperties.filter((l) => l.id !== propertyId);
-  state.adminSoldRecords = state.adminSoldRecords.filter((r) => r.propertyId !== propertyId);
   state.exploreExtraCycles = state.exploreExtraCycles.filter((l) => l.id !== propertyId);
-  state.incomingRequests = state.incomingRequests.filter((r) => r.propertyId !== propertyId);
-  state.outgoingRequests = state.outgoingRequests.filter((r) => r.propertyId !== propertyId);
   state.notifications = state.notifications.filter((n) => n.relatedId !== propertyId);
   if (state.viewedOwner?.listings) {
     state.viewedOwner.listings = state.viewedOwner.listings.filter((l) => l.id !== propertyId);
@@ -5554,12 +4662,8 @@ function removePropertyFromLocalState(propertyId) {
   state.randomRanks.delete(propertyId);
 
   if (state.pendingDeleteId === propertyId) state.pendingDeleteId = null;
-  if (state.adminPendingDeletePropId === propertyId) state.adminPendingDeletePropId = null;
-  if (state.soldModalState?.propertyId === propertyId && state.activeView === 'property-closing') {
-    state.soldModalState.propertyId = '';
-    switchView(state.soldModalState.returnViewAfterSold || 'explore', { replaceHistory: true });
-    showToast('This property has been removed.');
-  }
+  if (state.pendingSoldId === propertyId) state.pendingSoldId = null;
+  state.updatingStatusIds.delete(propertyId);
 
   removePropertyFromAIActivity(propertyId, state.user?.uid);
 
@@ -5576,7 +4680,7 @@ function removePropertyFromLocalState(propertyId) {
 }
 
 function pruneStaleSavedProperties() {
-  if (!state.user?.emailVerified || !state.initialListingsLoaded || !state.savedLoaded) return;
+  if (!state.user || !state.initialListingsLoaded || !state.savedLoaded) return;
   if (state.savedMap.size === 0) return;
 
   const liveIds = new Set(state.listings.map((l) => l.id));
@@ -5587,7 +4691,7 @@ function pruneStaleSavedProperties() {
     getDoc(doc(db, 'properties', propId))
       .then((snap) => {
         if (!snap.exists()) {
-          if (state.user?.emailVerified) {
+          if (state.user) {
             deleteDoc(doc(db, 'users', state.user.uid, 'saved', propId)).catch(() => {});
           }
           removePropertyFromLocalState(propId);
@@ -5598,7 +4702,7 @@ function pruneStaleSavedProperties() {
   });
 }
 
-async function purgePropertyEverywhere(propertyId, isAdminDelete = false) {
+async function purgePropertyEverywhere(propertyId) {
   if (!propertyId || !state.user) return;
 
   // 1. Delete subcollection comments BEFORE deleting parent property (rule checks parent ownerId)
@@ -5609,65 +4713,101 @@ async function purgePropertyEverywhere(propertyId, isAdminDelete = false) {
     }
   } catch (_) {}
 
-  // 2. Delete closing soldRecord BEFORE deleting parent property (rule checks parent exists/ownerId)
+  // 2. Delete current user's related notifications
   try {
-    await deleteDoc(doc(db, 'properties', propertyId, 'soldRecords', 'closing'));
-  } catch (_) {}
-
-  // 3. Delete related visit/buy requests
-  try {
-    const reqQ = isAdminDelete
-      ? query(collection(db, 'requests'), where('propertyId', '==', propertyId), limit(100))
-      : query(
-          collection(db, 'requests'),
-          where('ownerId', '==', state.user.uid),
-          where('propertyId', '==', propertyId),
-          limit(100)
-        );
-    const reqSnap = await getDocs(reqQ);
-    for (const rDoc of reqSnap.docs) {
-      await deleteDoc(rDoc.ref).catch(() => {});
-    }
-  } catch (_) {}
-
-  // 4. Delete related notifications
-  try {
-    const notifQ = isAdminDelete
-      ? query(collection(db, 'notifications'), where('relatedId', '==', propertyId), limit(100))
-      : query(
-          collection(db, 'notifications'),
-          where('userId', '==', state.user.uid),
-          where('relatedId', '==', propertyId),
-          limit(100)
-        );
+    const notifQ = query(
+      collection(db, 'notifications'),
+      where('userId', '==', state.user.uid),
+      where('relatedId', '==', propertyId),
+      limit(100)
+    );
     const notifSnap = await getDocs(notifQ);
     for (const nDoc of notifSnap.docs) {
       await deleteDoc(nDoc.ref).catch(() => {});
     }
   } catch (_) {}
 
-  // 5. Remove current user's bookmark if present
+  // 3. Remove current user's bookmark if present
   try {
     await deleteDoc(doc(db, 'users', state.user.uid, 'saved', propertyId));
   } catch (_) {}
 
-  // 6. Delete the parent property document
+  // 4. Delete the parent property document
   await deleteDoc(doc(db, 'properties', propertyId));
 
-  // 7. Purge from all local state, caches, AI activity & UI views
+  // 5. Purge from all local state, caches, AI activity & UI views
   removePropertyFromLocalState(propertyId);
   renderAllViews();
 }
 
 async function handleDeleteListing(propertyId) {
-  if (!requireVerifiedUser('delete a listing')) return;
+  if (!requireSignedInUser('delete a listing')) return;
   const path = `properties/${propertyId}`;
   try {
-    await purgePropertyEverywhere(propertyId, false);
+    await purgePropertyEverywhere(propertyId);
     state.pendingDeleteId = null;
     showToast('Property completely deleted from all sections.');
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+async function handleSetPropertySoldStatus(propertyId, markSold) {
+  if (!requireSignedInUser('update listing status')) return;
+  const item =
+    state.myListings.find((l) => l.id === propertyId) ||
+    (state.currentDetailProperty?.id === propertyId ? state.currentDetailProperty : null) ||
+    state.listings.find((l) => l.id === propertyId);
+
+  if (!item || !item.ownerId || item.ownerId !== state.user.uid) {
+    showToast('Only the property owner can change listing status.', 'error');
+    return;
+  }
+
+  const nextStatus = markSold ? 'Sold' : 'Available';
+  if (item.status === nextStatus || state.updatingStatusIds.has(propertyId)) {
+    state.pendingSoldId = null;
+    renderAllViews();
+    return;
+  }
+
+  state.updatingStatusIds.add(propertyId);
+  renderAllViews();
+  if (state.activeView === 'property-detail' && state.currentDetailProperty?.id === propertyId) {
+    renderPropertyDetailPage(state.currentDetailProperty, state.profile);
+  }
+
+  const path = `properties/${propertyId}`;
+  try {
+    await updateDoc(doc(db, 'properties', propertyId), {
+      status: nextStatus,
+      updatedAt: serverTimestamp()
+    });
+
+    const patchItem = (p) => (p && p.id === propertyId ? { ...p, status: nextStatus } : p);
+    state.myListings = state.myListings.map(patchItem);
+    state.listings = state.listings.map(patchItem);
+    if (state.viewedOwner?.listings) {
+      state.viewedOwner.listings = state.viewedOwner.listings.map(patchItem);
+    }
+    if (state.currentDetailProperty?.id === propertyId) {
+      state.currentDetailProperty = { ...state.currentDetailProperty, status: nextStatus };
+    }
+
+    state.pendingSoldId = null;
+    showToast(markSold ? 'Listing marked as Sold.' : 'Listing is active again.');
+  } catch (err) {
+    if (err?.code === 'permission-denied') {
+      showToast('Permission denied while updating listing status.', 'error');
+    } else {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  } finally {
+    state.updatingStatusIds.delete(propertyId);
+    renderAllViews();
+    if (state.activeView === 'property-detail' && state.currentDetailProperty?.id === propertyId) {
+      renderPropertyDetailPage(state.currentDetailProperty, state.profile);
+    }
   }
 }
 
@@ -5696,7 +4836,7 @@ async function syncPublicProfileDoc(uid, profileFields) {
 }
 
 async function ensureUserProfileDocument(user) {
-  if (!user || !user.emailVerified) return;
+  if (!user) return;
   const userRef = doc(db, 'users', user.uid);
   const path = `users/${user.uid}`;
   const rawName = (user.displayName || user.email?.split('@')[0] || 'Gharana User').trim();
@@ -5757,13 +4897,13 @@ async function ensureUserProfileDocument(user) {
 
 async function handleAvatarUpload(e) {
   const file = e.target.files?.[0];
-  if (!file || !requireVerifiedUser('update your profile photo')) return;
+  if (!file || !requireSignedInUser('update your profile photo')) return;
   try {
     const base64 = await compressImageToBase64(file, {
-      maxWidth: 320,
-      maxHeight: 320,
-      maxChars: 95000,
-      quality: 0.72
+      maxWidth: 240,
+      maxHeight: 240,
+      maxChars: 42000,
+      quality: 0.65
     });
     await updateDoc(doc(db, 'users', state.user.uid), {
       avatarBase64: base64,
@@ -5781,7 +4921,7 @@ async function handleAvatarUpload(e) {
 
 async function handleProfileSave(e) {
   e.preventDefault();
-  if (!requireVerifiedUser('save profile changes')) return;
+  if (!requireSignedInUser('save profile changes')) return;
 
   const displayName = document.getElementById('prof-name').value.trim();
   const phone = document.getElementById('prof-phone').value.trim();
@@ -5816,1294 +4956,30 @@ async function handleProfileSave(e) {
   }
 }
 
-let pendingVerificationBase64 = '';
+// Document Verification & Admin Verification removed — Gharana is a direct listings platform.
 
-async function handleVerificationFilePreview(e) {
-  const file = e.target.files?.[0];
-  const preview = document.getElementById('verify-doc-preview');
-  if (!file) return;
-  try {
-    pendingVerificationBase64 = await compressImageToBase64(file, {
-      maxWidth: 900,
-      maxHeight: 700,
-      maxChars: 160000,
-      quality: 0.75
-    });
-    const safePreview = sanitizeMediaUrl(pendingVerificationBase64, '');
-    if (preview && safePreview) {
-      preview.innerHTML = `<img src="${escapeHtml(safePreview)}" alt="Document preview" class="w-full h-36 object-cover rounded-xl border border-hairline" />`;
-    }
-  } catch (err) {
-    showToast(err instanceof Error ? err.message : 'Could not process document image.', 'error');
-  }
-}
-
-async function handleVerificationSubmit(e) {
-  e.preventDefault();
-  if (!requireVerifiedUser('submit verification documents')) return;
-
-  const docType = document.getElementById('verify-doc-type').value;
-  const docNumberMasked = document.getElementById('verify-doc-num').value.trim();
-  const docImageBase64 = pendingVerificationBase64 || state.verificationRequest?.docImageBase64 || '';
-
-  if (!docImageBase64) {
-    showToast('Please select a document image to upload.', 'error');
-    return;
-  }
-
-  const displayName = (state.profile?.displayName || state.user.displayName || 'Gharana User').slice(0, 80);
-
-  try {
-    const batch = writeBatch(db);
-    const vrRef = doc(db, 'verificationRequests', state.user.uid);
-    const userRef = doc(db, 'users', state.user.uid);
-
-    if (state.verificationRequest) {
-      batch.update(vrRef, {
-        displayName,
-        docType,
-        docNumberMasked,
-        docImageBase64,
-        status: 'pending',
-        reviewNote: '',
-        updatedAt: serverTimestamp()
-      });
-    } else {
-      batch.set(vrRef, {
-        userId: state.user.uid,
-        displayName,
-        docType,
-        docNumberMasked,
-        docImageBase64,
-        status: 'pending',
-        reviewNote: '',
-        submittedAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      });
-    }
-
-    batch.update(userRef, {
-      verificationStatus: 'pending',
-      updatedAt: serverTimestamp()
-    });
-
-    await batch.commit();
-    await syncPublicProfileDoc(state.user.uid, {
-      ...(state.profile || { displayName }),
-      verificationStatus: 'pending'
-    });
-    pendingVerificationBase64 = '';
-    showToast('Trust document submitted for verification.');
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `verificationRequests/${state.user.uid}`);
-  }
-}
-
-async function handleAdminVerificationAction(targetUid, nextStatus, customNote = '') {
-  if (!isUnlockedAdminSession()) return;
-  const noteInputEl = document.getElementById(`admin-verify-note-${targetUid}`);
-  const rawNote = (customNote || noteInputEl?.value || '').trim();
-  const reviewNote = (
-    rawNote ||
-    (nextStatus === 'verified' ? 'Verified by Gharana Trust Desk' : 'Please upload a clearer ID scan.')
-  ).slice(0, 250);
-
-  try {
-    const batch = writeBatch(db);
-    const vrRef = doc(db, 'verificationRequests', targetUid);
-    const vrSnap = await getDoc(vrRef);
-    if (vrSnap.exists()) {
-      batch.update(vrRef, {
-        status: nextStatus,
-        reviewNote,
-        updatedAt: serverTimestamp()
-      });
-    }
-    batch.update(doc(db, 'users', targetUid), {
-      verificationStatus: nextStatus,
-      updatedAt: serverTimestamp()
-    });
-
-    const userPropsSnap = await getDocs(
-      query(collection(db, 'properties'), where('ownerId', '==', targetUid), limit(50))
-    );
-    userPropsSnap.forEach((propDoc) => {
-      batch.update(propDoc.ref, {
-        ownerVerified: nextStatus === 'verified',
-        updatedAt: serverTimestamp()
-      });
-    });
-
-    await batch.commit();
-    try {
-      await updateDoc(doc(db, 'publicProfiles', targetUid), {
-        verificationStatus: nextStatus,
-        updatedAt: serverTimestamp()
-      });
-    } catch (pubErr) {
-      console.warn('Public profile verification update skipped:', pubErr);
-    }
-    await createAppNotification({
-      userId: targetUid,
-      type: 'verification_update',
-      title: nextStatus === 'verified' ? 'Identity Document Verified' : 'Document Verification Update',
-      body:
-        nextStatus === 'verified'
-          ? 'Your account is now Document Verified. You can buy and sell properties across Gharana.'
-          : `Verification update: ${reviewNote}`.slice(0, 280),
-      relatedId: targetUid,
-      targetView: 'verify'
-    });
-    showToast(`User verification marked as ${nextStatus}.`);
-  } catch (err) {
-    showToast('Could not update verification status.', 'error');
-    handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
-  }
-}
-
-// ---------- Two-Party Property Buy / Sale Closing & Document Upload System ----------
-
-function renderClosingDocPreview(elId, base64, docName, emptyText) {
-  const el = document.getElementById(elId);
-  if (!el) return;
-  const safeDocSrc = sanitizeMediaUrl(base64, '');
-  if (safeDocSrc) {
-    el.innerHTML = `
-      <img src="${escapeHtml(safeDocSrc)}" alt="${escapeHtml(docName || 'Document')}" class="w-full h-24 object-cover rounded-lg border border-hairline mb-1" />
-      <span class="block truncate font-medium text-primary-theme">${escapeHtml(docName || 'Uploaded Document')}</span>
-    `;
-  } else {
-    el.textContent = emptyText;
-  }
-}
-
-function validateClosingStep(step) {
-  const s = state.soldModalState;
-  const isSeller = s.role === 'seller';
-  const isRental = isRentalListingType(s.listingType);
-  const isSaleRejected = s.adminVerificationStatus === 'rejected';
-  const isCompleted = s.closingStatus === 'completed' && !isSaleRejected;
-  const canRenewRental = isRental && isSeller;
-
-  if (step === 1) {
-    const buyerNameInputVal = (document.getElementById('sold-buyer-name')?.value || '').trim().slice(0, 80);
-    const saleAmount = Number(document.getElementById('sold-amount-input')?.value);
-    const soldDate = (document.getElementById('sold-date-input')?.value || '').trim().slice(0, 32);
-
-    s.buyerName = buyerNameInputVal || s.buyerName;
-    s.saleAmount = saleAmount || 0;
-    s.soldDate = soldDate;
-
-    if (!saleAmount || saleAmount <= 0) {
-      showToast(isRental ? 'Please enter a valid monthly rent amount.' : 'Please enter a valid booking / sale amount.', 'error');
-      document.getElementById('sold-amount-input')?.focus();
-      return false;
-    }
-    if (soldDate.length < 4) {
-      showToast(isRental ? 'Please choose a valid agreement start date.' : 'Please choose a valid booking / closing date.', 'error');
-      document.getElementById('sold-date-input')?.focus();
-      return false;
-    }
-    if (isRental) {
-      const monthsVal = Number(document.getElementById('closing-agreement-months')?.value ?? s.agreementMonths ?? 11);
-      const endDateVal = (document.getElementById('closing-agreement-end-date')?.value || s.agreementEndDate || '').trim().slice(0, 32);
-      const depositVal = Math.max(0, Math.round(Number(document.getElementById('closing-security-deposit')?.value || 0)));
-      const computedEnd = monthsVal > 0 && !s.agreementEndEdited ? addMonthsToIsoDate(soldDate, monthsVal) : endDateVal;
-      s.agreementMonths = monthsVal;
-      s.agreementStartDate = soldDate;
-      s.agreementEndDate = computedEnd;
-      s.securityDeposit = depositVal;
-
-      const startDt = parseIsoDateMidnight(soldDate);
-      const endDt = parseIsoDateMidnight(computedEnd);
-      if (!startDt || !endDt || endDt.getTime() <= startDt.getTime()) {
-        showToast('Please select an Agreement End Date after the Start Date.', 'error');
-        document.getElementById('closing-agreement-end-date')?.focus();
-        return false;
-      }
-    }
-    if (!isSeller) {
-      if (!s.requestId) {
-        showToast('An accepted request from the host is required to upload closing docs.', 'error');
-        return false;
-      }
-      if ((s.buyerName || '').trim().length < 2) {
-        showToast(isRental ? 'Please enter the tenant name.' : 'Please enter the buyer name.', 'error');
-        document.getElementById('sold-buyer-name')?.focus();
-        return false;
-      }
-    }
-  } else if (step === 2 && (!isCompleted || canRenewRental)) {
-    s.sellerNotes = (document.getElementById('sold-notes-input')?.value || '').trim().slice(0, 300);
-    s.buyerNotes = (document.getElementById('sold-buyer-notes-input')?.value || '').trim().slice(0, 300);
-
-    if (isSeller) {
-      if (!s.sellerPropertyDocBase64) {
-        showToast(isRental ? 'Please upload the Rental Agreement / Property document.' : 'Please upload the Seller Property / Sale Deed document.', 'error');
-        return false;
-      }
-      if (!s.sellerPaymentDocBase64) {
-        showToast(isRental ? 'Please upload the Rent / Deposit Receipt.' : 'Please upload the Seller Payment Receipt.', 'error');
-        return false;
-      }
-    } else if (!isCompleted) {
-      if (!s.buyerDocBase64) {
-        showToast(isRental ? 'Please upload Tenant ID / Signed Rental Agreement.' : 'Please upload the Buyer Document (ID / Signed Agreement).', 'error');
-        return false;
-      }
-      if (!s.buyerPaymentDocBase64) {
-        showToast(isRental ? 'Please upload Tenant Rent / Deposit Proof.' : 'Please upload the Buyer Payment Proof (UTR / Receipt).', 'error');
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-function renderClosingReviewSummary() {
-  const container = document.getElementById('closing-review-summary');
-  const statusTag = document.getElementById('closing-resulting-status-tag');
-  if (!container) return;
-
-  const s = state.soldModalState;
-  const isRental = isRentalListingType(s.listingType);
-  const isSeller = s.role === 'seller';
-  const nextSellerSubmitted = isSeller ? true : Boolean(s.sellerSubmitted);
-  const nextBuyerSubmitted = !isSeller ? true : Boolean(s.buyerSubmitted);
-  const hasSellerDocs = Boolean(s.sellerPropertyDocBase64 && s.sellerPaymentDocBase64);
-  const hasBuyerDocs = Boolean(s.buyerDocBase64 && s.buyerPaymentDocBase64);
-  const willComplete = nextSellerSubmitted && nextBuyerSubmitted && hasSellerDocs && hasBuyerDocs;
-  const anyDocsReady = hasSellerDocs || hasBuyerDocs;
-  const resultingStatus = isRental
-    ? anyDocsReady
-      ? 'Booked'
-      : s.propertyStatus || 'Available'
-    : willComplete
-      ? 'Sold'
-      : anyDocsReady
-        ? 'Booked'
-        : s.propertyStatus || 'Available';
-
-  if (statusTag) {
-    statusTag.textContent = isRental && resultingStatus === 'Booked' ? 'Auto Status: Booked (Active Rental)' : `Auto Status: ${resultingStatus}`;
-    statusTag.style.color =
-      resultingStatus === 'Sold'
-        ? 'var(--status-verified)'
-        : resultingStatus === 'Booked'
-          ? 'var(--accent-primary)'
-          : 'var(--text-secondary)';
-  }
-
-  const docBadge = (present, label) => `
-    <div class="surface-subtle rounded-xl p-3 flex items-center justify-between gap-2 text-xs">
-      <span class="text-primary-theme font-medium truncate">${escapeHtml(label)}</span>
-      <span class="font-semibold shrink-0" style="color: ${present ? 'var(--status-verified)' : 'var(--status-pending)'};">
-        ${present ? 'Uploaded ✓' : 'Pending'}
-      </span>
-    </div>
-  `;
-
-  container.innerHTML = `
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      <div class="surface-subtle rounded-xl p-4 space-y-1.5 text-xs">
-        <p class="text-[11px] font-semibold text-muted-theme uppercase tracking-wide">${isRental ? 'Rental Agreement Summary' : 'Deal Confirmation'}</p>
-        <p class="text-sm font-semibold text-primary-theme">${escapeHtml(s.propertyTitle || 'Property Listing')}</p>
-        <p class="text-secondary-theme">${isRental ? 'Landlord' : 'Seller'}: <strong class="text-primary-theme">${escapeHtml(s.sellerName || 'Owner')}</strong></p>
-        <p class="text-secondary-theme">${isRental ? 'Tenant' : 'Buyer'}: <strong class="text-primary-theme">${escapeHtml(s.buyerName || 'To be linked')}</strong></p>
-        <p class="text-sm font-bold accent-text tabular-nums pt-0.5">${escapeHtml(formatINR(s.saleAmount || 0, s.listingType || 'Sale'))}</p>
-        ${
-          isRental
-            ? `
-              <p class="text-[11px] text-secondary-theme">Agreement: <strong>${escapeHtml(formatShortDisplayDate(s.soldDate))}</strong> → <strong>${escapeHtml(formatShortDisplayDate(s.agreementEndDate))}</strong>${s.agreementMonths > 0 ? ` (${s.agreementMonths} mo)` : ''}</p>
-              ${s.securityDeposit > 0 ? `<p class="text-[11px] text-muted-theme">Security Deposit: ₹${Number(s.securityDeposit).toLocaleString('en-IN')}</p>` : ''}
-            `
-            : `<p class="text-[11px] text-muted-theme">Date: ${escapeHtml(s.soldDate || '—')}</p>`
-        }
-      </div>
-      <div class="space-y-2">
-        <p class="text-[11px] font-semibold text-muted-theme uppercase tracking-wide">Document Status</p>
-        ${docBadge(Boolean(s.sellerPropertyDocBase64), isRental ? '1. Owner Rental Agreement' : '1. Seller Property Deed')}
-        ${docBadge(Boolean(s.sellerPaymentDocBase64), isRental ? '2. Owner Rent / Deposit Receipt' : '2. Seller Payment Receipt')}
-        ${docBadge(Boolean(s.buyerDocBase64), isRental ? '3. Tenant ID / Signed Agreement' : '3. Buyer ID / Agreement')}
-        ${docBadge(Boolean(s.buyerPaymentDocBase64), isRental ? '4. Tenant Payment Proof' : '4. Buyer Payment Proof')}
-      </div>
-    </div>
-
-    <div class="surface-subtle rounded-xl p-4 text-xs text-secondary-theme space-y-1 border border-hairline">
-      <p class="font-semibold text-primary-theme">Automatic Status Outcome: ${escapeHtml(resultingStatus)}</p>
-      <p>
-        ${
-          isRental
-            ? 'Rental properties move to <strong>Booked (Active Rental)</strong> with live agreement countdown tracking and automatic expiry warnings. You can renew the agreement or mark the property Available again anytime from Rent &amp; PG Manager.'
-            : willComplete
-              ? 'Both Seller and Buyer documents & payment proofs are attached. Confirming will automatically update this property status to <strong>Sold</strong> and submit it for Admin Sale Verification.'
-              : 'One party is uploading closing documents & payment proof first. Confirming will automatically mark this property as <strong>Booked</strong> until the other party uploads their documents (at which point it automatically becomes <strong>Sold</strong>).'
-        }
-      </p>
-    </div>
-  `;
-}
-
-function renderClosingStepUI() {
-  const step = Math.min(3, Math.max(1, Number(state.closingStep) || 1));
-  state.closingStep = step;
-
-  document.querySelectorAll('[data-closing-page]').forEach((pageEl) => {
-    const pNum = Number(pageEl.getAttribute('data-closing-page'));
-    pageEl.classList.toggle('hidden', pNum !== step);
-  });
-
-  document.querySelectorAll('[data-closing-step-tab]').forEach((tabEl) => {
-    const tNum = Number(tabEl.getAttribute('data-closing-step-tab'));
-    const isActive = tNum === step;
-    const isDone = tNum < step;
-    tabEl.classList.toggle('btn-accent', isActive);
-    tabEl.classList.toggle('surface-subtle', !isActive);
-    tabEl.classList.toggle('text-primary-theme', !isActive && isDone);
-    tabEl.classList.toggle('text-secondary-theme', !isActive && !isDone);
-    tabEl.setAttribute('aria-selected', isActive ? 'true' : 'false');
-  });
-
-  if (step === 3) {
-    renderClosingReviewSummary();
-  }
-}
-
-function setClosingStep(nextStep, pushHistory = true) {
-  const targetStep = Math.min(3, Math.max(1, Number(nextStep) || 1));
-  if (targetStep > state.closingStep) {
-    for (let st = state.closingStep; st < targetStep; st += 1) {
-      if (!validateClosingStep(st)) return false;
-    }
-  }
-  state.closingStep = targetStep;
-  renderClosingStepUI();
-  if (pushHistory && !isRestoringHistory && state.activeView === 'property-closing') {
-    pushAppHistory({ view: 'property-closing', closingStep: targetStep, modal: '' });
-  }
-  safeScrollToTop();
-  return true;
-}
-
-function updateClosingRentalPreviewLabel() {
-  const s = state.soldModalState;
-  const previewEl = document.getElementById('closing-agreement-duration-preview');
-  if (!previewEl) return;
-  const start = s.soldDate || getTodayIsoDate();
-  const end = s.agreementEndDate || addMonthsToIsoDate(start, s.agreementMonths || 11);
-  const startDt = parseIsoDateMidnight(start);
-  const endDt = parseIsoDateMidnight(end);
-  if (startDt && endDt && endDt > startDt) {
-    const days = Math.round((endDt.getTime() - startDt.getTime()) / 86400000);
-    previewEl.textContent = `${formatShortDisplayDate(start)} → ${formatShortDisplayDate(end)} · ${days} days`;
-  } else {
-    previewEl.textContent = s.agreementMonths > 0 ? `${s.agreementMonths} Months` : 'Select End Date';
-  }
-}
-
-function renderSoldDocsModalUI() {
-  const s = state.soldModalState;
-  const isRental = isRentalListingType(s.listingType);
-  const isSeller = s.role === 'seller';
-  const isSaleVerified = s.adminVerificationStatus === 'verified';
-  const isSaleRejected = s.adminVerificationStatus === 'rejected';
-  const isCompleted = s.closingStatus === 'completed' && !isSaleRejected;
-  const isLockedForParty = isCompleted && !(isRental && isSeller);
-
-  const titleEl = document.getElementById('sold-docs-title');
-  const ruleNoteEl = document.getElementById('closing-status-rule-note');
-  const buyerSelectLabel = document.getElementById('sold-buyer-select-label');
-  const buyerNameLabel = document.getElementById('sold-buyer-name-label');
-  const amountLabel = document.getElementById('sold-amount-label');
-  const dateLabel = document.getElementById('sold-date-label');
-  const rentalFieldsWrap = document.getElementById('closing-rental-fields');
-  const monthsSelect = document.getElementById('closing-agreement-months');
-  const endDateInput = document.getElementById('closing-agreement-end-date');
-  const depositInput = document.getElementById('closing-security-deposit');
-
-  const sellerBadge = document.getElementById('sold-seller-step-badge');
-  const buyerBadge = document.getElementById('sold-buyer-step-badge');
-  const overallBadge = document.getElementById('sold-overall-badge');
-  const roleIndicator = document.getElementById('closing-role-indicator');
-  const infoNote = document.getElementById('sold-docs-info-note');
-  const sellerTag = document.getElementById('sold-seller-role-tag');
-  const buyerTag = document.getElementById('sold-buyer-role-tag');
-  const buyerSelectWrap = document.getElementById('sold-buyer-select-wrap');
-  const buyerSelect = document.getElementById('sold-buyer-select');
-  const buyerNameInput = document.getElementById('sold-buyer-name');
-  const amountInput = document.getElementById('sold-amount-input');
-  const dateInput = document.getElementById('sold-date-input');
-  const sellerPropInput = document.getElementById('sold-property-doc-input');
-  const sellerPayInput = document.getElementById('sold-payment-doc-input');
-  const sellerNotesInput = document.getElementById('sold-notes-input');
-  const buyerDocInput = document.getElementById('sold-buyer-doc-input');
-  const buyerPayInput = document.getElementById('sold-buyer-payment-input');
-  const buyerNotesInput = document.getElementById('sold-buyer-notes-input');
-  const submitBtn = document.getElementById('sold-docs-submit-btn');
-
-  if (titleEl) {
-    titleEl.textContent = isRental ? 'Rental Agreement & Booking' : 'Confirm Property Booking / Sale';
-  }
-  if (ruleNoteEl) {
-    ruleNoteEl.innerHTML = isRental
-      ? 'For <strong>Rent / PG</strong>: uploading booking &amp; agreement documents sets status to <strong>Booked</strong> and tracks your agreement end date with automatic warnings.'
-      : 'No closing documents = <strong>Available</strong> · Seller OR Buyer uploads documents &amp; payment proof = <strong>Booked</strong> · Both Seller &amp; Buyer upload documents &amp; payment proofs = <strong>Sold</strong>.';
-  }
-  if (buyerSelectLabel) {
-    buyerSelectLabel.textContent = isRental ? 'Select Tenant from Property Requests' : 'Select Buyer from Property Requests';
-  }
-  if (buyerNameLabel) {
-    buyerNameLabel.textContent = isRental ? 'Tenant Name' : 'Buyer Name';
-  }
-  if (amountLabel) {
-    amountLabel.textContent = isRental ? 'Monthly Rent (₹)' : 'Final Amount (₹)';
-  }
-  if (dateLabel) {
-    dateLabel.textContent = isRental ? 'Agreement Start Date' : 'Booking / Closing Date';
-  }
-  if (rentalFieldsWrap) {
-    rentalFieldsWrap.classList.toggle('hidden', !isRental);
-  }
-  if (isRental) {
-    if (monthsSelect) {
-      monthsSelect.value = String(s.agreementMonths ?? 11);
-      monthsSelect.disabled = isLockedForParty || (!isSeller && s.sellerSubmitted);
-    }
-    if (endDateInput) {
-      endDateInput.value = s.agreementEndDate || addMonthsToIsoDate(s.soldDate || getTodayIsoDate(), s.agreementMonths || 11);
-      endDateInput.readOnly = isLockedForParty || (!isSeller && s.sellerSubmitted);
-    }
-    if (depositInput) {
-      depositInput.value = s.securityDeposit ? String(s.securityDeposit) : '';
-      depositInput.readOnly = isLockedForParty || (!isSeller && s.sellerSubmitted);
-    }
-    updateClosingRentalPreviewLabel();
-  }
-
-  if (roleIndicator) {
-    roleIndicator.textContent = isSeller
-      ? isRental
-        ? 'Acting as Landlord'
-        : 'Acting as Seller'
-      : isRental
-        ? 'Acting as Tenant'
-        : 'Acting as Buyer';
-  }
-  if (sellerBadge) {
-    sellerBadge.textContent = s.sellerSubmitted
-      ? isRental
-        ? '1. Owner Agreement: Uploaded ✓'
-        : '1. Seller Docs: Uploaded ✓'
-      : isRental
-        ? '1. Owner Agreement: Pending'
-        : '1. Seller Docs: Pending';
-    sellerBadge.style.color = s.sellerSubmitted ? 'var(--status-verified)' : 'var(--text-secondary)';
-  }
-  if (buyerBadge) {
-    buyerBadge.textContent = s.buyerSubmitted
-      ? isRental
-        ? '2. Tenant Docs: Uploaded ✓'
-        : '2. Buyer Docs: Uploaded ✓'
-      : isRental
-        ? '2. Tenant Docs: Pending'
-        : '2. Buyer Docs: Pending';
-    buyerBadge.style.color = s.buyerSubmitted ? 'var(--status-verified)' : 'var(--text-secondary)';
-  }
-  if (overallBadge) {
-    if (isRental) {
-      overallBadge.textContent =
-        s.sellerSubmitted || s.buyerSubmitted
-          ? 'Auto Status: Booked · Active Rental'
-          : 'Auto Status: Available (Awaiting Agreement)';
-    } else if (isSaleVerified) {
-      overallBadge.textContent = 'Auto Status: Sold · Verified ✓';
-    } else if (isSaleRejected) {
-      overallBadge.textContent = 'Auto Status: Booked · Re-upload Docs';
-    } else if (isCompleted) {
-      overallBadge.textContent = 'Auto Status: Sold · Admin Verify Pending';
-    } else if (s.sellerSubmitted && !s.buyerSubmitted) {
-      overallBadge.textContent = 'Auto Status: Booked (Waiting for Buyer)';
-    } else if (!s.sellerSubmitted && s.buyerSubmitted) {
-      overallBadge.textContent = 'Auto Status: Booked (Waiting for Seller)';
-    } else {
-      overallBadge.textContent = 'Auto Status: Available (Awaiting Docs)';
-    }
-  }
-  if (infoNote) {
-    if (isSaleRejected && s.adminReviewNote && !isRental) {
-      infoNote.textContent = `Admin Review Note: ${s.adminReviewNote} — Re-upload corrected documents below to re-submit for sale verification.`;
-      infoNote.style.color = 'var(--status-danger)';
-    } else if (isSaleVerified && !isRental) {
-      infoNote.textContent = `Sale Verified by Gharana Admin${s.adminReviewNote ? `: ${s.adminReviewNote}` : '.'}`;
-      infoNote.style.color = 'var(--status-verified)';
-    } else if (isRental) {
-      infoNote.textContent =
-        'Rental agreement docs & deposit proofs are shared only between landlord, tenant, and trust admin. You can download or share your official rental receipt after confirming.';
-      infoNote.style.color = '';
-    } else {
-      infoNote.textContent =
-        'Both buyer and seller documents & payment proofs are stored privately and shared only between the buyer, seller, and trust admin. Property status updates automatically (Available → Booked → Sold) from uploaded documents.';
-      infoNote.style.color = '';
-    }
-  }
-
-  if (sellerTag) {
-    sellerTag.textContent = isSeller ? (s.sellerSubmitted ? 'Your Upload ✓' : 'Your Upload') : 'Owner Upload (Read-Only)';
-  }
-  if (buyerTag) {
-    buyerTag.textContent = !isSeller ? (s.buyerSubmitted ? 'Your Upload ✓' : 'Your Upload') : isRental ? 'Tenant Upload (Read-Only)' : 'Buyer Upload (Read-Only)';
-  }
-
-  if (buyerSelectWrap) {
-    buyerSelectWrap.classList.toggle('hidden', !isSeller);
-  }
-  if (buyerSelect) {
-    buyerSelect.disabled = !isSeller || isLockedForParty || s.buyerSubmitted;
-  }
-
-  if (buyerNameInput) {
-    buyerNameInput.value = s.buyerName || '';
-    buyerNameInput.readOnly = !isSeller || isLockedForParty || s.buyerSubmitted;
-  }
-  if (amountInput) {
-    amountInput.value = s.saleAmount ? String(s.saleAmount) : '';
-    amountInput.readOnly = isLockedForParty || (!isSeller && s.sellerSubmitted);
-  }
-  if (dateInput) {
-    dateInput.value = s.soldDate || getTodayIsoDate();
-    dateInput.readOnly = isLockedForParty || (!isSeller && s.sellerSubmitted);
-  }
-
-  const canEditSeller = isSeller && (!isCompleted || isRental);
-  const canEditBuyer = !isSeller && !isCompleted;
-
-  if (sellerPropInput) sellerPropInput.classList.toggle('hidden', !canEditSeller);
-  if (sellerPayInput) sellerPayInput.classList.toggle('hidden', !canEditSeller);
-  if (sellerNotesInput) {
-    sellerNotesInput.value = s.sellerNotes || '';
-    sellerNotesInput.readOnly = !canEditSeller;
-  }
-
-  if (buyerDocInput) buyerDocInput.classList.toggle('hidden', !canEditBuyer);
-  if (buyerPayInput) buyerPayInput.classList.toggle('hidden', !canEditBuyer);
-  if (buyerNotesInput) {
-    buyerNotesInput.value = s.buyerNotes || '';
-    buyerNotesInput.readOnly = !canEditBuyer;
-  }
-
-  renderClosingDocPreview(
-    'sold-property-doc-preview',
-    s.sellerPropertyDocBase64,
-    s.sellerPropertyDocName,
-    canEditSeller
-      ? isRental
-        ? 'Upload rental agreement or ownership copy'
-        : 'Upload registry, sale deed, or allotment copy'
-      : 'Owner has not uploaded property document yet'
-  );
-  renderClosingDocPreview(
-    'sold-payment-doc-preview',
-    s.sellerPaymentDocBase64,
-    s.sellerPaymentDocName,
-    canEditSeller ? 'Upload payment acknowledgment or bank credit proof' : 'Owner has not uploaded payment receipt yet'
-  );
-  renderClosingDocPreview(
-    'sold-buyer-doc-preview',
-    s.buyerDocBase64,
-    s.buyerDocName,
-    canEditBuyer
-      ? isRental
-        ? 'Upload tenant ID or signed rental agreement'
-        : 'Upload buyer Aadhaar/PAN or signed sale agreement'
-      : isRental
-        ? 'Tenant has not uploaded document yet'
-        : 'Buyer has not uploaded document yet'
-  );
-  renderClosingDocPreview(
-    'sold-buyer-payment-preview',
-    s.buyerPaymentDocBase64,
-    s.buyerPaymentDocName,
-    canEditBuyer ? 'Upload RTGS/NEFT/UPI/cheque payment proof' : 'Payment proof not uploaded yet'
-  );
-
-  if (submitBtn) {
-    submitBtn.classList.toggle('hidden', isLockedForParty);
-    if (!isLockedForParty) {
-      if (isRental) {
-        submitBtn.textContent = isSeller
-          ? s.sellerSubmitted
-            ? 'Update / Renew Rental Agreement'
-            : 'Confirm Rental Booking & Timer'
-          : 'Confirm Tenant Docs & Booking';
-      } else if (isSeller) {
-        submitBtn.textContent = s.buyerSubmitted
-          ? 'Confirm Seller Docs & Mark Sold'
-          : s.buyerId
-            ? 'Confirm Booking & Notify Buyer'
-            : 'Confirm Seller Docs (Auto: Booked)';
-      } else {
-        submitBtn.textContent = s.sellerSubmitted
-          ? 'Confirm Buyer Docs & Mark Sold'
-          : 'Confirm Booking & Notify Seller';
-      }
-    }
-  }
-
-  renderClosingStepUI();
-}
-
-async function openSoldDocsModal(propertyItem, returnViewAfterSold = null, linkedRequest = null) {
-  if (!requireDocumentVerifiedUser('upload buy, rent, or sale closing documents', true)) return;
-  const viewSection = document.getElementById('view-property-closing');
-  const form = document.getElementById('sold-docs-form');
-  if (!viewSection || !form || !propertyItem) return;
-
-  form.reset();
-  state.closingStep = 1;
-  const isSeller = state.user.uid === propertyItem.ownerId;
-  const listingType = propertyItem.listingType || 'Sale';
-  const isRental = isRentalListingType(listingType);
-  const todayStr = getTodayIsoDate();
-  const initialMonths = Number(propertyItem.rentalAgreementMonths || 11) || 11;
-  const initialStart = propertyItem.rentalAgreementStart || todayStr;
-  const initialEnd = propertyItem.rentalAgreementEnd || addMonthsToIsoDate(initialStart, initialMonths);
-
-  let activeRequest = linkedRequest;
-  if (!isSeller && !activeRequest) {
-    activeRequest =
-      state.outgoingRequests.find(
-        (r) => r.propertyId === propertyItem.id && (r.status === 'Accepted' || r.status === 'Completed')
-      ) || null;
-  }
-
-  state.soldModalState = {
-    propertyId: propertyItem.id,
-    propertyTitle: propertyItem.title || 'Property Listing',
-    propertyStatus: propertyItem.status || 'Available',
-    listingType,
-    ownerId: propertyItem.ownerId || '',
-    sellerName: propertyItem.ownerName || (isSeller ? state.profile?.displayName || state.user.displayName || 'Gharana Owner' : 'Property Owner'),
-    role: isSeller ? 'seller' : 'buyer',
-    buyerId: isSeller ? (activeRequest?.requesterId || propertyItem.rentalTenantId || '') : state.user.uid,
-    requestId: activeRequest?.id || '',
-    buyerName: isSeller
-      ? activeRequest?.requesterName || propertyItem.rentalTenantName || ''
-      : (state.profile?.displayName || state.user.displayName || 'Gharana Member').slice(0, 80),
-    saleAmount: Number(propertyItem.price) || 0,
-    soldDate: isRental ? initialStart : todayStr,
-    agreementStartDate: isRental ? initialStart : '',
-    agreementEndDate: isRental ? initialEnd : '',
-    agreementMonths: isRental ? initialMonths : 0,
-    agreementEndEdited: Boolean(propertyItem.rentalAgreementEnd),
-    securityDeposit: Number(propertyItem.rentalDeposit || 0),
-    sellerSubmitted: false,
-    sellerPropertyDocBase64: '',
-    sellerPropertyDocName: '',
-    sellerPaymentDocBase64: '',
-    sellerPaymentDocName: '',
-    sellerNotes: '',
-    buyerSubmitted: false,
-    buyerDocBase64: '',
-    buyerDocName: '',
-    buyerPaymentDocBase64: '',
-    buyerPaymentDocName: '',
-    buyerNotes: '',
-    closingStatus: isSeller ? 'awaiting_buyer' : 'awaiting_seller',
-    adminVerificationStatus: 'pending',
-    adminReviewNote: '',
-    existingCreatedAt: null,
-    returnViewAfterSold: returnViewAfterSold || (state.activeView !== 'property-closing' ? state.activeView : 'my-listings')
-  };
-
-  document.getElementById('sold-property-id').value = propertyItem.id;
-  document.getElementById('sold-docs-property-subtitle').textContent = `Listing: ${propertyItem.title || 'Property'} (${listingType}) · Current Auto Status: ${propertyItem.status || 'Available'}`;
-
-  const buyerSelect = document.getElementById('sold-buyer-select');
-  const buyerSelectHint = document.getElementById('sold-buyer-select-hint');
-  if (isSeller && buyerSelect) {
-    const propertyReqs = state.incomingRequests
-      .filter((r) => r.propertyId === propertyItem.id && r.status !== 'Declined')
-      .sort((a, b) => {
-        const score = (st) => (st === 'Accepted' || st === 'Completed' ? 0 : 1);
-        return score(a.status) - score(b.status);
-      });
-
-    buyerSelect.innerHTML = `<option value="">-- Choose ${isRental ? 'tenant' : 'buyer'} from requests (optional while booking) --</option>`;
-    propertyReqs.forEach((req) => {
-      const opt = document.createElement('option');
-      opt.value = req.id;
-      opt.textContent = `${req.requesterName} (${req.status}${req.visitDate ? ` · ${req.visitDate}` : ''})`;
-      buyerSelect.appendChild(opt);
-    });
-
-    if (activeRequest) {
-      buyerSelect.value = activeRequest.id;
-    } else if (propertyReqs.length > 0 && propertyReqs[0].status !== 'Pending') {
-      buyerSelect.value = propertyReqs[0].id;
-      state.soldModalState.requestId = propertyReqs[0].id;
-      state.soldModalState.buyerId = propertyReqs[0].requesterId;
-      state.soldModalState.buyerName = propertyReqs[0].requesterName || '';
-    }
-
-    if (buyerSelectHint) {
-      buyerSelectHint.textContent =
-        propertyReqs.length === 0
-          ? isRental
-            ? 'No visit requests yet. Uploading agreement docs still marks the rental Booked and starts your timer; you can type the tenant name manually below.'
-            : 'No visit/buy requests on this property yet. Uploading seller docs sets the property to Booked; once a buyer sends a request and you accept it, they can upload buyer docs to finalize Sold.'
-          : `Select the ${isRental ? 'tenant' : 'buyer'} to link them to this booking so they can upload their document & payment proof.`;
-    }
-  }
-
-  renderSoldDocsModalUI();
-  switchView('property-closing');
-
-  try {
-    const existingSnap = await getDoc(doc(db, 'properties', propertyItem.id, 'soldRecords', 'closing'));
-    if (existingSnap.exists() && state.soldModalState.propertyId === propertyItem.id) {
-      const rec = existingSnap.data();
-      const isTwoPartyRecord = typeof rec.sellerSubmitted === 'boolean';
-      state.soldModalState.existingCreatedAt = isTwoPartyRecord ? rec.createdAt || null : null;
-      state.soldModalState.ownerId = rec.ownerId || state.soldModalState.ownerId;
-      state.soldModalState.sellerName = rec.sellerName || state.soldModalState.sellerName;
-      state.soldModalState.buyerId = rec.buyerId || state.soldModalState.buyerId;
-      state.soldModalState.requestId = rec.requestId || state.soldModalState.requestId;
-      state.soldModalState.buyerName = rec.buyerName || state.soldModalState.buyerName;
-      state.soldModalState.saleAmount = Number(rec.saleAmount || state.soldModalState.saleAmount || 0);
-      state.soldModalState.soldDate = rec.soldDate || state.soldModalState.soldDate || todayStr;
-      state.soldModalState.agreementStartDate = rec.agreementStartDate || state.soldModalState.soldDate;
-      state.soldModalState.agreementEndDate = rec.agreementEndDate || state.soldModalState.agreementEndDate;
-      state.soldModalState.agreementMonths = Number(rec.agreementMonths ?? state.soldModalState.agreementMonths ?? 11);
-      state.soldModalState.securityDeposit = Number(rec.securityDeposit ?? state.soldModalState.securityDeposit ?? 0);
-      state.soldModalState.adminVerificationStatus = rec.adminVerificationStatus || 'pending';
-      state.soldModalState.adminReviewNote = rec.adminReviewNote || '';
-
-      if (isTwoPartyRecord) {
-        state.soldModalState.sellerSubmitted = Boolean(rec.sellerSubmitted);
-        state.soldModalState.sellerPropertyDocBase64 = rec.sellerPropertyDocBase64 || '';
-        state.soldModalState.sellerPropertyDocName = rec.sellerPropertyDocName || '';
-        state.soldModalState.sellerPaymentDocBase64 = rec.sellerPaymentDocBase64 || '';
-        state.soldModalState.sellerPaymentDocName = rec.sellerPaymentDocName || '';
-        state.soldModalState.sellerNotes = rec.sellerNotes || '';
-        state.soldModalState.buyerSubmitted = Boolean(rec.buyerSubmitted);
-        state.soldModalState.buyerDocBase64 = rec.buyerDocBase64 || '';
-        state.soldModalState.buyerDocName = rec.buyerDocName || '';
-        state.soldModalState.buyerPaymentDocBase64 = rec.buyerPaymentDocBase64 || '';
-        state.soldModalState.buyerPaymentDocName = rec.buyerPaymentDocName || '';
-        state.soldModalState.buyerNotes = rec.buyerNotes || '';
-        state.soldModalState.closingStatus = rec.closingStatus || 'awaiting_buyer';
-      } else {
-        state.soldModalState.sellerSubmitted = Boolean(rec.propertyDocBase64 && rec.paymentDocBase64);
-        state.soldModalState.sellerPropertyDocBase64 = rec.propertyDocBase64 || '';
-        state.soldModalState.sellerPropertyDocName = rec.propertyDocName || '';
-        state.soldModalState.sellerPaymentDocBase64 = rec.paymentDocBase64 || '';
-        state.soldModalState.sellerPaymentDocName = rec.paymentDocName || '';
-        state.soldModalState.sellerNotes = rec.notes || '';
-      }
-
-      if (isSeller && buyerSelect && state.soldModalState.requestId) {
-        buyerSelect.value = state.soldModalState.requestId;
-      }
-      renderSoldDocsModalUI();
-    } else if (!isSeller && !activeRequest) {
-      closeSoldDocsModal();
-      showToast('Ask the host to accept your visit request first before uploading closing docs.', 'error');
-      return;
-    }
-  } catch (err) {
-    console.warn('Could not load existing closing record:', err);
-    if (!isSeller && !activeRequest) {
-      closeSoldDocsModal();
-      showToast('You need an accepted request or host invitation to open closing.', 'error');
-    }
-  }
-}
-
-async function openClosingForRequest(requestId, propertyId) {
-  if (!requireDocumentVerifiedUser('open property buy, rent, or sale closing', true)) return;
-  const reqObj =
-    state.incomingRequests.find((r) => r.id === requestId) ||
-    state.outgoingRequests.find((r) => r.id === requestId) ||
-    null;
-
-  let item = findPropertyById(propertyId);
-
-  if (!item && propertyId) {
-    try {
-      const snap = await getDoc(doc(db, 'properties', propertyId));
-      if (snap.exists()) {
-        item = { id: snap.id, ...snap.data() };
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.GET, `properties/${propertyId}`);
-      return;
-    }
-  }
-
-  if (!item) {
-    showToast('Property listing could not be loaded.', 'error');
-    return;
-  }
-
-  await openSoldDocsModal(item, 'requests', reqObj);
-}
+// ---------- Closing, Payment Proof & Receipt Flows Removed (RERA Act 2016 Listings-Only) ----------
 
 function closeSoldDocsModal() {
-  if (state.soldModalState) {
-    state.soldModalState.sellerPropertyDocBase64 = '';
-    state.soldModalState.sellerPaymentDocBase64 = '';
-    state.soldModalState.buyerDocBase64 = '';
-    state.soldModalState.buyerPaymentDocBase64 = '';
-  }
-  if (state.activeView === 'property-closing') {
-    switchView(state.soldModalState.returnViewAfterSold || 'property-detail', { replaceHistory: true });
-  }
+  if (state.activeView === 'property-closing') switchView('explore');
 }
 
-async function handleSoldDocFileChange(e, kind) {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  try {
-    const base64 = await compressImageToBase64(file, {
-      maxWidth: 850,
-      maxHeight: 650,
-      maxChars: 145000,
-      quality: 0.72
-    });
-    const safeName = (file.name || `${kind}.jpg`).slice(0, 100);
-    const s = state.soldModalState;
-    if (kind === 'sellerProperty') {
-      s.sellerPropertyDocBase64 = base64;
-      s.sellerPropertyDocName = safeName;
-    } else if (kind === 'sellerPayment') {
-      s.sellerPaymentDocBase64 = base64;
-      s.sellerPaymentDocName = safeName;
-    } else if (kind === 'buyerDoc') {
-      s.buyerDocBase64 = base64;
-      s.buyerDocName = safeName;
-    } else if (kind === 'buyerPayment') {
-      s.buyerPaymentDocBase64 = base64;
-      s.buyerPaymentDocName = safeName;
-    }
-    renderSoldDocsModalUI();
-  } catch (err) {
-    showToast(err instanceof Error ? err.message : 'Could not process document image.', 'error');
-  }
+async function openSoldDocsModal() {
+  showToast('Gharana is a property listings-only platform. Connect directly with the owner.', 'info');
 }
 
-async function handleSoldDocsSubmit(e) {
-  e.preventDefault();
-  if (!requireDocumentVerifiedUser('upload property closing documents', true)) return;
-
-  const s = state.soldModalState;
-  const propertyId = s.propertyId;
-  if (!propertyId) return;
-
-  if (!validateClosingStep(1)) {
-    setClosingStep(1);
-    return;
-  }
-  if (!validateClosingStep(2)) {
-    setClosingStep(2);
-    return;
-  }
-
-  const isSeller = s.role === 'seller';
-  const isRental = isRentalListingType(s.listingType);
-  const buyerNameInputVal = (document.getElementById('sold-buyer-name')?.value || '').trim().slice(0, 80);
-  const saleAmount = Number(document.getElementById('sold-amount-input')?.value);
-  const soldDate = (document.getElementById('sold-date-input')?.value || '').trim().slice(0, 32);
-  const sellerNotes = (document.getElementById('sold-notes-input')?.value || '').trim().slice(0, 300);
-  const buyerNotes = (document.getElementById('sold-buyer-notes-input')?.value || '').trim().slice(0, 300);
-  const agreementMonths = isRental ? Math.max(0, Math.round(Number(s.agreementMonths || 0))) : 0;
-  const agreementStartDate = isRental ? soldDate : '';
-  const agreementEndDate = isRental ? (s.agreementEndDate || '').trim().slice(0, 32) : '';
-  const securityDeposit = isRental ? Math.max(0, Math.round(Number(s.securityDeposit || 0))) : 0;
-
-  const submitBtn = document.getElementById('sold-docs-submit-btn');
-  if (submitBtn) submitBtn.disabled = true;
-
-  try {
-    const batch = writeBatch(db);
-    const closingRef = doc(db, 'properties', propertyId, 'soldRecords', 'closing');
-    const propRef = doc(db, 'properties', propertyId);
-
-    const nextSellerSubmitted = isSeller ? true : Boolean(s.sellerSubmitted);
-    const nextBuyerSubmitted = !isSeller ? true : Boolean(s.buyerSubmitted);
-    const nextClosingStatus =
-      nextSellerSubmitted && nextBuyerSubmitted
-        ? 'completed'
-        : nextSellerSubmitted
-          ? 'awaiting_buyer'
-          : 'awaiting_seller';
-
-    const resolvedSellerName = (
-      s.sellerName ||
-      (isSeller ? state.profile?.displayName || state.user.displayName : '') ||
-      'Property Owner'
-    )
-      .trim()
-      .slice(0, 80);
-    const safeSellerName = resolvedSellerName.length >= 2 ? resolvedSellerName : 'Property Owner';
-
-    const resolvedBuyerName = (buyerNameInputVal || s.buyerName || '').trim().slice(0, 80);
-    const safeBuyerName =
-      nextBuyerSubmitted && resolvedBuyerName.length < 2 ? (isRental ? 'Property Tenant' : 'Property Buyer') : resolvedBuyerName;
-    const resolvedBuyerId = isSeller ? s.buyerId || '' : state.user.uid;
-
-    if (!s.existingCreatedAt) {
-      const createPayload = {
-        propertyId,
-        ownerId: s.ownerId || (isSeller ? state.user.uid : ''),
-        buyerId: resolvedBuyerId,
-        requestId: s.requestId || '',
-        sellerName: safeSellerName,
-        buyerName: safeBuyerName,
-        saleAmount,
-        soldDate,
-        listingType: s.listingType || 'Sale',
-        agreementStartDate,
-        agreementEndDate,
-        agreementMonths,
-        securityDeposit,
-        sellerSubmitted: nextSellerSubmitted,
-        sellerPropertyDocBase64: isSeller ? s.sellerPropertyDocBase64 : '',
-        sellerPropertyDocName: isSeller ? (s.sellerPropertyDocName || 'Property Deed').slice(0, 100) : '',
-        sellerPaymentDocBase64: isSeller ? s.sellerPaymentDocBase64 : '',
-        sellerPaymentDocName: isSeller ? (s.sellerPaymentDocName || 'Payment Receipt').slice(0, 100) : '',
-        sellerNotes: isSeller ? sellerNotes : '',
-        buyerSubmitted: nextBuyerSubmitted,
-        buyerDocBase64: !isSeller ? s.buyerDocBase64 : '',
-        buyerDocName: !isSeller ? (s.buyerDocName || 'Buyer Document').slice(0, 100) : '',
-        buyerPaymentDocBase64: !isSeller ? s.buyerPaymentDocBase64 : '',
-        buyerPaymentDocName: !isSeller ? (s.buyerPaymentDocName || 'Buyer Payment Proof').slice(0, 100) : '',
-        buyerNotes: !isSeller ? buyerNotes : '',
-        closingStatus: nextClosingStatus,
-        adminVerificationStatus: 'pending',
-        adminReviewNote: '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      };
-      batch.set(closingRef, createPayload);
-    } else if (isSeller) {
-      batch.update(closingRef, {
-        buyerId: s.buyerId || '',
-        requestId: s.requestId || '',
-        buyerName: safeBuyerName,
-        sellerName: safeSellerName,
-        saleAmount,
-        soldDate,
-        listingType: s.listingType || 'Sale',
-        agreementStartDate,
-        agreementEndDate,
-        agreementMonths,
-        securityDeposit,
-        sellerSubmitted: true,
-        sellerPropertyDocBase64: s.sellerPropertyDocBase64,
-        sellerPropertyDocName: (s.sellerPropertyDocName || 'Property Deed').slice(0, 100),
-        sellerPaymentDocBase64: s.sellerPaymentDocBase64,
-        sellerPaymentDocName: (s.sellerPaymentDocName || 'Payment Receipt').slice(0, 100),
-        sellerNotes,
-        closingStatus: nextClosingStatus,
-        adminVerificationStatus: 'pending',
-        adminReviewNote: '',
-        updatedAt: serverTimestamp()
-      });
-    } else {
-      const buyerUpdatePayload = {
-        buyerId: state.user.uid,
-        requestId: s.requestId,
-        buyerName: safeBuyerName,
-        listingType: s.listingType || 'Sale',
-        agreementStartDate: s.sellerSubmitted ? (s.agreementStartDate || soldDate) : agreementStartDate,
-        agreementEndDate: s.sellerSubmitted ? s.agreementEndDate : agreementEndDate,
-        agreementMonths: s.sellerSubmitted ? Number(s.agreementMonths || 0) : agreementMonths,
-        securityDeposit: s.sellerSubmitted ? Number(s.securityDeposit || 0) : securityDeposit,
-        buyerSubmitted: true,
-        buyerDocBase64: s.buyerDocBase64,
-        buyerDocName: (s.buyerDocName || 'Buyer Document').slice(0, 100),
-        buyerPaymentDocBase64: s.buyerPaymentDocBase64,
-        buyerPaymentDocName: (s.buyerPaymentDocName || 'Buyer Payment Proof').slice(0, 100),
-        buyerNotes,
-        closingStatus: nextClosingStatus,
-        adminVerificationStatus: 'pending',
-        adminReviewNote: '',
-        updatedAt: serverTimestamp()
-      };
-      batch.update(closingRef, buyerUpdatePayload);
-    }
-
-    if (isSeller && s.requestId) {
-      const linkedReq = state.incomingRequests.find((r) => r.id === s.requestId);
-      if (linkedReq && linkedReq.status === 'Pending') {
-        batch.update(doc(db, 'requests', s.requestId), {
-          status: 'Accepted',
-          ownerNote: linkedReq.ownerNote || (isRental ? 'Selected for rental booking' : 'Selected for property purchase closing'),
-          updatedAt: serverTimestamp()
-        });
-      }
-    }
-
-    const currentProp = findPropertyById(propertyId);
-    const currentStatus = currentProp?.status || s.propertyStatus || 'Available';
-    let nextPropStatus = currentStatus;
-
-    if (isRental) {
-      nextPropStatus = 'Booked';
-      const propRentalUpdate = {
-        status: 'Booked',
-        rentalAgreementStart: s.sellerSubmitted && !isSeller ? (s.agreementStartDate || soldDate) : agreementStartDate,
-        rentalAgreementEnd: s.sellerSubmitted && !isSeller ? s.agreementEndDate : agreementEndDate,
-        rentalAgreementMonths: s.sellerSubmitted && !isSeller ? Number(s.agreementMonths || 0) : agreementMonths,
-        rentalTenantId: resolvedBuyerId,
-        rentalTenantName: safeBuyerName,
-        rentalDeposit: s.sellerSubmitted && !isSeller ? Number(s.securityDeposit || 0) : securityDeposit,
-        updatedAt: serverTimestamp()
-      };
-      batch.update(propRef, propRentalUpdate);
-    } else if (nextClosingStatus === 'completed') {
-      nextPropStatus = 'Sold';
-      batch.update(propRef, {
-        status: 'Sold',
-        updatedAt: serverTimestamp()
-      });
-    } else if (currentStatus === 'Available') {
-      nextPropStatus = 'Booked';
-      batch.update(propRef, {
-        status: 'Booked',
-        updatedAt: serverTimestamp()
-      });
-    }
-
-    await batch.commit();
-
-    const targetTitle = (s.propertyTitle || 'Property').slice(0, 55);
-    if (isRental) {
-      const otherUid = isSeller ? resolvedBuyerId : s.ownerId;
-      if (otherUid) {
-        await createAppNotification({
-          userId: otherUid,
-          type: 'property_sold',
-          title: `Rental booked: ${targetTitle}`,
-          body: `Agreement active from ${formatShortDisplayDate(agreementStartDate)} to ${formatShortDisplayDate(agreementEndDate)} (${formatINR(saleAmount, s.listingType)}). Download your receipt anytime.`,
-          relatedId: propertyId,
-          targetView: 'property-detail'
-        });
-      }
-      showToast('Rental booking & agreement timer saved! You can download/share the receipt now.');
-    } else if (nextClosingStatus === 'completed') {
-      const otherUid = isSeller ? s.buyerId : s.ownerId;
-      if (otherUid) {
-        await createAppNotification({
-          userId: otherUid,
-          type: 'property_sold',
-          title: `Purchase completed: ${targetTitle}`,
-          body: `Both buyer and seller uploaded documents & payment proofs (${formatINR(saleAmount, 'Sale')}). Property is now marked Sold.`,
-          relatedId: propertyId,
-          targetView: 'property-detail'
-        });
-      }
-      await createAppNotification({
-        userId: state.user.uid,
-        type: 'property_sold',
-        title: `Purchase completed: ${targetTitle}`,
-        body: `All closing documents & payment proofs from both buyer and seller are submitted. Listing automatically marked Sold.`,
-        relatedId: propertyId,
-        targetView: 'property-detail'
-      });
-      showToast('Both buyer & seller docs uploaded! Property automatically marked Sold.');
-    } else if (isSeller) {
-      if (s.buyerId) {
-        await createAppNotification({
-          userId: s.buyerId,
-          type: 'property_sold',
-          title: `Booked · Upload buyer docs: ${targetTitle}`,
-          body: `Seller uploaded property deed & payment receipt. Property is now Booked — upload your buyer document & payment proof to mark Sold.`,
-          relatedId: propertyId,
-          targetView: 'property-detail'
-        });
-        showToast('Seller docs saved (Property Booked)! Buyer notified to upload their docs.');
-      } else {
-        showToast('Seller docs saved (Property Booked)! Link a buyer request to complete Sold.');
-      }
-    } else {
-      if (s.ownerId) {
-        await createAppNotification({
-          userId: s.ownerId,
-          type: 'property_sold',
-          title: `Booked · Buyer docs uploaded: ${targetTitle}`,
-          body: `${safeBuyerName} uploaded buyer document & payment proof. Property is now Booked — upload your property deed & receipt to mark Sold.`,
-          relatedId: propertyId,
-          targetView: 'property-detail'
-        });
-      }
-      showToast('Buyer docs uploaded (Property Booked)! Seller notified to upload their docs.');
-    }
-
-    const returnView = s.returnViewAfterSold || 'property-detail';
-    if (state.currentDetailProperty?.id === propertyId) {
-      const updatedProp = {
-        ...state.currentDetailProperty,
-        status: nextPropStatus,
-        ...(isRental
-          ? {
-              rentalAgreementStart: agreementStartDate,
-              rentalAgreementEnd: agreementEndDate,
-              rentalAgreementMonths: agreementMonths,
-              rentalTenantId: resolvedBuyerId,
-              rentalTenantName: safeBuyerName,
-              rentalDeposit: securityDeposit
-            }
-          : {})
-      };
-      state.currentDetailProperty = updatedProp;
-      renderPropertyDetailPage(updatedProp);
-    }
-    switchView(returnView, { replaceHistory: true });
-  } catch (err) {
-    showToast('Could not save closing documents. Please verify all inputs.', 'error');
-    handleFirestoreError(err, OperationType.WRITE, `properties/${propertyId}/soldRecords/closing`);
-  } finally {
-    if (submitBtn) submitBtn.disabled = false;
-  }
+async function openReceiptModal() {
+  showToast('Receipts and online closing docs are disabled in listings-only mode.', 'info');
 }
 
-async function releaseRentalProperty(propertyItem) {
-  if (!propertyItem?.id || !state.user || state.user.uid !== propertyItem.ownerId) return;
-  if (!requireDocumentVerifiedUser('release rental property back to Available', true)) return;
-
-  try {
-    const closingRef = doc(db, 'properties', propertyItem.id, 'soldRecords', 'closing');
-    const propRef = doc(db, 'properties', propertyItem.id);
-    const closingSnap = await getDoc(closingRef);
-    const batch = writeBatch(db);
-    batch.update(propRef, {
-      status: 'Available',
-      rentalAgreementStart: '',
-      rentalAgreementEnd: '',
-      rentalAgreementMonths: 0,
-      rentalTenantId: '',
-      rentalTenantName: '',
-      rentalDeposit: 0,
-      updatedAt: serverTimestamp()
-    });
-    if (closingSnap.exists()) {
-      batch.delete(closingRef);
-    }
-    await batch.commit();
-
-    state.pendingReleaseId = null;
-    if (state.currentDetailProperty?.id === propertyItem.id) {
-      state.currentDetailProperty = {
-        ...state.currentDetailProperty,
-        status: 'Available',
-        rentalAgreementStart: '',
-        rentalAgreementEnd: '',
-        rentalAgreementMonths: 0,
-        rentalTenantId: '',
-        rentalTenantName: '',
-        rentalDeposit: 0
-      };
-      renderPropertyDetailPage(state.currentDetailProperty);
-    }
-    renderMyListingsView();
-    updateNotificationsBadge();
-    showToast('Rental property marked Available again.');
-  } catch (err) {
-    showToast('Could not update rental availability.', 'error');
-    handleFirestoreError(err, OperationType.UPDATE, `properties/${propertyItem.id}`);
-  }
-}
-
-async function openReceiptModal(propertyItem, closingRecOverride = null) {
-  if (!propertyItem) return;
-  const modal = document.getElementById('receipt-modal');
-  const canvas = document.getElementById('receipt-preview-canvas');
-  const loadingEl = document.getElementById('receipt-loading-state');
-  const titleEl = document.getElementById('receipt-modal-title');
-  const subtitleEl = document.getElementById('receipt-modal-subtitle');
-  if (!modal || !canvas) return;
-
-  modal.classList.remove('hidden');
-  openOverlayModalHistory('receipt-modal');
-  loadingEl?.classList.remove('hidden');
-  canvas.classList.add('hidden');
-
-  let closingRec = closingRecOverride;
-  if (!closingRec && state.user) {
-    try {
-      const snap = await getDoc(doc(db, 'properties', propertyItem.id, 'soldRecords', 'closing'));
-      if (snap.exists()) {
-        closingRec = snap.data();
-      }
-    } catch (_) {
-      // Fall back gracefully to property fields if closing record is restricted or absent
-    }
-  }
-
-  const receipt = buildReceiptDescriptor(propertyItem, closingRec);
-  state.activeReceiptContext = { property: propertyItem, receipt };
-
-  if (titleEl) titleEl.textContent = receipt.docTitle;
-  if (subtitleEl) subtitleEl.textContent = `${receipt.receiptNumber} · ${receipt.propertyTitle}`;
-
-  renderReceiptToCanvas(canvas, receipt);
-  loadingEl?.classList.add('hidden');
-  canvas.classList.remove('hidden');
-}
-
-async function shareCurrentReceipt() {
-  const ctx = state.activeReceiptContext;
-  const canvas = document.getElementById('receipt-preview-canvas');
-  if (!ctx?.receipt) return;
-  const receipt = ctx.receipt;
-  const summary = buildReceiptTextSummary(receipt);
-
-  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-    if (canvas && typeof canvas.toBlob === 'function' && typeof File !== 'undefined') {
-      try {
-        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-        if (blob) {
-          const file = new File([blob], `${receipt.receiptNumber.toLowerCase()}.png`, { type: 'image/png' });
-          if (!navigator.canShare || navigator.canShare({ files: [file] })) {
-            await navigator.share({
-              files: [file],
-              title: `${receipt.docTitle} (${receipt.receiptNumber})`,
-              text: summary
-            });
-            return;
-          }
-        }
-      } catch (err) {
-        if (err?.name === 'AbortError') return;
-      }
-    }
-    try {
-      await navigator.share({
-        title: `${receipt.docTitle} (${receipt.receiptNumber})`,
-        text: summary,
-        url: receipt.shareUrl
-      });
-      return;
-    } catch (err) {
-      if (err?.name === 'AbortError') return;
-    }
-  }
-
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(summary);
-      showToast('Receipt summary & link copied to clipboard.');
-      return;
-    }
-  } catch (_) {}
-  showToast('Use Download PNG to save your official receipt.');
+async function releaseRentalProperty() {
+  showToast('Use Edit Listing to manage your property listing.', 'info');
 }
 
 // ---------- In-App Notifications System ----------
 
 async function createAppNotification({ userId, type, title, body, relatedId = '', targetView = 'explore' }) {
-  if (!state.user || !state.user.emailVerified || !userId) return;
+  if (!state.user || !userId) return;
   const actorName = (state.profile?.displayName || state.user.displayName || 'Gharana Member').slice(0, 80);
   try {
     await setDoc(doc(collection(db, 'notifications')), {
@@ -7123,10 +4999,7 @@ async function createAppNotification({ userId, type, title, body, relatedId = ''
   }
 }
 
-function openNotificationsDrawer(initialTab = null) {
-  if (initialTab === 'alerts' || initialTab === 'messages') {
-    state.activeNotifTab = initialTab;
-  }
+function openNotificationsDrawer() {
   document.getElementById('notifications-modal')?.classList.remove('hidden');
   openOverlayModalHistory('notifications-modal');
   renderNotificationsDrawer();
@@ -7138,39 +5011,20 @@ function closeNotificationsDrawer(silent = false) {
   dismissOverlayModal('notifications-modal', silent);
 }
 
-function setNotificationsDrawerTab(tab) {
-  state.activeNotifTab = tab === 'messages' ? 'messages' : 'alerts';
-  renderNotificationsDrawer();
-}
-
 async function markAllNotificationsRead() {
   if (!state.user) return;
   const unreadAlerts = state.notifications.filter((n) => !n.isRead);
-  const unreadMsgs = state.adminMessages.filter((m) => !m.isRead);
-  if (unreadAlerts.length === 0 && unreadMsgs.length === 0) return;
+  if (unreadAlerts.length === 0) return;
 
   try {
     const batch = writeBatch(db);
     unreadAlerts.slice(0, 25).forEach((n) => {
       batch.update(doc(db, 'notifications', n.id), { isRead: true });
     });
-    unreadMsgs.slice(0, 25).forEach((m) => {
-      batch.update(doc(db, 'adminMessages', m.id), { isRead: true });
-    });
     await batch.commit();
-    showToast('All alerts & messages marked read.');
+    showToast('All alerts marked read.');
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, 'notifications');
-  }
-}
-
-async function handleAdminMessageRead(msgId) {
-  const msg = state.adminMessages.find((m) => m.id === msgId);
-  if (!msg || msg.isRead) return;
-  try {
-    await updateDoc(doc(db, 'adminMessages', msgId), { isRead: true });
-  } catch (err) {
-    console.warn('Could not mark admin message read:', err);
   }
 }
 
@@ -7186,38 +5040,17 @@ async function handleNotificationItemClick(notifId) {
     }
   }
 
-  if (item.type === 'admin_message') {
-    state.activeNotifTab = 'messages';
-    renderNotificationsDrawer();
-    return;
-  }
-
   closeNotificationsDrawer(true);
-  if (item.targetView === 'requests') {
-    state.activeRequestTab = item.type === 'visit_request' ? 'incoming' : 'outgoing';
-    switchView('requests');
-  } else if (item.targetView === 'property-detail' && item.relatedId) {
+  if (item.targetView === 'property-detail' && item.relatedId) {
     openPropertyDetail(item.relatedId);
   } else {
-    switchView(item.targetView || 'explore');
+    switchView(item.targetView === 'requests' || item.targetView === 'verify' ? 'explore' : item.targetView || 'explore');
   }
 }
 
 function renderNotificationsDrawer() {
   const container = document.getElementById('notifications-list-container');
   const markAllBtn = document.getElementById('notifications-mark-all-btn');
-  const alertsCountEl = document.getElementById('notif-alerts-count');
-  const messagesCountEl = document.getElementById('notif-messages-count');
-
-  if (alertsCountEl) alertsCountEl.textContent = String(state.notifications.length);
-  if (messagesCountEl) messagesCountEl.textContent = String(state.adminMessages.length);
-
-  document.querySelectorAll('.notif-drawer-tab-btn').forEach((btn) => {
-    const active = btn.getAttribute('data-notif-tab') === state.activeNotifTab;
-    btn.classList.toggle('btn-accent', active);
-    btn.classList.toggle('text-secondary-theme', !active);
-  });
-
   if (!container) return;
 
   if (!state.user) {
@@ -7225,7 +5058,7 @@ function renderNotificationsDrawer() {
     container.innerHTML = `
       <div class="surface-subtle rounded-2xl p-6 text-center space-y-3 mt-4">
         <p class="font-display text-lg font-semibold text-primary-theme">Sign in for live alerts</p>
-        <p class="text-xs text-secondary-theme">Get notified immediately when visit requests, status updates, verification results, or admin messages arrive.</p>
+        <p class="text-xs text-secondary-theme">Get notified when someone posts a comment on one of your property listings.</p>
         <button type="button" id="notif-signin-btn" class="btn-accent px-5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
           Sign In
         </button>
@@ -7238,182 +5071,53 @@ function renderNotificationsDrawer() {
     return;
   }
 
-  if (!state.user.emailVerified) {
-    markAllBtn?.classList.add('hidden');
-    container.innerHTML = `
-      <div class="surface-subtle rounded-2xl p-6 text-center space-y-2 mt-4">
-        <p class="font-display text-base font-semibold text-primary-theme">Verify your email</p>
-        <p class="text-xs text-secondary-theme">Once your email address is verified, live notifications and admin messages appear here.</p>
-      </div>
-    `;
-    return;
-  }
-
   const unreadAlerts = state.notifications.filter((n) => !n.isRead).length;
-  const unreadMsgs = state.adminMessages.filter((m) => !m.isRead).length;
-  markAllBtn?.classList.toggle('hidden', unreadAlerts + unreadMsgs === 0);
-
-  if (state.activeNotifTab === 'messages') {
-    if (state.adminMessages.length === 0) {
-      container.innerHTML = `
-        <div class="surface-subtle rounded-2xl p-8 text-center mt-4">
-          <p class="font-display text-lg font-semibold text-primary-theme mb-1">No admin messages</p>
-          <p class="text-xs text-secondary-theme">Direct messages from the Gharana administration desk will appear here.</p>
-        </div>
-      `;
-      return;
-    }
-
-    container.innerHTML = state.adminMessages
-      .map((m) => {
-        const timeLabel = formatRequestTime(m.createdAt);
-        const unreadDot = !m.isRead
-          ? `<span class="w-2 h-2 rounded-full shrink-0 mt-1.5" style="background-color: var(--accent-primary);"></span>`
-          : '';
-        return `
-          <div
-            data-admin-msg-id="${escapeHtml(m.id)}"
-            class="w-full text-left rounded-xl p-4 border transition-colors cursor-pointer space-y-2 ${
-              m.isRead
-                ? 'border-hairline bg-transparent hover:bg-[var(--bg-subtle)]'
-                : 'border-[var(--accent-primary)]/40 accent-soft-bg'
-            }"
-          >
-            <div class="flex items-start justify-between gap-2.5">
-              <div class="min-w-0 flex-1">
-                <p class="text-[10px] font-semibold uppercase tracking-wide accent-text">From ${escapeHtml(m.adminName || 'Gharana Admin')}</p>
-                <p class="text-xs font-semibold text-primary-theme mt-0.5">${escapeHtml(m.subject)}</p>
-              </div>
-              ${unreadDot}
-            </div>
-            <p class="text-xs text-secondary-theme leading-relaxed whitespace-pre-line break-words">${escapeHtml(m.message)}</p>
-            <div class="flex items-center justify-between gap-2 pt-1">
-              <span class="text-[10px] text-muted-theme">${escapeHtml(timeLabel)}</span>
-              ${
-                m.relatedPropertyId && !state.deletedPropertyIds.has(m.relatedPropertyId)
-                  ? `<button type="button" data-admin-msg-prop="${escapeHtml(m.relatedPropertyId)}" data-msg-id="${escapeHtml(m.id)}" class="text-[11px] font-semibold accent-text hover:underline cursor-pointer">View Property →</button>`
-                  : `<span class="text-[10px] text-muted-theme">${m.isRead ? 'Read' : 'Tap to mark read'}</span>`
-              }
-            </div>
-          </div>
-        `;
-      })
-      .join('');
-
-    container.querySelectorAll('[data-admin-msg-id]').forEach((card) => {
-      card.addEventListener('click', (e) => {
-        if (e.target.closest('[data-admin-msg-prop]')) return;
-        const msgId = card.getAttribute('data-admin-msg-id');
-        if (msgId) handleAdminMessageRead(msgId);
-      });
-    });
-
-    container.querySelectorAll('[data-admin-msg-prop]').forEach((btn) => {
-      btn.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        const msgId = btn.getAttribute('data-msg-id');
-        const propId = btn.getAttribute('data-admin-msg-prop');
-        if (msgId) await handleAdminMessageRead(msgId);
-        closeNotificationsDrawer(true);
-        if (propId) openPropertyDetail(propId);
-      });
-    });
-    return;
-  }
+  markAllBtn?.classList.toggle('hidden', unreadAlerts === 0);
 
   const visibleNotifications = state.notifications.filter(
-    (n) => !n.relatedId || !state.deletedPropertyIds.has(n.relatedId)
+    (n) => (!n.relatedId || !state.deletedPropertyIds.has(n.relatedId)) && n.type !== 'admin_message'
   );
-  const rentalWarnings = getUserRentalWarnings();
-  const rentalWarningsHtml =
-    rentalWarnings.length > 0
-      ? `
-        <div class="space-y-2 mb-3">
-          <p class="text-[10px] font-semibold uppercase tracking-wide" style="color: #c2410c;">Rental Agreement Time Alerts (${rentalWarnings.length})</p>
-          ${rentalWarnings
-            .map(({ item, role, stats }) => {
-              const isExpired = stats.urgency === 'expired';
-              const col = isExpired ? '#b42318' : '#c2410c';
-              return `
-                <div class="rounded-xl p-3 border space-y-2" style="border-color: ${col}; background-color: ${isExpired ? 'rgba(180,35,24,0.08)' : 'rgba(194,65,12,0.08)'};">
-                  <div class="flex items-start justify-between gap-2">
-                    <div class="min-w-0">
-                      <p class="text-xs font-bold truncate" style="color: ${col};">${isExpired ? 'Agreement Completed ⚠' : 'Ending Soon ⚠'} · ${escapeHtml(item.title)}</p>
-                      <p class="text-[11px] text-secondary-theme mt-0.5">${escapeHtml(stats.warningText)}</p>
-                    </div>
-                  </div>
-                  <div class="flex flex-wrap items-center gap-2">
-                    <button type="button" data-notif-rental-action="open" data-prop-id="${escapeHtml(item.id)}" class="btn-accent px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer">
-                      ${role === 'Owner' ? 'Manage / Renew' : 'View Rental'}
-                    </button>
-                    <button type="button" data-notif-rental-action="receipt" data-prop-id="${escapeHtml(item.id)}" class="btn-outline px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer">
-                      Receipt
-                    </button>
-                  </div>
-                </div>
-              `;
-            })
-            .join('')}
-        </div>
-      `
-      : '';
 
-  if (visibleNotifications.length === 0 && rentalWarnings.length === 0) {
+  if (visibleNotifications.length === 0) {
     container.innerHTML = `
       <div class="surface-subtle rounded-2xl p-8 text-center mt-4">
         <p class="font-display text-lg font-semibold text-primary-theme mb-1">All caught up</p>
-        <p class="text-xs text-secondary-theme">New visit requests, replies, sale closures, rental alerts, and verification updates will appear here in real time.</p>
+        <p class="text-xs text-secondary-theme">New comments and updates on your listings will appear here in real time.</p>
       </div>
     `;
     return;
   }
 
-  container.innerHTML =
-    rentalWarningsHtml +
-    visibleNotifications
-      .map((n) => {
-        const timeLabel = formatRequestTime(n.createdAt);
-        const unreadDot = !n.isRead
-          ? `<span class="w-2 h-2 rounded-full shrink-0 mt-1.5" style="background-color: var(--accent-primary);"></span>`
-          : '';
-        return `
-          <button
-            type="button"
-            data-notification-id="${escapeHtml(n.id)}"
-            class="w-full text-left rounded-xl p-3.5 border transition-colors cursor-pointer ${
-              n.isRead
-                ? 'border-hairline bg-transparent hover:bg-[var(--bg-subtle)]'
-                : 'border-[var(--accent-primary)]/40 accent-soft-bg'
-            }"
-          >
-            <div class="flex items-start justify-between gap-2.5">
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-2">
-                  <p class="text-xs font-semibold text-primary-theme truncate">${escapeHtml(n.title)}</p>
-                </div>
-                <p class="text-xs text-secondary-theme mt-1 leading-relaxed">${escapeHtml(n.body)}</p>
-                <p class="text-[10px] text-muted-theme mt-1.5">${escapeHtml(timeLabel)}</p>
+  container.innerHTML = visibleNotifications
+    .map((n) => {
+      const timeLabel = formatRequestTime(n.createdAt);
+      const unreadDot = !n.isRead
+        ? `<span class="w-2 h-2 rounded-full shrink-0 mt-1.5" style="background-color: var(--accent-primary);"></span>`
+        : '';
+      return `
+        <button
+          type="button"
+          data-notification-id="${escapeHtml(n.id)}"
+          class="w-full text-left rounded-xl p-3.5 border transition-colors cursor-pointer ${
+            n.isRead
+              ? 'border-hairline bg-transparent hover:bg-[var(--bg-subtle)]'
+              : 'border-[var(--accent-primary)]/40 accent-soft-bg'
+          }"
+        >
+          <div class="flex items-start justify-between gap-2.5">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <p class="text-xs font-semibold text-primary-theme truncate">${escapeHtml(n.title)}</p>
               </div>
-              ${unreadDot}
+              <p class="text-xs text-secondary-theme mt-1 leading-relaxed">${escapeHtml(n.body)}</p>
+              <p class="text-[10px] text-muted-theme mt-1.5">${escapeHtml(timeLabel)}</p>
             </div>
-          </button>
-        `;
-      })
-      .join('');
-
-  container.querySelectorAll('[data-notif-rental-action]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const action = btn.getAttribute('data-notif-rental-action');
-      const propId = btn.getAttribute('data-prop-id');
-      const prop = findPropertyById(propId);
-      closeNotificationsDrawer(true);
-      if (action === 'receipt' && prop) {
-        openReceiptModal(prop);
-      } else if (propId) {
-        openPropertyDetail(propId);
-      }
-    });
-  });
+            ${unreadDot}
+          </div>
+        </button>
+      `;
+    })
+    .join('');
 
   container.querySelectorAll('[data-notification-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -7569,17 +5273,12 @@ async function handleEmailAuthSubmit(e) {
         throw new Error('Please enter your full name (at least 2 characters).');
       }
       await signUpWithEmail(displayName, email, password);
-      state.authCooldowns.verifyEmailUntil = Date.now() + 60000;
       closeAuthModal();
-      showToast('Account created! Check your inbox (and Spam folder) for the verification link.');
+      showToast('Account created! Welcome to Gharana.');
     } else {
-      const cred = await signInWithEmail(email, password);
+      await signInWithEmail(email, password);
       closeAuthModal();
-      if (cred.user && !cred.user.emailVerified) {
-        showToast('Signed in. Verify your email address to unlock full actions.');
-      } else {
-        showToast('Signed in with email.');
-      }
+      showToast('Signed in with email.');
     }
   } catch (err) {
     const msg = getFriendlyAuthError(err);
@@ -7642,59 +5341,8 @@ async function handleSignOutClick() {
   }
 }
 
-async function handleRequestStatusAction(requestId, nextStatus, ownerNote = '') {
-  if (!requireDocumentVerifiedUser('accept or manage buy/visit requests', true)) return;
-  const reqObj = state.incomingRequests.find((r) => r.id === requestId);
-  const path = `requests/${requestId}`;
-  try {
-    await updateDoc(doc(db, 'requests', requestId), {
-      status: nextStatus,
-      ownerNote: ownerNote.slice(0, 250),
-      updatedAt: serverTimestamp()
-    });
-    if (reqObj && reqObj.requesterId) {
-      await createAppNotification({
-        userId: reqObj.requesterId,
-        type: 'request_update',
-        title: `Visit request ${nextStatus}`,
-        body: `Your visit request for "${(reqObj.propertyTitle || 'Property').slice(0, 65)}" was marked ${nextStatus}${ownerNote ? `: ${ownerNote.slice(0, 80)}` : '.'}`,
-        relatedId: requestId,
-        targetView: 'requests'
-      });
-    }
-    showToast(`Request marked as ${nextStatus}.`);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, path);
-  }
-}
-
-async function handleCancelOutgoingRequest(requestId) {
-  if (!requireVerifiedUser('cancel a visit request')) return;
-  const path = `requests/${requestId}`;
-  try {
-    await deleteDoc(doc(db, 'requests', requestId));
-    showToast('Outgoing visit request cancelled.');
-  } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, path);
-  }
-}
-
 function detachUserListeners() {
-  [
-    'profile',
-    'saved',
-    'myListings',
-    'incomingRequests',
-    'outgoingRequests',
-    'verification',
-    'adminVerifications',
-    'adminUsers',
-    'adminProperties',
-    'adminSoldRecords',
-    'adminSentMessages',
-    'adminMessages',
-    'notifications'
-  ].forEach((key) => {
+  ['profile', 'saved', 'myListings', 'notifications'].forEach((key) => {
     if (typeof state.unsubs[key] === 'function') {
       state.unsubs[key]();
       state.unsubs[key] = null;
@@ -7702,38 +5350,9 @@ function detachUserListeners() {
   });
   state.profile = null;
   state.publicProfileSyncedUid = null;
-  state.verificationRequest = null;
-  state.adminRequests = [];
-  state.adminUsers = [];
-  state.adminProperties = [];
-  state.adminSoldRecords = [];
-  state.adminSentMessages = [];
-  state.adminMessages = [];
-  state.adminMessagesLoaded = false;
-  state.initialAdminMessagesLoaded = false;
-  state.knownAdminMessageIds.clear();
-  state.adminPendingDeletePropId = null;
-  state.serverVerifiedAdmin = false;
-  state.adminGateUnlocked = false;
-  state.adminPendingAfterSignIn = false;
-  state.adminLockState = {
-    failedAttempts: 0,
-    lockedUntilMs: 0,
-    verifying: false,
-    pinVisible: false
-  };
-  pendingVerificationBase64 = '';
   state.formPhotos = [];
   state.commentDraft = '';
-  if (state.soldModalState) {
-    state.soldModalState.sellerPropertyDocBase64 = '';
-    state.soldModalState.sellerPaymentDocBase64 = '';
-    state.soldModalState.buyerDocBase64 = '';
-    state.soldModalState.buyerPaymentDocBase64 = '';
-  }
   state.myListings = [];
-  state.incomingRequests = [];
-  state.outgoingRequests = [];
   state.notifications = [];
   state.notificationsLoaded = false;
   state.initialNotificationsLoaded = false;
@@ -7742,9 +5361,6 @@ function detachUserListeners() {
   state.savedLoaded = false;
   state.myListingsLoaded = false;
   state.savedQueryLimit = DB_QUERY_STEP;
-  if (state.activeView === 'admin') {
-    switchView('explore', { replaceHistory: true });
-  }
   state.myListingsQueryLimit = DB_QUERY_STEP;
   state.savedVisibleCount = VIEW_BATCH_SIZE;
   state.myListingsVisibleCount = VIEW_BATCH_SIZE;
@@ -7766,7 +5382,7 @@ function attachPublicListingsListener() {
         snapshot.docChanges().forEach((change) => {
           if (change.type === 'removed') {
             const removedId = change.doc.id;
-            if (state.user?.emailVerified && state.savedMap.has(removedId)) {
+            if (state.user && state.savedMap.has(removedId)) {
               deleteDoc(doc(db, 'users', state.user.uid, 'saved', removedId)).catch(() => {});
             }
             removePropertyFromLocalState(removedId);
@@ -7794,13 +5410,6 @@ function attachPublicListingsListener() {
         showToast('New property loaded in real time.');
       }
 
-      renderExploreView();
-      renderSearchView();
-      renderSavedView();
-      renderProfileView();
-      renderRequestsView();
-      renderMyListingsView();
-      checkAndWarnRentalExpiry();
       if (state.activeView === 'property-detail' && state.currentDetailProperty) {
         const refreshed = docs.find((d) => d.id === state.currentDetailProperty.id);
         if (refreshed) {
@@ -7809,13 +5418,14 @@ function attachPublicListingsListener() {
         } else {
           renderDetailSimilarSection(state.currentDetailProperty);
         }
+      } else {
+        renderAllViews();
       }
     },
     (err) => {
       state.unsubs.publicListings = null;
       state.initialListingsLoaded = true;
-      renderExploreView();
-      renderSearchView();
+      renderAllViews();
       handleFirestoreError(err, OperationType.LIST, 'properties');
     }
   );
@@ -7829,16 +5439,11 @@ function attachSavedListener(uid) {
       state.savedMap.clear();
       snap.forEach((d) => state.savedMap.set(d.id, d.data()));
       state.savedLoaded = true;
-      renderExploreView();
-      renderSearchView();
-      renderSavedView();
-      renderProfileView();
-      renderOwnerProfileView();
+      renderAllViews();
     },
     (err) => {
       state.savedLoaded = true;
-      renderSavedView();
-      renderProfileView();
+      renderAllViews();
       handleFirestoreError(err, OperationType.LIST, `users/${uid}/saved`);
     }
   );
@@ -7851,9 +5456,6 @@ function attachMyListingsListener(uid) {
     (snap) => {
       state.myListings = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       state.myListingsLoaded = true;
-      renderMyListingsView();
-      renderProfileView();
-      renderSettingsView();
       checkAndWarnRentalExpiry();
       if (state.activeView === 'property-detail' && state.currentDetailProperty) {
         const refreshedOwned = state.myListings.find((d) => d.id === state.currentDetailProperty.id);
@@ -7861,12 +5463,13 @@ function attachMyListingsListener(uid) {
           state.currentDetailProperty = refreshedOwned;
           renderPropertyDetailPage(refreshedOwned);
         }
+      } else {
+        renderAllViews();
       }
     },
     (err) => {
       state.myListingsLoaded = true;
-      renderMyListingsView();
-      renderProfileView();
+      renderAllViews();
       handleFirestoreError(err, OperationType.LIST, 'properties');
     }
   );
@@ -7913,10 +5516,8 @@ function attachUserListeners(user) {
         renderProfileView();
         renderProfileEditView();
         renderSettingsView();
-        renderVerifyView();
         renderPropertyEditorGate();
         renderMyListingsView();
-        renderRequestsView();
         if (state.activeView === 'property-detail' && state.currentDetailProperty) {
           renderPropertyDetailPage(state.currentDetailProperty);
         }
@@ -7927,70 +5528,6 @@ function attachUserListeners(user) {
 
   attachSavedListener(uid);
   attachMyListingsListener(uid);
-
-  state.unsubs.incomingRequests = onSnapshot(
-    query(collection(db, 'requests'), where('ownerId', '==', uid), limit(50)),
-    (snap) => {
-      const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      items.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
-      state.incomingRequests = items;
-      renderRequestsView();
-      renderProfileView();
-    },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'requests')
-  );
-
-  state.unsubs.outgoingRequests = onSnapshot(
-    query(collection(db, 'requests'), where('requesterId', '==', uid), limit(50)),
-    (snap) => {
-      const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      items.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
-      state.outgoingRequests = items;
-      renderRequestsView();
-      renderMyListingsView();
-      renderProfileView();
-      checkAndWarnRentalExpiry();
-      if (state.activeView === 'property-detail' && state.currentDetailProperty) {
-        renderPropertyDetailPage(state.currentDetailProperty);
-      }
-    },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'requests')
-  );
-
-  state.unsubs.verification = onSnapshot(
-    doc(db, 'verificationRequests', uid),
-    (docSnap) => {
-      state.verificationRequest = docSnap.exists() ? docSnap.data() : null;
-      renderVerifyView();
-    },
-    (err) => handleFirestoreError(err, OperationType.GET, `verificationRequests/${uid}`)
-  );
-
-  if (isUnlockedAdminSession()) {
-    attachAdminListeners();
-  }
-
-  state.unsubs.adminMessages = onSnapshot(
-    query(collection(db, 'adminMessages'), where('userId', '==', uid), limit(30)),
-    (snap) => {
-      const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      items.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
-
-      items.forEach((m) => {
-        if (state.initialAdminMessagesLoaded && !state.knownAdminMessageIds.has(m.id) && !m.isRead) {
-          showToast(`Admin Message: ${m.subject}`);
-        }
-        state.knownAdminMessageIds.add(m.id);
-      });
-
-      state.adminMessages = items;
-      state.adminMessagesLoaded = true;
-      state.initialAdminMessagesLoaded = true;
-      updateNotificationsBadge();
-      renderNotificationsDrawer();
-    },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'adminMessages')
-  );
 
   state.unsubs.notifications = onSnapshot(
     query(collection(db, 'notifications'), where('userId', '==', uid), limit(35)),
@@ -8013,1457 +5550,6 @@ function attachUserListeners(user) {
     },
     (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
   );
-}
-
-// ---------- Secret Admin Dashboard ----------
-
-function detachAdminListeners() {
-  ['adminVerifications', 'adminUsers', 'adminProperties', 'adminSoldRecords', 'adminSentMessages'].forEach((k) => {
-    if (typeof state.unsubs[k] === 'function') {
-      state.unsubs[k]();
-      state.unsubs[k] = null;
-    }
-  });
-  state.adminRequests = [];
-  state.adminUsers = [];
-  state.adminProperties = [];
-  state.adminSoldRecords = [];
-  state.adminSentMessages = [];
-  state.adminPendingDeletePropId = null;
-}
-
-function attachAdminListeners() {
-  if (!isUnlockedAdminSession()) return;
-
-  ['adminVerifications', 'adminUsers', 'adminProperties', 'adminSoldRecords', 'adminSentMessages'].forEach((k) => {
-    if (typeof state.unsubs[k] === 'function') {
-      state.unsubs[k]();
-      state.unsubs[k] = null;
-    }
-  });
-
-  state.unsubs.adminVerifications = onSnapshot(
-    query(collection(db, 'verificationRequests'), limit(100)),
-    (snap) => {
-      const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      items.sort((a, b) => (b.updatedAt?.toMillis?.() || b.submittedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || a.submittedAt?.toMillis?.() || 0));
-      state.adminRequests = items;
-      renderAdminDashboardView();
-    },
-    (err) => console.warn('Admin verifications listener error:', err)
-  );
-
-  state.unsubs.adminUsers = onSnapshot(
-    query(collection(db, 'users'), limit(200)),
-    (snap) => {
-      const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      items.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
-      state.adminUsers = items;
-      renderAdminDashboardView();
-    },
-    (err) => console.warn('Admin users listener error:', err)
-  );
-
-  state.unsubs.adminProperties = onSnapshot(
-    query(collection(db, 'properties'), limit(200)),
-    (snap) => {
-      const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      items.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
-      state.adminProperties = items;
-      renderAdminDashboardView();
-    },
-    (err) => console.warn('Admin properties listener error:', err)
-  );
-
-  state.unsubs.adminSoldRecords = onSnapshot(
-    query(collectionGroup(db, 'soldRecords'), limit(100)),
-    (snap) => {
-      const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      items.sort((a, b) => (b.updatedAt?.toMillis?.() || b.createdAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || a.createdAt?.toMillis?.() || 0));
-      state.adminSoldRecords = items;
-      renderAdminDashboardView();
-    },
-    (err) => console.warn('Admin soldRecords listener error:', err)
-  );
-
-  state.unsubs.adminSentMessages = onSnapshot(
-    query(collection(db, 'adminMessages'), limit(100)),
-    (snap) => {
-      const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      items.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
-      state.adminSentMessages = items;
-      renderAdminDashboardView();
-    },
-    (err) => console.warn('Admin messages listener error:', err)
-  );
-}
-
-async function refreshAdminDashboardData() {
-  if (!isUnlockedAdminSession()) return;
-  state.adminLoading = true;
-  renderAdminDashboardView();
-  try {
-    const [vrSnap, usersSnap, propsSnap, soldSnap, msgSnap] = await Promise.all([
-      getDocs(query(collection(db, 'verificationRequests'), limit(100))),
-      getDocs(query(collection(db, 'users'), limit(200))),
-      getDocs(query(collection(db, 'properties'), limit(200))),
-      getDocs(query(collectionGroup(db, 'soldRecords'), limit(100))),
-      getDocs(query(collection(db, 'adminMessages'), limit(100)))
-    ]);
-
-    state.adminRequests = vrSnap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (b.updatedAt?.toMillis?.() || b.submittedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || a.submittedAt?.toMillis?.() || 0));
-    state.adminUsers = usersSnap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
-    state.adminProperties = propsSnap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
-    state.adminSoldRecords = soldSnap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (b.updatedAt?.toMillis?.() || b.createdAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || a.createdAt?.toMillis?.() || 0));
-    state.adminSentMessages = msgSnap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
-
-    showToast('Admin dashboard refreshed.');
-  } catch (err) {
-    showToast('Could not refresh some admin records.', 'error');
-    console.warn('Admin refresh failed:', err);
-  } finally {
-    state.adminLoading = false;
-    renderAdminDashboardView();
-  }
-}
-
-
-
-function triggerShakeAnimation(el) {
-  if (!el) return;
-  el.classList.remove('animate-shake');
-  void el.offsetWidth;
-  el.classList.add('animate-shake');
-}
-
-function getAdminLockCooldownRemainingSec() {
-  const lockedUntil = Number(state.adminLockState?.lockedUntilMs || 0);
-  if (lockedUntil <= Date.now()) return 0;
-  return Math.ceil((lockedUntil - Date.now()) / 1000);
-}
-
-function renderAdminLockModalUI() {
-  const ls = state.adminLockState;
-  const accountEl = document.getElementById('admin-lock-account-info');
-  const signInBtn = document.getElementById('admin-lock-signin-btn');
-  const googleReauthBtn = document.getElementById('admin-reauth-google-btn');
-  const passwordForm = document.getElementById('admin-password-form');
-  const passwordInput = document.getElementById('admin-password-input');
-  const passwordSubmitBtn = document.getElementById('admin-password-submit-btn');
-  const toggleBtn = document.getElementById('admin-password-toggle-btn');
-  const errEl = document.getElementById('admin-password-error');
-  const subtitleEl = document.getElementById('admin-lock-subtitle');
-
-  const user = state.user;
-  const providers = Array.isArray(user?.providerData) ? user.providerData.map((p) => p.providerId) : [];
-  const hasPasswordProvider = providers.includes('password');
-  const hasGoogleProvider = providers.includes('google.com') || (!hasPasswordProvider && Boolean(user));
-  const cooldownSec = getAdminLockCooldownRemainingSec();
-
-  if (accountEl) {
-    if (!user) {
-      accountEl.textContent = 'Not signed in';
-    } else if (!user.emailVerified) {
-      accountEl.textContent = `${user.email || 'Account'} (Email not verified)`;
-    } else {
-      accountEl.textContent = `${user.email || 'Administrator Account'} (${hasPasswordProvider ? 'Email & Password' : 'Google Sign-In'})`;
-    }
-  }
-
-  if (subtitleEl) {
-    subtitleEl.textContent = !user
-      ? 'Sign in with an authorized administrator account to continue.'
-      : !user.emailVerified
-        ? 'Verify your account email address first to unlock administrator tools.'
-        : 'Confirm your Firebase administrator credentials to unlock console access.';
-  }
-
-  if (signInBtn) {
-    signInBtn.classList.toggle('hidden', Boolean(user && user.emailVerified));
-    signInBtn.textContent = !user ? 'Sign In with Admin Account' : 'Refresh Email Verification Status';
-  }
-  if (googleReauthBtn) {
-    googleReauthBtn.classList.toggle('hidden', !(user && user.emailVerified && hasGoogleProvider));
-    googleReauthBtn.disabled = Boolean(ls.verifying || cooldownSec > 0);
-  }
-  if (passwordForm) {
-    passwordForm.classList.toggle('hidden', !(user && user.emailVerified && hasPasswordProvider));
-  }
-  if (passwordSubmitBtn) {
-    passwordSubmitBtn.disabled = Boolean(ls.verifying || cooldownSec > 0);
-  }
-  if (passwordInput) {
-    passwordInput.type = ls.pinVisible ? 'text' : 'password';
-    if (user && user.emailVerified && hasPasswordProvider) {
-      setTimeout(() => passwordInput.focus(), 60);
-    }
-  }
-  if (toggleBtn) {
-    toggleBtn.textContent = ls.pinVisible ? 'Hide' : 'Show';
-  }
-  if (errEl && cooldownSec > 0) {
-    errEl.textContent = `Too many verification attempts. Wait ${cooldownSec}s before trying again.`;
-    errEl.classList.remove('hidden');
-  }
-}
-
-function openAdminLockModal() {
-  const modal = document.getElementById('admin-lock-modal');
-  if (!modal) return;
-  const errEl = document.getElementById('admin-password-error');
-  const passwordInput = document.getElementById('admin-password-input');
-  if (errEl) {
-    errEl.textContent = '';
-    errEl.classList.add('hidden');
-  }
-  if (passwordInput) passwordInput.value = '';
-  state.adminLockState.verifying = false;
-  renderAdminLockModalUI();
-  modal.classList.remove('hidden');
-  openOverlayModalHistory('admin-lock-modal');
-}
-
-function closeAdminLockModal(silent = false) {
-  const modal = document.getElementById('admin-lock-modal');
-  const passwordInput = document.getElementById('admin-password-input');
-  if (passwordInput) passwordInput.value = '';
-  if (!modal || modal.classList.contains('hidden')) return;
-  dismissOverlayModal('admin-lock-modal', silent);
-}
-
-async function completeVerifiedAdminUnlock() {
-  state.adminPendingAfterSignIn = false;
-  state.adminGateUnlocked = true;
-  state.adminLockState.failedAttempts = 0;
-  state.adminLockState.lockedUntilMs = 0;
-  closeAdminLockModal(true);
-
-  if (!state.unsubs.adminUsers) {
-    attachAdminListeners();
-  }
-  switchView('admin');
-  refreshAdminDashboardData();
-  showToast('Admin Dashboard verified & unlocked ✓');
-}
-
-async function handleAdminReauthUnlock(password = '') {
-  const errEl = document.getElementById('admin-password-error');
-  const modalCard = document.querySelector('#admin-lock-modal .surface-card');
-  const passwordInput = document.getElementById('admin-password-input');
-
-  if (!state.user) {
-    state.adminPendingAfterSignIn = true;
-    closeAdminLockModal(true);
-    openAuthModal('signin');
-    return;
-  }
-
-  if (!state.user.emailVerified) {
-    if (errEl) {
-      errEl.textContent = 'Please verify your email address before unlocking administrator tools.';
-      errEl.classList.remove('hidden');
-    }
-    return;
-  }
-
-  const remainingSec = getAdminLockCooldownRemainingSec();
-  if (remainingSec > 0) {
-    if (errEl) {
-      errEl.textContent = `Too many verification attempts. Wait ${remainingSec}s before trying again.`;
-      errEl.classList.remove('hidden');
-    }
-    triggerShakeAnimation(modalCard);
-    return;
-  }
-
-  state.adminLockState.verifying = true;
-  if (errEl) errEl.classList.add('hidden');
-  renderAdminLockModalUI();
-
-  try {
-    const verification = await reauthenticateAdminUser(password);
-    state.serverVerifiedAdmin = Boolean(verification.authorized);
-    if (!verification.authorized) {
-      throw new Error('Access restricted to authorized Gharana administrators.');
-    }
-    if (passwordInput) passwordInput.value = '';
-    await completeVerifiedAdminUnlock();
-  } catch (err) {
-    const code = err?.code || '';
-    if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
-      state.adminLockState.failedAttempts += 1;
-      if (state.adminLockState.failedAttempts >= ADMIN_REAUTH_MAX_ATTEMPTS) {
-        state.adminLockState.lockedUntilMs = Date.now() + ADMIN_REAUTH_LOCKOUT_MS;
-        state.adminLockState.failedAttempts = 0;
-      }
-    }
-
-    let msg = 'Verification failed. Check your credentials and try again.';
-    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-      msg = 'Google verification popup was closed before completing.';
-    } else if (code === 'auth/popup-blocked') {
-      msg = 'Allow popups for this site to complete Google re-verification.';
-    } else if (code === 'auth/user-mismatch') {
-      msg = 'Please verify with the same administrator account currently signed in.';
-    } else if (code === 'auth/too-many-requests') {
-      msg = 'Too many failed attempts. Please try again later.';
-    } else if (err instanceof Error && err.message && !code) {
-      msg = err.message;
-    }
-
-    const cooldownNow = getAdminLockCooldownRemainingSec();
-    if (cooldownNow > 0) {
-      msg = `Too many verification attempts. Wait ${cooldownNow}s before trying again.`;
-    }
-    if (errEl) {
-      errEl.textContent = msg;
-      errEl.classList.remove('hidden');
-    }
-    if (passwordInput) passwordInput.value = '';
-    triggerShakeAnimation(modalCard);
-  } finally {
-    state.adminLockState.verifying = false;
-    renderAdminLockModalUI();
-  }
-}
-
-function lockSecretAdminDashboard(exitToExplore = true) {
-  state.adminGateUnlocked = false;
-  state.adminPendingAfterSignIn = false;
-  detachAdminListeners();
-  if (['#admin', '#secret-admin'].includes(window.location.hash.toLowerCase())) {
-    replaceAppHistory({ modal: '' });
-  }
-  if (exitToExplore && state.activeView === 'admin') {
-    switchView('explore');
-  } else {
-    renderAdminDashboardView();
-  }
-}
-
-async function openSecretAdminDashboard() {
-  if (!state.user) {
-    state.adminPendingAfterSignIn = true;
-    openAdminLockModal();
-    return;
-  }
-
-  if (!state.user.emailVerified) {
-    showToast('Verify your administrator email address first.', 'error');
-    updateEmailVerifyBanner();
-    return;
-  }
-
-  try {
-    const authCheck = await verifyAdminServerAuthorization(state.user);
-    state.serverVerifiedAdmin = Boolean(authCheck.authorized);
-  } catch (_) {}
-
-  if (!isUserAdmin() || !state.serverVerifiedAdmin) {
-    state.adminGateUnlocked = false;
-    showToast('Access restricted to authorized Gharana administrators.', 'error');
-    return;
-  }
-
-  if (state.adminGateUnlocked) {
-    if (!state.unsubs.adminUsers) {
-      attachAdminListeners();
-    }
-    switchView('admin');
-    refreshAdminDashboardData();
-    return;
-  }
-  openAdminLockModal();
-}
-
-function openAdminDocViewer(src, title = 'Uploaded Document', subtitle = 'Document Preview') {
-  const modal = document.getElementById('admin-doc-viewer-modal');
-  const imgEl = document.getElementById('admin-doc-viewer-img');
-  const titleEl = document.getElementById('admin-doc-viewer-title');
-  const subEl = document.getElementById('admin-doc-viewer-subtitle');
-  const safeSrc = sanitizeMediaUrl(src, '');
-  if (!modal || !imgEl || !safeSrc) {
-    if (src && !safeSrc) {
-      showToast('Blocked unsafe document preview source.', 'error');
-    }
-    return;
-  }
-  imgEl.src = safeSrc;
-  if (titleEl) titleEl.textContent = title;
-  if (subEl) subEl.textContent = subtitle;
-  modal.classList.remove('hidden');
-  openOverlayModalHistory('admin-doc-viewer-modal');
-}
-
-function closeAdminDocViewer(silent = false) {
-  const modal = document.getElementById('admin-doc-viewer-modal');
-  if (!modal || modal.classList.contains('hidden')) return;
-  dismissOverlayModal('admin-doc-viewer-modal', silent);
-}
-
-function openAdminMessageModal(presetUserId = '', presetPropertyId = '') {
-  if (!isUnlockedAdminSession()) return;
-  const modal = document.getElementById('admin-message-modal');
-  const form = document.getElementById('admin-message-form');
-  const userSelect = document.getElementById('admin-msg-user-select');
-  const propSelect = document.getElementById('admin-msg-property-select');
-  const subEl = document.getElementById('admin-msg-recipient-subtitle');
-  if (!modal || !form || !userSelect || !propSelect) return;
-
-  form.reset();
-
-  const usersList = state.adminUsers.length > 0 ? state.adminUsers : state.profile ? [state.profile] : [];
-  userSelect.innerHTML = `<option value="">-- Select user --</option>`;
-  usersList.forEach((u) => {
-    const uid = u.uid || u.id;
-    if (!uid) return;
-    const opt = document.createElement('option');
-    opt.value = uid;
-    opt.textContent = `${u.displayName || 'Gharana User'} (${u.email || u.role || uid})`;
-    userSelect.appendChild(opt);
-  });
-  if (presetUserId) {
-    userSelect.value = presetUserId;
-  }
-
-  const propsList = state.adminProperties.length > 0 ? state.adminProperties : state.listings;
-  propSelect.innerHTML = `<option value="">None (General Account Message)</option>`;
-  propsList.forEach((p) => {
-    const opt = document.createElement('option');
-    opt.value = p.id;
-    opt.textContent = `${p.title || 'Property'} (${p.city || 'India'} · ${p.status || 'Available'})`;
-    propSelect.appendChild(opt);
-  });
-  if (presetPropertyId) {
-    propSelect.value = presetPropertyId;
-  }
-
-  const selectedUser = usersList.find((u) => (u.uid || u.id) === presetUserId);
-  if (subEl) {
-    subEl.textContent = selectedUser
-      ? `Messaging ${selectedUser.displayName || 'User'} (${selectedUser.email || ''})`
-      : 'Send an official direct message and live alert to any user.';
-  }
-
-  modal.classList.remove('hidden');
-  openOverlayModalHistory('admin-message-modal');
-}
-
-function closeAdminMessageModal(silent = false) {
-  const modal = document.getElementById('admin-message-modal');
-  if (!modal || modal.classList.contains('hidden')) return;
-  dismissOverlayModal('admin-message-modal', silent);
-}
-
-async function handleAdminSendMessage(e) {
-  e.preventDefault();
-  if (!isUnlockedAdminSession()) return;
-
-  const userId = (document.getElementById('admin-msg-user-select')?.value || '').trim();
-  const relatedPropertyId = (document.getElementById('admin-msg-property-select')?.value || '').trim().slice(0, 128);
-  const subject = (document.getElementById('admin-msg-subject-input')?.value || '').trim().slice(0, 120);
-  const message = (document.getElementById('admin-msg-body-input')?.value || '').trim().slice(0, 1000);
-  const submitBtn = document.getElementById('admin-msg-submit-btn');
-
-  if (!userId) {
-    showToast('Please select a recipient user.', 'error');
-    return;
-  }
-  if (subject.length < 2 || message.length < 2) {
-    showToast('Subject and message must be at least 2 characters.', 'error');
-    return;
-  }
-
-  const targetUser = state.adminUsers.find((u) => (u.uid || u.id) === userId);
-  const userName = (targetUser?.displayName || 'Gharana Member').trim().slice(0, 80) || 'Gharana Member';
-  const userEmail = (targetUser?.email || '').trim().slice(0, 160);
-  const adminName = (state.profile?.displayName || state.user.displayName || 'Gharana Admin').trim().slice(0, 80) || 'Gharana Admin';
-
-  if (submitBtn) submitBtn.disabled = true;
-  try {
-    await setDoc(doc(collection(db, 'adminMessages')), {
-      userId,
-      userName,
-      userEmail,
-      adminId: state.user.uid,
-      adminName,
-      subject,
-      message,
-      relatedPropertyId,
-      isRead: false,
-      createdAt: serverTimestamp()
-    });
-
-    await createAppNotification({
-      userId,
-      type: 'admin_message',
-      title: `Admin: ${subject}`.slice(0, 120),
-      body: message.slice(0, 280),
-      relatedId: relatedPropertyId,
-      targetView: relatedPropertyId ? 'property-detail' : 'explore'
-    });
-
-    closeAdminMessageModal();
-    showToast(`Message sent to ${userName}.`);
-  } catch (err) {
-    showToast('Could not send message. Please try again.', 'error');
-    handleFirestoreError(err, OperationType.CREATE, 'adminMessages');
-  } finally {
-    if (submitBtn) submitBtn.disabled = false;
-  }
-}
-
-async function handleAdminSaleVerification(propertyId, nextStatus, customNote = '') {
-  if (!isUnlockedAdminSession() || !propertyId) return;
-  const noteInputEl = document.getElementById(`admin-sale-note-${propertyId}`);
-  const rawNote = (customNote || noteInputEl?.value || '').trim();
-  const adminReviewNote = (
-    rawNote ||
-    (nextStatus === 'verified'
-      ? 'Seller deed, buyer ID & both payment proofs verified by Gharana Admin.'
-      : 'Closing documents or payment proof need correction. Please re-upload clear scans.')
-  ).slice(0, 250);
-
-  const rec = state.adminSoldRecords.find((r) => r.propertyId === propertyId);
-  const propObj = state.adminProperties.find((p) => p.id === propertyId) || state.listings.find((p) => p.id === propertyId);
-  const propTitle = (propObj?.title || 'Property Listing').slice(0, 60);
-
-  try {
-    const batch = writeBatch(db);
-    const closingRef = doc(db, 'properties', propertyId, 'soldRecords', 'closing');
-    batch.update(closingRef, {
-      adminVerificationStatus: nextStatus,
-      adminReviewNote,
-      updatedAt: serverTimestamp()
-    });
-
-    const propRef = doc(db, 'properties', propertyId);
-    const propSnap = await getDoc(propRef);
-    if (propSnap.exists()) {
-      batch.update(propRef, {
-        status: nextStatus === 'verified' ? 'Sold' : 'Booked',
-        saleVerified: nextStatus === 'verified',
-        updatedAt: serverTimestamp()
-      });
-    }
-
-    await batch.commit();
-
-    const sellerUid = rec?.ownerId || propObj?.ownerId || '';
-    const buyerUid = rec?.buyerId || '';
-    const notifTitle =
-      nextStatus === 'verified'
-        ? `Property Sale Verified: ${propTitle}`.slice(0, 120)
-        : `Sale Docs Rejected: ${propTitle}`.slice(0, 120);
-    const notifBody =
-      nextStatus === 'verified'
-        ? `Admin verified all sale & payment documents. Property is officially Sale Verified ✓.`
-        : `Admin requested updated closing documents: ${adminReviewNote}`.slice(0, 280);
-
-    if (sellerUid) {
-      await createAppNotification({
-        userId: sellerUid,
-        type: 'property_sold',
-        title: notifTitle,
-        body: notifBody,
-        relatedId: propertyId,
-        targetView: 'property-detail'
-      });
-    }
-    if (buyerUid && buyerUid !== sellerUid) {
-      await createAppNotification({
-        userId: buyerUid,
-        type: 'property_sold',
-        title: notifTitle,
-        body: notifBody,
-        relatedId: propertyId,
-        targetView: 'property-detail'
-      });
-    }
-
-    showToast(
-      nextStatus === 'verified'
-        ? 'Property sale & documents verified ✓'
-        : 'Sale docs rejected — seller & buyer notified to re-upload.'
-    );
-  } catch (err) {
-    showToast('Could not update sale verification.', 'error');
-    handleFirestoreError(err, OperationType.UPDATE, `properties/${propertyId}/soldRecords/closing`);
-  }
-}
-
-async function handleAdminDeleteProperty(propertyId) {
-  if (!isUnlockedAdminSession() || !propertyId) return;
-  try {
-    await purgePropertyEverywhere(propertyId, true);
-    state.adminPendingDeletePropId = null;
-    showToast('Property completely deleted by admin.');
-  } catch (err) {
-    showToast('Could not delete property.', 'error');
-    handleFirestoreError(err, OperationType.DELETE, `properties/${propertyId}`);
-  }
-}
-
-function renderAdminBreakdownBarsHtml(title, rows, total) {
-  return `
-    <div class="surface-card rounded-2xl p-5 space-y-3.5">
-      <div class="flex items-center justify-between gap-2">
-        <h3 class="font-display text-lg font-semibold text-primary-theme">${escapeHtml(title)}</h3>
-        <span class="text-xs text-muted-theme tabular-nums">${total} total</span>
-      </div>
-      <div class="space-y-3">
-        ${rows
-          .map((row) => {
-            const pct = total > 0 ? Math.round((row.count / total) * 100) : 0;
-            return `
-              <div class="space-y-1">
-                <div class="flex items-center justify-between text-xs">
-                  <span class="font-medium text-primary-theme">${escapeHtml(row.label)}</span>
-                  <span class="font-semibold text-secondary-theme tabular-nums">${row.count} (${pct}%)</span>
-                </div>
-                <div class="h-2 rounded-full surface-subtle overflow-hidden">
-                  <div class="h-full rounded-full transition-all" style="width: ${pct}%; background-color: ${row.color || 'var(--accent-primary)'};"></div>
-                </div>
-              </div>
-            `;
-          })
-          .join('')}
-      </div>
-    </div>
-  `;
-}
-
-function renderAdminDashboardView() {
-  const container = document.getElementById('admin-dashboard-content');
-  if (!container) return;
-
-  if (!isUserAdmin()) {
-    container.innerHTML = `
-      <div class="surface-card rounded-2xl p-10 text-center max-w-xl mx-auto">
-        <h3 class="font-display text-2xl font-semibold text-primary-theme mb-2">Restricted Console</h3>
-        <p class="text-sm text-secondary-theme mb-6">
-          This secret administration dashboard is restricted to verified Gharana administrator accounts.
-        </p>
-        <div class="flex flex-wrap items-center justify-center gap-3">
-          ${
-            !state.user
-              ? `<button type="button" id="admin-gate-signin-btn" class="btn-accent px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer">Sign In</button>`
-              : ''
-          }
-          <button type="button" id="admin-gate-back-btn" class="btn-outline px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer">
-            Back to Explore
-          </button>
-        </div>
-      </div>
-    `;
-    document.getElementById('admin-gate-signin-btn')?.addEventListener('click', handleSignInClick);
-    document.getElementById('admin-gate-back-btn')?.addEventListener('click', () => {
-      lockSecretAdminDashboard(true);
-    });
-    return;
-  }
-
-  if (!isUnlockedAdminSession()) {
-    container.innerHTML = `
-      <div class="surface-card rounded-2xl p-10 text-center max-w-xl mx-auto space-y-4">
-        <h3 class="font-display text-2xl font-semibold text-primary-theme">Admin Session Verification Required</h3>
-        <p class="text-sm text-secondary-theme">
-          Verify your Firebase administrator credentials to view Trust Desk and platform management records.
-        </p>
-        <div class="flex flex-wrap items-center justify-center gap-3 pt-1">
-          <button type="button" id="admin-gate-unlock-btn" class="btn-accent px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer">
-            Verify &amp; Unlock Console
-          </button>
-          <button type="button" id="admin-gate-back-btn" class="btn-outline px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer">
-            Back to Explore
-          </button>
-        </div>
-      </div>
-    `;
-    document.getElementById('admin-gate-unlock-btn')?.addEventListener('click', () => openAdminLockModal());
-    document.getElementById('admin-gate-back-btn')?.addEventListener('click', () => lockSecretAdminDashboard(true));
-    return;
-  }
-
-  const props = state.adminProperties.filter((p) => !state.deletedPropertyIds.has(p.id));
-  const propsById = new Map(props.map((p) => [p.id, p]));
-  const users = state.adminUsers;
-  const docReqs = state.adminRequests;
-  const soldRecords = state.adminSoldRecords.filter(
-    (r) => !state.deletedPropertyIds.has(r.propertyId) && (props.length === 0 || propsById.has(r.propertyId))
-  );
-  const sentMsgs = state.adminSentMessages;
-
-  const totalProps = props.length;
-  const totalUsers = users.length;
-  const verifiedUsers = users.filter((u) => u.verificationStatus === 'verified').length;
-  const pendingDocsCount = docReqs.filter((r) => r.status === 'pending').length;
-  const pendingSalesCount = soldRecords.filter((r) => (r.adminVerificationStatus || 'pending') === 'pending').length;
-  const verifiedSalesCount = props.filter((p) => p.status === 'Sold' && p.saleVerified).length;
-
-  const usersById = new Map(users.map((u) => [u.uid || u.id, u]));
-
-  const countBy = (arr, fn) => {
-    const map = new Map();
-    arr.forEach((item) => {
-      const k = fn(item);
-      map.set(k, (map.get(k) || 0) + 1);
-    });
-    return map;
-  };
-
-  const typeCounts = countBy(props, (p) => p.listingType || 'Rent');
-  const categoryCounts = countBy(props, (p) => p.category || 'Apartment');
-  const statusCounts = countBy(props, (p) => p.status || 'Available');
-
-  const tabs = [
-    { id: 'overview', label: 'Overview' },
-    { id: 'verifications', label: `User Docs (${pendingDocsCount})` },
-    { id: 'sales', label: `Sale Verify (${pendingSalesCount})` },
-    { id: 'properties', label: `Properties (${totalProps})` },
-    { id: 'users', label: `Users & Messages (${totalUsers})` }
-  ];
-
-  let tabBodyHtml = '';
-
-  if (state.adminTab === 'overview') {
-    const listingTypeRows = [
-      { label: 'For Rent', count: typeCounts.get('Rent') || 0, color: 'var(--accent-primary)' },
-      { label: 'For Sale', count: typeCounts.get('Sale') || 0, color: '#1d4ed8' },
-      { label: 'PG / Shared', count: typeCounts.get('PG') || 0, color: '#b45309' }
-    ];
-    const categoryRows = [
-      { label: 'Apartment', count: categoryCounts.get('Apartment') || 0, color: 'var(--accent-primary)' },
-      { label: 'Villa', count: categoryCounts.get('Villa') || 0, color: '#0f766e' },
-      { label: 'House', count: categoryCounts.get('House') || 0, color: '#1d4ed8' },
-      { label: 'Studio', count: categoryCounts.get('Studio') || 0, color: '#7e2249' }
-    ];
-    const statusRows = [
-      { label: 'Available', count: statusCounts.get('Available') || 0, color: 'var(--status-verified)' },
-      { label: 'Booked', count: statusCounts.get('Booked') || 0, color: 'var(--status-pending)' },
-      { label: 'Sold (Total)', count: statusCounts.get('Sold') || 0, color: '#1d4ed8' },
-      { label: 'Sale Verified by Admin', count: verifiedSalesCount, color: 'var(--status-verified)' }
-    ];
-
-    tabBodyHtml = `
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        ${renderAdminBreakdownBarsHtml('Listings by Purpose', listingTypeRows, totalProps)}
-        ${renderAdminBreakdownBarsHtml('Properties by Category', categoryRows, totalProps)}
-        ${renderAdminBreakdownBarsHtml('Availability & Sale Status', statusRows, totalProps)}
-      </div>
-
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mt-5">
-        <div class="surface-card rounded-2xl p-5 space-y-3">
-          <div class="flex items-center justify-between gap-2">
-            <h3 class="font-display text-lg font-semibold text-primary-theme">Pending Actions</h3>
-            <span class="text-xs text-muted-theme">Real-time queue</span>
-          </div>
-          <div class="space-y-2.5 text-xs">
-            <div class="surface-subtle rounded-xl p-3.5 flex items-center justify-between gap-3">
-              <div>
-                <p class="font-semibold text-primary-theme">${pendingDocsCount} User ID Document${pendingDocsCount === 1 ? '' : 's'} Pending</p>
-                <p class="text-[11px] text-muted-theme">Review Aadhaar, PAN, Passport, or Property Deeds.</p>
-              </div>
-              <button type="button" data-admin-tab="verifications" class="btn-accent px-3.5 py-1.5 rounded-lg text-xs font-semibold shrink-0 cursor-pointer">
-                Review Docs
-              </button>
-            </div>
-            <div class="surface-subtle rounded-xl p-3.5 flex items-center justify-between gap-3">
-              <div>
-                <p class="font-semibold text-primary-theme">${pendingSalesCount} Property Sale Closing${pendingSalesCount === 1 ? '' : 's'} to Verify</p>
-                <p class="text-[11px] text-muted-theme">Inspect seller &amp; buyer deeds and payment proofs.</p>
-              </div>
-              <button type="button" data-admin-tab="sales" class="btn-accent px-3.5 py-1.5 rounded-lg text-xs font-semibold shrink-0 cursor-pointer">
-                Verify Sales
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div class="surface-card rounded-2xl p-5 space-y-3">
-          <div class="flex items-center justify-between gap-2">
-            <h3 class="font-display text-lg font-semibold text-primary-theme">Admin Communication</h3>
-            <button type="button" id="admin-overview-msg-btn" class="btn-accent px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">
-              ✉ New Message
-            </button>
-          </div>
-          <p class="text-xs text-secondary-theme">
-            Send direct notices, verification instructions, or closing updates to any registered user (${sentMsgs.length} sent total).
-          </p>
-          <div class="space-y-2 max-h-44 overflow-y-auto pr-1">
-            ${
-              sentMsgs.length === 0
-                ? `<p class="text-xs text-muted-theme py-2">No admin messages sent yet.</p>`
-                : sentMsgs
-                    .slice(0, 4)
-                    .map(
-                      (m) => `
-                      <div class="surface-subtle rounded-xl p-3 text-xs flex items-start justify-between gap-2">
-                        <div class="min-w-0">
-                          <p class="font-semibold text-primary-theme truncate">To ${escapeHtml(m.userName)}: ${escapeHtml(m.subject)}</p>
-                          <p class="text-[11px] text-secondary-theme truncate mt-0.5">${escapeHtml(m.message)}</p>
-                        </div>
-                        <span class="text-[10px] text-muted-theme shrink-0">${m.isRead ? 'Read ✓' : 'Unread'}</span>
-                      </div>
-                    `
-                    )
-                    .join('')
-            }
-          </div>
-        </div>
-      </div>
-    `;
-  } else if (state.adminTab === 'verifications') {
-    const filteredDocs = docReqs.filter((r) => state.adminDocFilter === 'all' || r.status === state.adminDocFilter);
-    tabBodyHtml = `
-      <div class="space-y-4">
-        <div class="surface-card rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p class="text-xs font-semibold text-muted-theme">Admin Trust Desk (Hidden Admin Only)</p>
-            <h3 class="font-display text-xl font-semibold text-primary-theme">Verification Document Queue (${docReqs.length})</h3>
-          </div>
-          <div class="flex flex-wrap items-center gap-1.5">
-            ${['pending', 'verified', 'rejected', 'all']
-              .map(
-                (f) => `
-                <button type="button" data-admin-doc-filter="${f}" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold capitalize cursor-pointer ${
-                  state.adminDocFilter === f ? 'btn-accent' : 'btn-outline'
-                }">
-                  ${f} (${f === 'all' ? docReqs.length : docReqs.filter((r) => r.status === f).length})
-                </button>
-              `
-              )
-              .join('')}
-          </div>
-        </div>
-
-        ${
-          filteredDocs.length === 0
-            ? `
-              <div class="surface-card rounded-2xl p-10 text-center">
-                <p class="font-display text-lg font-semibold text-primary-theme">No ${escapeHtml(state.adminDocFilter)} verification requests</p>
-                <p class="text-xs text-secondary-theme mt-1">Submitted user IDs and property deeds appear here automatically.</p>
-              </div>
-            `
-            : `
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                ${filteredDocs
-                  .map((reqItem) => {
-                    const userObj = usersById.get(reqItem.userId);
-                    const statusColor =
-                      reqItem.status === 'verified'
-                        ? 'var(--status-verified)'
-                        : reqItem.status === 'rejected'
-                          ? 'var(--status-danger)'
-                          : 'var(--status-pending)';
-                    return `
-                      <article class="surface-card rounded-2xl p-5 flex flex-col justify-between gap-3.5">
-                        <div class="space-y-2.5">
-                          <div class="flex items-start justify-between gap-2">
-                            <div class="min-w-0">
-                              <h4 class="font-display text-base font-semibold text-primary-theme truncate">${escapeHtml(reqItem.displayName)}</h4>
-                              <p class="text-[11px] text-muted-theme truncate">${escapeHtml(userObj?.email || reqItem.userId)}${userObj?.city ? ` · ${escapeHtml(userObj.city)}` : ''}</p>
-                            </div>
-                            <span class="text-xs font-semibold capitalize shrink-0" style="color: ${statusColor};">${escapeHtml(reqItem.status)}</span>
-                          </div>
-
-                          <p class="text-xs text-secondary-theme">${escapeHtml(reqItem.docType)} · <span class="tabular-nums font-medium">${escapeHtml(reqItem.docNumberMasked)}</span></p>
-
-                          ${(() => {
-                            const safeVerifyImg = sanitizeMediaUrl(reqItem.docImageBase64, '');
-                            if (!safeVerifyImg) {
-                              return `<div class="rounded-xl p-4 surface-subtle border border-hairline text-xs text-muted-theme text-center">Document image unavailable</div>`;
-                            }
-                            return `
-                              <button type="button" data-admin-preview-img="${escapeHtml(safeVerifyImg)}" data-admin-preview-title="${escapeHtml(reqItem.displayName)} — ${escapeHtml(reqItem.docType)}" data-admin-preview-sub="Ref: ${escapeHtml(reqItem.docNumberMasked)}" class="block w-full rounded-xl overflow-hidden border border-hairline bg-white cursor-pointer group relative">
-                                <img src="${escapeHtml(safeVerifyImg)}" alt="Verification doc" loading="lazy" decoding="async" class="w-full h-44 object-cover group-hover:scale-[1.02] transition-transform" />
-                                <span class="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/70 text-white text-[10px] font-semibold">Click to Zoom</span>
-                              </button>
-                            `;
-                          })()}
-
-                          <div>
-                            <label for="admin-verify-note-${escapeHtml(reqItem.userId)}" class="block text-[11px] font-semibold text-secondary-theme mb-1">Review Note (Optional)</label>
-                            <input id="admin-verify-note-${escapeHtml(reqItem.userId)}" type="text" maxlength="250" value="${escapeHtml(reqItem.reviewNote || '')}" placeholder="e.g., Clear Aadhaar scan verified" class="input-field w-full rounded-xl px-3 py-2 text-xs" />
-                          </div>
-                        </div>
-
-                        <div class="pt-2 border-t border-hairline flex flex-wrap items-center gap-2">
-                          <button type="button" data-action="admin-verify" data-uid="${escapeHtml(reqItem.userId)}" data-status="verified" class="btn-accent flex-1 py-2 px-3 rounded-xl text-xs font-semibold cursor-pointer">
-                            Approve &amp; Verify
-                          </button>
-                          <button type="button" data-action="admin-verify" data-uid="${escapeHtml(reqItem.userId)}" data-status="rejected" class="btn-outline flex-1 py-2 px-3 rounded-xl text-xs font-semibold cursor-pointer" style="color: var(--status-danger);">
-                            Reject
-                          </button>
-                          <button type="button" data-admin-message-user="${escapeHtml(reqItem.userId)}" class="btn-outline py-2 px-3 rounded-xl text-xs font-semibold cursor-pointer">
-                            ✉ Message
-                          </button>
-                        </div>
-                      </article>
-                    `;
-                  })
-                  .join('')}
-              </div>
-            `
-        }
-      </div>
-    `;
-  } else if (state.adminTab === 'sales') {
-    const filteredSales = soldRecords.filter((rec) => {
-      const avStatus = rec.adminVerificationStatus || 'pending';
-      if (state.adminSaleFilter === 'pending_review') {
-        return rec.closingStatus === 'completed' && avStatus === 'pending';
-      }
-      if (state.adminSaleFilter === 'awaiting_parties') {
-        return rec.closingStatus !== 'completed';
-      }
-      if (state.adminSaleFilter === 'verified') return avStatus === 'verified';
-      if (state.adminSaleFilter === 'rejected') return avStatus === 'rejected';
-      return true;
-    });
-
-    const renderDocThumb = (src, label, docName, personName) => {
-      const safeDocSrc = sanitizeMediaUrl(src, '');
-      if (!safeDocSrc) {
-        return `
-          <div class="surface-subtle rounded-xl p-3 border border-hairline text-[11px] text-muted-theme flex flex-col justify-center min-h-[110px] text-center">
-            <span class="font-semibold text-secondary-theme">${escapeHtml(label)}</span>
-            <span class="mt-1">${src ? 'Blocked unsafe format' : 'Not uploaded yet'}</span>
-          </div>
-        `;
-      }
-      return `
-        <button type="button" data-admin-preview-img="${escapeHtml(safeDocSrc)}" data-admin-preview-title="${escapeHtml(label)}" data-admin-preview-sub="${escapeHtml(personName)} · ${escapeHtml(docName || 'Document')}" class="surface-subtle rounded-xl p-2 border border-hairline text-left hover:border-[var(--accent-primary)] transition-colors cursor-pointer group">
-          <div class="relative rounded-lg overflow-hidden bg-white h-24">
-            <img src="${escapeHtml(safeDocSrc)}" alt="${escapeHtml(label)}" loading="lazy" decoding="async" class="w-full h-full object-cover group-hover:scale-105 transition-transform" />
-            <span class="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/70 text-white text-[9px] font-semibold">Zoom</span>
-          </div>
-          <p class="text-[11px] font-semibold text-primary-theme truncate mt-1.5">${escapeHtml(label)}</p>
-          <p class="text-[10px] text-muted-theme truncate">${escapeHtml(docName || 'Uploaded')}</p>
-        </button>
-      `;
-    };
-
-    tabBodyHtml = `
-      <div class="space-y-4">
-        <div class="flex flex-wrap items-center gap-1.5">
-          ${[
-            { id: 'all', label: `All Closings (${soldRecords.length})` },
-            {
-              id: 'pending_review',
-              label: `Ready for Admin Verify (${soldRecords.filter((r) => r.closingStatus === 'completed' && (r.adminVerificationStatus || 'pending') === 'pending').length})`
-            },
-            {
-              id: 'awaiting_parties',
-              label: `In Progress (${soldRecords.filter((r) => r.closingStatus !== 'completed').length})`
-            },
-            {
-              id: 'verified',
-              label: `Sale Verified (${soldRecords.filter((r) => r.adminVerificationStatus === 'verified').length})`
-            },
-            {
-              id: 'rejected',
-              label: `Rejected (${soldRecords.filter((r) => r.adminVerificationStatus === 'rejected').length})`
-            }
-          ]
-            .map(
-              (f) => `
-              <button type="button" data-admin-sale-filter="${f.id}" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
-                state.adminSaleFilter === f.id ? 'btn-accent' : 'btn-outline'
-              }">
-                ${escapeHtml(f.label)}
-              </button>
-            `
-            )
-            .join('')}
-        </div>
-
-        ${
-          filteredSales.length === 0
-            ? `
-              <div class="surface-card rounded-2xl p-10 text-center">
-                <p class="font-display text-lg font-semibold text-primary-theme">No closing records in this filter</p>
-                <p class="text-xs text-secondary-theme mt-1">When sellers and buyers upload closing deeds &amp; payment proofs, they appear here for final sale verification.</p>
-              </div>
-            `
-            : `
-              <div class="space-y-4">
-                ${filteredSales
-                  .map((rec) => {
-                    const propObj = propsById.get(rec.propertyId);
-                    const avStatus = rec.adminVerificationStatus || 'pending';
-                    const avColor =
-                      avStatus === 'verified'
-                        ? 'var(--status-verified)'
-                        : avStatus === 'rejected'
-                          ? 'var(--status-danger)'
-                          : 'var(--status-pending)';
-                    const sellerPropSrc = rec.sellerPropertyDocBase64 || rec.propertyDocBase64 || '';
-                    const sellerPaySrc = rec.sellerPaymentDocBase64 || rec.paymentDocBase64 || '';
-
-                    return `
-                      <article class="surface-card rounded-2xl p-5 space-y-4">
-                        <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-3 border-b border-hairline">
-                          <div class="min-w-0">
-                            <div class="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
-                              <span style="color: ${avColor};">
-                                ${avStatus === 'verified' ? 'Sale Verified ✓' : avStatus === 'rejected' ? 'Rejected — Re-upload Required' : 'Pending Sale Verification'}
-                              </span>
-                              <span class="text-muted-theme">&middot;</span>
-                              <span class="text-secondary-theme">Closing: ${escapeHtml(rec.closingStatus || 'awaiting_buyer')}</span>
-                              ${propObj ? `<span class="text-muted-theme">&middot;</span><span class="text-secondary-theme">Listing Status: ${escapeHtml(propObj.status)}</span>` : ''}
-                            </div>
-                            <h4 class="font-display text-lg font-semibold text-primary-theme mt-0.5 truncate">
-                              ${escapeHtml(propObj?.title || `Property ${rec.propertyId}`)}
-                            </h4>
-                            <p class="text-xs text-secondary-theme mt-0.5">
-                              Seller: <span class="font-semibold text-primary-theme">${escapeHtml(rec.sellerName || 'Seller')}</span>
-                              &middot; Buyer: <span class="font-semibold text-primary-theme">${escapeHtml(rec.buyerName || 'Not linked yet')}</span>
-                              &middot; Amount: <span class="font-bold text-primary-theme tabular-nums">${escapeHtml(formatINR(rec.saleAmount, 'Sale'))}</span>
-                              &middot; Date: <span class="tabular-nums">${escapeHtml(rec.soldDate || '—')}</span>
-                            </p>
-                          </div>
-
-                          <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-                            <button type="button" data-action="open-detail" data-id="${escapeHtml(rec.propertyId)}" data-return-view="admin" class="btn-outline px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer">
-                              View Property
-                            </button>
-                            ${
-                              rec.ownerId
-                                ? `<button type="button" data-admin-message-user="${escapeHtml(rec.ownerId)}" data-admin-message-prop="${escapeHtml(rec.propertyId)}" class="btn-outline px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer">✉ Seller</button>`
-                                : ''
-                            }
-                            ${
-                              rec.buyerId
-                                ? `<button type="button" data-admin-message-user="${escapeHtml(rec.buyerId)}" data-admin-message-prop="${escapeHtml(rec.propertyId)}" class="btn-outline px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer">✉ Buyer</button>`
-                                : ''
-                            }
-                          </div>
-                        </div>
-
-                        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                          ${renderDocThumb(sellerPropSrc, 'Seller Property Deed', rec.sellerPropertyDocName || rec.propertyDocName, rec.sellerName || 'Seller')}
-                          ${renderDocThumb(sellerPaySrc, 'Seller Payment Receipt', rec.sellerPaymentDocName || rec.paymentDocName, rec.sellerName || 'Seller')}
-                          ${renderDocThumb(rec.buyerDocBase64, 'Buyer ID / Agreement', rec.buyerDocName, rec.buyerName || 'Buyer')}
-                          ${renderDocThumb(rec.buyerPaymentDocBase64, 'Buyer Payment Proof', rec.buyerPaymentDocName, rec.buyerName || 'Buyer')}
-                        </div>
-
-                        ${
-                          rec.sellerNotes || rec.buyerNotes
-                            ? `
-                              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                                ${rec.sellerNotes ? `<div class="surface-subtle rounded-xl p-3"><span class="font-semibold text-primary-theme">Seller Note:</span> <span class="text-secondary-theme">${escapeHtml(rec.sellerNotes)}</span></div>` : ''}
-                                ${rec.buyerNotes ? `<div class="surface-subtle rounded-xl p-3"><span class="font-semibold text-primary-theme">Buyer Note:</span> <span class="text-secondary-theme">${escapeHtml(rec.buyerNotes)}</span></div>` : ''}
-                              </div>
-                            `
-                            : ''
-                        }
-
-                        <div class="pt-3 border-t border-hairline flex flex-col sm:flex-row sm:items-center gap-3">
-                          <input
-                            id="admin-sale-note-${escapeHtml(rec.propertyId)}"
-                            type="text"
-                            maxlength="250"
-                            value="${escapeHtml(rec.adminReviewNote || '')}"
-                            placeholder="Admin verification note (optional)..."
-                            class="input-field flex-1 rounded-xl px-3 py-2 text-xs"
-                          />
-                          <div class="flex flex-wrap items-center gap-2 shrink-0">
-                            <button type="button" data-admin-verify-sale="${escapeHtml(rec.propertyId)}" data-sale-status="verified" class="btn-accent px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">
-                              Verify Sale &amp; Mark Sold ✓
-                            </button>
-                            <button type="button" data-admin-verify-sale="${escapeHtml(rec.propertyId)}" data-sale-status="rejected" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer" style="color: var(--status-danger);">
-                              Reject Sale Docs
-                            </button>
-                          </div>
-                        </div>
-                      </article>
-                    `;
-                  })
-                  .join('')}
-              </div>
-            `
-        }
-      </div>
-    `;
-  } else if (state.adminTab === 'properties') {
-    const term = state.adminPropSearch.trim().toLowerCase();
-    const filteredProps = props.filter((p) => {
-      if (state.adminPropTypeFilter !== 'All' && p.listingType !== state.adminPropTypeFilter) return false;
-      if (state.adminPropStatusFilter !== 'All' && p.status !== state.adminPropStatusFilter) return false;
-      if (term) {
-        const hay = `${p.title} ${p.city} ${p.locality} ${p.ownerName} ${p.category}`.toLowerCase();
-        if (!hay.includes(term)) return false;
-      }
-      return true;
-    });
-
-    tabBodyHtml = `
-      <div class="space-y-4">
-        <div class="surface-card rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-4 gap-3">
-          <div class="sm:col-span-2">
-            <label for="admin-prop-search" class="sr-only">Search properties</label>
-            <input id="admin-prop-search" type="search" value="${escapeHtml(state.adminPropSearch)}" placeholder="Search by title, city, locality, or owner..." class="input-field w-full rounded-xl px-3.5 py-2 text-xs" />
-          </div>
-          <div>
-            <label for="admin-prop-type-filter" class="sr-only">Filter by type</label>
-            <select id="admin-prop-type-filter" class="input-field w-full rounded-xl px-3 py-2 text-xs">
-              <option value="All" ${state.adminPropTypeFilter === 'All' ? 'selected' : ''}>All Types (${totalProps})</option>
-              <option value="Rent" ${state.adminPropTypeFilter === 'Rent' ? 'selected' : ''}>Rent (${typeCounts.get('Rent') || 0})</option>
-              <option value="Sale" ${state.adminPropTypeFilter === 'Sale' ? 'selected' : ''}>Sale (${typeCounts.get('Sale') || 0})</option>
-              <option value="PG" ${state.adminPropTypeFilter === 'PG' ? 'selected' : ''}>PG (${typeCounts.get('PG') || 0})</option>
-            </select>
-          </div>
-          <div>
-            <label for="admin-prop-status-filter" class="sr-only">Filter by status</label>
-            <select id="admin-prop-status-filter" class="input-field w-full rounded-xl px-3 py-2 text-xs">
-              <option value="All" ${state.adminPropStatusFilter === 'All' ? 'selected' : ''}>All Statuses</option>
-              <option value="Available" ${state.adminPropStatusFilter === 'Available' ? 'selected' : ''}>Available (${statusCounts.get('Available') || 0})</option>
-              <option value="Booked" ${state.adminPropStatusFilter === 'Booked' ? 'selected' : ''}>Booked (${statusCounts.get('Booked') || 0})</option>
-              <option value="Sold" ${state.adminPropStatusFilter === 'Sold' ? 'selected' : ''}>Sold (${statusCounts.get('Sold') || 0})</option>
-            </select>
-          </div>
-        </div>
-
-        <p class="text-xs text-muted-theme tabular-nums">Showing ${filteredProps.length} of ${totalProps} properties</p>
-
-        ${
-          filteredProps.length === 0
-            ? `<div class="surface-card rounded-2xl p-8 text-center text-sm text-secondary-theme">No properties match your filters.</div>`
-            : `
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                ${filteredProps
-                  .map((p) => {
-                    const cover = safeMediaSrc(p.photos && p.photos[0]);
-                    const isDeleting = state.adminPendingDeletePropId === p.id;
-                    return `
-                      <article class="surface-card rounded-2xl p-4 flex flex-col justify-between gap-3">
-                        <div class="flex items-start gap-3.5 min-w-0">
-                          <img src="${escapeHtml(cover)}" alt="${escapeHtml(p.title)}" loading="lazy" decoding="async" class="w-20 h-20 rounded-xl object-cover shrink-0 surface-subtle cursor-pointer" data-action="open-detail" data-id="${escapeHtml(p.id)}" data-return-view="admin" />
-                          <div class="min-w-0 flex-1">
-                            <p class="text-[11px] text-muted-theme truncate">
-                              ${escapeHtml(p.listingType)} · ${escapeHtml(p.category)} · ${Number(p.bedrooms)} BHK
-                              ${p.saleVerified ? ` · <span class="font-semibold" style="color: var(--status-verified);">Sale Verified ✓</span>` : ''}
-                            </p>
-                            <h4 class="font-display text-sm font-semibold text-primary-theme truncate cursor-pointer hover:underline mt-0.5" data-action="open-detail" data-id="${escapeHtml(p.id)}" data-return-view="admin">
-                              ${escapeHtml(p.title)}
-                            </h4>
-                            <p class="text-xs text-secondary-theme truncate">${escapeHtml(p.locality)}, ${escapeHtml(p.city)}</p>
-                            <p class="text-xs text-muted-theme truncate mt-0.5">Owner: ${escapeHtml(p.ownerName)} · <span class="font-bold text-primary-theme tabular-nums">${escapeHtml(formatINR(p.price, p.listingType))}</span></p>
-                          </div>
-                        </div>
-
-                        <div class="pt-2.5 border-t border-hairline flex flex-wrap items-center justify-between gap-2">
-                          <span class="text-[11px] font-semibold" style="color: ${
-                            p.status === 'Sold'
-                              ? p.saleVerified
-                                ? 'var(--status-verified)'
-                                : 'var(--status-pending)'
-                              : p.status === 'Booked'
-                                ? 'var(--accent-primary)'
-                                : 'var(--text-secondary)'
-                          };">
-                            ${escapeHtml(p.status || 'Available')} · Auto
-                          </span>
-
-                          <div class="flex flex-wrap items-center gap-1.5">
-                            <button type="button" data-action="open-detail" data-id="${escapeHtml(p.id)}" data-return-view="admin" class="btn-outline px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer">
-                              View
-                            </button>
-                            <button type="button" data-admin-message-user="${escapeHtml(p.ownerId)}" data-admin-message-prop="${escapeHtml(p.id)}" class="btn-outline px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer">
-                              ✉ Owner
-                            </button>
-                            ${
-                              isDeleting
-                                ? `
-                                  <button type="button" data-admin-confirm-del-prop="${escapeHtml(p.id)}" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white cursor-pointer" style="background-color: var(--status-danger);">Confirm</button>
-                                  <button type="button" id="admin-cancel-del-prop-btn" class="btn-outline px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer">Cancel</button>
-                                `
-                                : `<button type="button" data-admin-ask-del-prop="${escapeHtml(p.id)}" class="btn-outline px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer" style="color: var(--status-danger);">Delete</button>`
-                            }
-                          </div>
-                        </div>
-                      </article>
-                    `;
-                  })
-                  .join('')}
-              </div>
-            `
-        }
-      </div>
-    `;
-  } else if (state.adminTab === 'users') {
-    const uTerm = state.adminUserSearch.trim().toLowerCase();
-    const filteredUsers = users.filter((u) => {
-      if (!uTerm) return true;
-      const hay = `${u.displayName || ''} ${u.email || ''} ${u.city || ''} ${u.phone || ''} ${u.role || ''} ${u.verificationStatus || ''}`.toLowerCase();
-      return hay.includes(uTerm);
-    });
-    const propCountByOwner = countBy(props, (p) => p.ownerId);
-
-    tabBodyHtml = `
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div class="lg:col-span-7 space-y-4">
-          <div class="surface-card rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <input id="admin-user-search" type="search" value="${escapeHtml(state.adminUserSearch)}" placeholder="Search users by name, email, city, phone, or role..." class="input-field flex-1 rounded-xl px-3.5 py-2 text-xs" />
-            <span class="text-xs text-muted-theme tabular-nums shrink-0">${filteredUsers.length} of ${totalUsers} users</span>
-          </div>
-
-          <div class="space-y-3">
-            ${
-              filteredUsers.length === 0
-                ? `<div class="surface-card rounded-2xl p-8 text-center text-sm text-secondary-theme">No users match your search.</div>`
-                : filteredUsers
-                    .map((u) => {
-                      const uid = u.uid || u.id;
-                      const uPropsCount = propCountByOwner.get(uid) || 0;
-                      const vStatus = u.verificationStatus || 'unverified';
-                      const vColor =
-                        vStatus === 'verified'
-                          ? 'var(--status-verified)'
-                          : vStatus === 'pending'
-                            ? 'var(--status-pending)'
-                            : vStatus === 'rejected'
-                              ? 'var(--status-danger)'
-                              : 'var(--text-muted)';
-                      const safeAdminUserAvatar = sanitizeMediaUrl(u.avatarBase64, '');
-                      const avatarHtml = safeAdminUserAvatar
-                        ? `<img src="${escapeHtml(safeAdminUserAvatar)}" alt="${escapeHtml(u.displayName)}" loading="lazy" decoding="async" class="w-11 h-11 rounded-full object-cover shrink-0 border border-hairline" />`
-                        : `<div class="w-11 h-11 rounded-full accent-soft-bg flex items-center justify-center font-display text-sm font-semibold shrink-0">${escapeHtml(getInitials(u.displayName))}</div>`;
-                      return `
-                        <article class="surface-card rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                          <div class="flex items-center gap-3 min-w-0">
-                            ${avatarHtml}
-                            <div class="min-w-0">
-                              <div class="flex flex-wrap items-center gap-1.5">
-                                <h4 class="text-sm font-semibold text-primary-theme truncate">${escapeHtml(u.displayName || 'Gharana Member')}</h4>
-                                <span class="text-[10px] font-semibold capitalize" style="color: ${vColor};">${escapeHtml(vStatus)}</span>
-                              </div>
-                              <p class="text-xs text-secondary-theme truncate">${escapeHtml(u.email || 'No email')}${u.phone ? ` · ${escapeHtml(u.phone)}` : ''}</p>
-                              <p class="text-[11px] text-muted-theme truncate">${escapeHtml(u.role || 'Seeker')}${u.city ? ` · ${escapeHtml(u.city)}` : ''} · ${uPropsCount} ${uPropsCount === 1 ? 'listing' : 'listings'}</p>
-                            </div>
-                          </div>
-                          <div class="flex flex-wrap items-center gap-2 shrink-0">
-                            ${
-                              vStatus !== 'verified'
-                                ? `<button type="button" data-admin-direct-verify="${escapeHtml(uid)}" data-status="verified" class="btn-accent px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">Verify ✓</button>`
-                                : `<button type="button" data-admin-direct-verify="${escapeHtml(uid)}" data-status="unverified" class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer" style="color: var(--status-danger);">Revoke</button>`
-                            }
-                            <button type="button" data-action="open-owner-profile" data-owner-id="${escapeHtml(uid)}" data-owner-name="${escapeHtml(u.displayName || 'User')}" data-owner-verified="${vStatus === 'verified' ? '1' : '0'}" class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
-                              Profile
-                            </button>
-                            <button type="button" data-admin-message-user="${escapeHtml(uid)}" class="btn-outline px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer">
-                              ✉ Message
-                            </button>
-                          </div>
-                        </article>
-                      `;
-                    })
-                    .join('')
-            }
-          </div>
-        </div>
-
-        <div class="lg:col-span-5 space-y-4">
-          <div class="surface-card rounded-2xl p-5 space-y-4">
-            <div class="flex items-center justify-between gap-2 pb-3 border-b border-hairline">
-              <div>
-                <h3 class="font-display text-lg font-semibold text-primary-theme">Sent Admin Messages (${sentMsgs.length})</h3>
-                <p class="text-xs text-muted-theme">Delivered to users' Notifications → Admin Messages tab.</p>
-              </div>
-              <button type="button" id="admin-users-compose-msg-btn" class="btn-accent px-3.5 py-1.5 rounded-xl text-xs font-semibold shrink-0 cursor-pointer">
-                + Compose
-              </button>
-            </div>
-
-            <div class="space-y-2.5 max-h-[520px] overflow-y-auto pr-1">
-              ${
-                sentMsgs.length === 0
-                  ? `<p class="text-xs text-secondary-theme py-4 text-center">No messages sent yet. Click Compose to message any user.</p>`
-                  : sentMsgs
-                      .map((m) => {
-                        const relProp = m.relatedPropertyId ? propsById.get(m.relatedPropertyId) : null;
-                        return `
-                          <div class="surface-subtle rounded-xl p-3.5 space-y-1.5 border border-hairline">
-                            <div class="flex items-start justify-between gap-2">
-                              <p class="text-xs font-semibold text-primary-theme">To: ${escapeHtml(m.userName)}</p>
-                              <span class="text-[10px] font-semibold ${m.isRead ? 'accent-text' : 'text-muted-theme'}">${m.isRead ? 'Read ✓' : 'Unread'}</span>
-                            </div>
-                            <p class="text-xs font-medium text-primary-theme">${escapeHtml(m.subject)}</p>
-                            <p class="text-xs text-secondary-theme whitespace-pre-line break-words">${escapeHtml(m.message)}</p>
-                            <div class="flex items-center justify-between text-[10px] text-muted-theme pt-1">
-                              <span>${escapeHtml(formatRequestTime(m.createdAt))}</span>
-                              ${relProp ? `<span class="truncate max-w-[180px]">Re: ${escapeHtml(relProp.title)}</span>` : ''}
-                            </div>
-                          </div>
-                        `;
-                      })
-                      .join('')
-              }
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  container.innerHTML = `
-    <div class="space-y-6">
-      <!-- Top KPI Strip -->
-      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
-        <div class="surface-card rounded-2xl p-4">
-          <p class="text-[11px] font-semibold text-muted-theme uppercase tracking-wide">Total Listings</p>
-          <p class="font-display text-2xl sm:text-3xl font-bold text-primary-theme tabular-nums mt-1">${totalProps}</p>
-          <p class="text-[11px] text-secondary-theme mt-0.5 tabular-nums">${typeCounts.get('Rent') || 0} Rent · ${typeCounts.get('Sale') || 0} Sale · ${typeCounts.get('PG') || 0} PG</p>
-        </div>
-        <div class="surface-card rounded-2xl p-4">
-          <p class="text-[11px] font-semibold text-muted-theme uppercase tracking-wide">Total Users</p>
-          <p class="font-display text-2xl sm:text-3xl font-bold text-primary-theme tabular-nums mt-1">${totalUsers}</p>
-          <p class="text-[11px] text-secondary-theme mt-0.5 tabular-nums">${verifiedUsers} Verified Accounts</p>
-        </div>
-        <div class="surface-card rounded-2xl p-4 cursor-pointer hover:border-[var(--accent-primary)] transition-colors" data-admin-tab="verifications">
-          <p class="text-[11px] font-semibold text-muted-theme uppercase tracking-wide">Pending ID Docs</p>
-          <p class="font-display text-2xl sm:text-3xl font-bold tabular-nums mt-1" style="color: ${pendingDocsCount > 0 ? 'var(--status-pending)' : 'var(--text-primary)'};">${pendingDocsCount}</p>
-          <p class="text-[11px] text-secondary-theme mt-0.5 tabular-nums">${docReqs.length} total submissions</p>
-        </div>
-        <div class="surface-card rounded-2xl p-4 cursor-pointer hover:border-[var(--accent-primary)] transition-colors" data-admin-tab="sales">
-          <p class="text-[11px] font-semibold text-muted-theme uppercase tracking-wide">Sale Verifications</p>
-          <p class="font-display text-2xl sm:text-3xl font-bold tabular-nums mt-1" style="color: ${pendingSalesCount > 0 ? 'var(--status-pending)' : 'var(--text-primary)'};">${pendingSalesCount}</p>
-          <p class="text-[11px] text-secondary-theme mt-0.5 tabular-nums">${verifiedSalesCount} Sale Verified ✓</p>
-        </div>
-        <div class="surface-card rounded-2xl p-4 col-span-2 sm:col-span-1 flex flex-col justify-between">
-          <div>
-            <p class="text-[11px] font-semibold text-muted-theme uppercase tracking-wide">Direct Message</p>
-            <p class="text-xs text-secondary-theme mt-1">Send alert to any user</p>
-          </div>
-          <button type="button" id="admin-kpi-msg-btn" class="btn-accent w-full py-2 rounded-xl text-xs font-semibold mt-2 cursor-pointer">
-            ✉ Message User
-          </button>
-        </div>
-      </div>
-
-      <!-- Navigation Tabs -->
-      <div class="flex flex-wrap items-center gap-2 pb-2 border-b border-hairline">
-        ${tabs
-          .map(
-            (t) => `
-            <button type="button" data-admin-tab="${t.id}" class="px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
-              state.adminTab === t.id ? 'btn-accent' : 'btn-outline'
-            }">
-              ${escapeHtml(t.label)}
-            </button>
-          `
-          )
-          .join('')}
-      </div>
-
-      ${state.adminLoading ? `<p class="text-xs text-muted-theme">Syncing latest live counts...</p>` : ''}
-
-      ${tabBodyHtml}
-    </div>
-  `;
-
-  container.querySelectorAll('[data-admin-tab]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.adminTab = el.getAttribute('data-admin-tab') || 'overview';
-      renderAdminDashboardView();
-    });
-  });
-  container.querySelectorAll('[data-admin-doc-filter]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.adminDocFilter = el.getAttribute('data-admin-doc-filter') || 'pending';
-      renderAdminDashboardView();
-    });
-  });
-  container.querySelectorAll('[data-admin-sale-filter]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.adminSaleFilter = el.getAttribute('data-admin-sale-filter') || 'all';
-      renderAdminDashboardView();
-    });
-  });
-  container.querySelectorAll('[data-admin-preview-img]').forEach((el) => {
-    el.addEventListener('click', () => {
-      openAdminDocViewer(
-        el.getAttribute('data-admin-preview-img'),
-        el.getAttribute('data-admin-preview-title') || 'Document Preview',
-        el.getAttribute('data-admin-preview-sub') || 'Submitted Document'
-      );
-    });
-  });
-  container.querySelectorAll('[data-admin-message-user]').forEach((el) => {
-    el.addEventListener('click', () => {
-      openAdminMessageModal(
-        el.getAttribute('data-admin-message-user') || '',
-        el.getAttribute('data-admin-message-prop') || ''
-      );
-    });
-  });
-  container.querySelectorAll('[data-admin-direct-verify]').forEach((el) => {
-    el.addEventListener('click', () => {
-      const uid = el.getAttribute('data-admin-direct-verify');
-      const status = el.getAttribute('data-status');
-      if (uid && status) {
-        const note = status === 'verified' ? 'Verified directly by Gharana Admin' : 'Verification revoked by Gharana Admin';
-        handleAdminVerificationAction(uid, status, note);
-      }
-    });
-  });
-  container.querySelectorAll('[data-admin-verify-sale]').forEach((el) => {
-    el.addEventListener('click', () => {
-      const propId = el.getAttribute('data-admin-verify-sale');
-      const status = el.getAttribute('data-sale-status');
-      if (propId && status) handleAdminSaleVerification(propId, status);
-    });
-  });
-  container.querySelectorAll('[data-admin-ask-del-prop]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.adminPendingDeletePropId = btn.getAttribute('data-admin-ask-del-prop');
-      renderAdminDashboardView();
-    });
-  });
-  container.querySelectorAll('[data-admin-confirm-del-prop]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const propId = btn.getAttribute('data-admin-confirm-del-prop');
-      if (propId) handleAdminDeleteProperty(propId);
-    });
-  });
-  document.getElementById('admin-cancel-del-prop-btn')?.addEventListener('click', () => {
-    state.adminPendingDeletePropId = null;
-    renderAdminDashboardView();
-  });
-
-  document.getElementById('admin-prop-search')?.addEventListener('input', (e) => {
-    state.adminPropSearch = e.target.value;
-    renderAdminDashboardView();
-    document.getElementById('admin-prop-search')?.focus();
-  });
-  document.getElementById('admin-prop-type-filter')?.addEventListener('change', (e) => {
-    state.adminPropTypeFilter = e.target.value;
-    renderAdminDashboardView();
-  });
-  document.getElementById('admin-prop-status-filter')?.addEventListener('change', (e) => {
-    state.adminPropStatusFilter = e.target.value;
-    renderAdminDashboardView();
-  });
-  document.getElementById('admin-user-search')?.addEventListener('input', (e) => {
-    state.adminUserSearch = e.target.value;
-    renderAdminDashboardView();
-    document.getElementById('admin-user-search')?.focus();
-  });
-
-  document.getElementById('admin-kpi-msg-btn')?.addEventListener('click', () => openAdminMessageModal());
-  document.getElementById('admin-overview-msg-btn')?.addEventListener('click', () => openAdminMessageModal());
-  document.getElementById('admin-users-compose-msg-btn')?.addEventListener('click', () => openAdminMessageModal());
 }
 
 // ---------- Filter Reset & Event Wiring ----------
@@ -9498,54 +5584,9 @@ function updateTypeFilterButtons() {
 }
 
 function wireEvents() {
-  // Navigation (+ Secret 5-tap or 900ms long-press logo admin shortcut)
-  const headerLogoLink = document.querySelector('header a[data-nav="explore"]');
-  if (headerLogoLink) {
-    let logoPressing = false;
-    const startLogoPress = () => {
-      clearTimeout(state.logoPressTimer);
-      logoPressing = true;
-      state.logoLongPressTriggered = false;
-      state.logoPressTimer = setTimeout(() => {
-        logoPressing = false;
-        state.logoLongPressTriggered = true;
-        state.logoTapCount = 0;
-        openSecretAdminDashboard();
-      }, 900);
-    };
-    const cancelLogoPress = () => {
-      logoPressing = false;
-      clearTimeout(state.logoPressTimer);
-    };
-    headerLogoLink.addEventListener('pointerdown', startLogoPress);
-    headerLogoLink.addEventListener('pointerup', cancelLogoPress);
-    headerLogoLink.addEventListener('pointerleave', cancelLogoPress);
-    headerLogoLink.addEventListener('pointercancel', cancelLogoPress);
-    headerLogoLink.addEventListener('contextmenu', (e) => {
-      if (logoPressing || state.logoLongPressTriggered) e.preventDefault();
-    });
-  }
-
   document.querySelectorAll('[data-nav]').forEach((el) => {
     el.addEventListener('click', (e) => {
       e.preventDefault();
-      if (el.matches('header a[data-nav="explore"]')) {
-        if (state.logoLongPressTriggered) {
-          state.logoLongPressTriggered = false;
-          return;
-        }
-        state.logoTapCount += 1;
-        clearTimeout(state.logoTapTimer);
-        state.logoTapTimer = setTimeout(() => {
-          state.logoTapCount = 0;
-        }, 2500);
-        if (state.logoTapCount >= 5) {
-          state.logoTapCount = 0;
-          clearTimeout(state.logoTapTimer);
-          openSecretAdminDashboard();
-          return;
-        }
-      }
       const target = el.getAttribute('data-nav');
       if (target === 'property-editor') {
         const returnTo = state.activeView !== 'property-editor' ? state.activeView : state.editorReturnView || 'explore';
@@ -9576,101 +5617,17 @@ function wireEvents() {
     true
   );
 
-  // Admin Firebase Re-Authentication Gate Controls
-  document.getElementById('admin-lock-close-btn')?.addEventListener('click', () => closeAdminLockModal());
-  document.getElementById('admin-lock-modal')?.addEventListener('click', (e) => {
-    if (e.target.id === 'admin-lock-modal') closeAdminLockModal();
-  });
-
-  document.getElementById('admin-lock-signin-btn')?.addEventListener('click', async () => {
-    if (!state.user) {
-      state.adminPendingAfterSignIn = true;
-      closeAdminLockModal(true);
-      openAuthModal('signin');
-      return;
-    }
-    try {
-      const refreshed = await refreshCurrentUser();
-      if (refreshed?.emailVerified) {
-        state.user = refreshed;
-        renderAdminLockModalUI();
-      } else {
-        showToast('Please verify your email via the link sent to your inbox first.', 'error');
-      }
-    } catch (_) {
-      showToast('Could not refresh account status.', 'error');
-    }
-  });
-
-  document.getElementById('admin-reauth-google-btn')?.addEventListener('click', () => {
-    handleAdminReauthUnlock('');
-  });
-
-  document.getElementById('admin-password-input')?.addEventListener('input', () => {
-    const errEl = document.getElementById('admin-password-error');
-    if (errEl) errEl.classList.add('hidden');
-  });
-
-  document.getElementById('admin-password-toggle-btn')?.addEventListener('click', () => {
-    const input = document.getElementById('admin-password-input');
-    const toggleBtn = document.getElementById('admin-password-toggle-btn');
-    state.adminLockState.pinVisible = !state.adminLockState.pinVisible;
-    if (input) input.type = state.adminLockState.pinVisible ? 'text' : 'password';
-    if (toggleBtn) toggleBtn.textContent = state.adminLockState.pinVisible ? 'Hide' : 'Show';
-  });
-
-  document.getElementById('admin-password-form')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const password = (document.getElementById('admin-password-input')?.value || '').trim();
-    if (!password) {
-      const errEl = document.getElementById('admin-password-error');
-      if (errEl) {
-        errEl.textContent = 'Enter your Firebase account password.';
-        errEl.classList.remove('hidden');
-      }
-      return;
-    }
-    handleAdminReauthUnlock(password);
-  });
-
-  // Secret Admin Console Controls & Triggers
-  document.getElementById('admin-refresh-btn')?.addEventListener('click', refreshAdminDashboardData);
-  document.getElementById('admin-lock-now-btn')?.addEventListener('click', () => {
-    lockSecretAdminDashboard(true);
-    showToast('Admin Dashboard locked.');
-  });
-  document.getElementById('admin-exit-btn')?.addEventListener('click', () => {
-    lockSecretAdminDashboard(true);
-  });
-
-  document.getElementById('admin-msg-close-btn')?.addEventListener('click', closeAdminMessageModal);
-  document.getElementById('admin-msg-cancel-btn')?.addEventListener('click', closeAdminMessageModal);
-  document.getElementById('admin-message-modal')?.addEventListener('click', (e) => {
-    if (e.target.id === 'admin-message-modal') closeAdminMessageModal();
-  });
-  document.getElementById('admin-message-form')?.addEventListener('submit', handleAdminSendMessage);
-
-  document.getElementById('admin-doc-viewer-close-btn')?.addEventListener('click', closeAdminDocViewer);
-  document.getElementById('admin-doc-viewer-modal')?.addEventListener('click', (e) => {
-    if (e.target.id === 'admin-doc-viewer-modal') closeAdminDocViewer();
-  });
-
   window.addEventListener('popstate', handleAppPopState);
 
   window.addEventListener('hashchange', () => {
     const h = window.location.hash.toLowerCase();
-    if (h === '#admin' || h === '#secret-admin') {
-      openSecretAdminDashboard();
-    } else if (h.startsWith('#property-')) {
+    if (h.startsWith('#property-')) {
       handleDeepLinkPropertyFromUrl();
     }
   });
 
   window.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
-      e.preventDefault();
-      openSecretAdminDashboard();
-    } else if (e.key === 'Escape' && state.activeModal) {
+    if (e.key === 'Escape' && state.activeModal) {
       dismissOverlayModal(state.activeModal);
     }
   });
@@ -9693,7 +5650,6 @@ function wireEvents() {
   document.getElementById('my-listings-post-btn')?.addEventListener('click', () => openPropertyEditorPage(null, 'my-listings'));
   document.getElementById('editor-signin-btn')?.addEventListener('click', handleSignInClick);
   document.getElementById('editor-back-btn')?.addEventListener('click', () => goBackInApp(state.editorReturnView || 'my-listings'));
-  document.getElementById('closing-back-btn')?.addEventListener('click', () => goBackInApp(state.soldModalState.returnViewAfterSold || 'property-detail'));
   document.getElementById('detail-back-btn')?.addEventListener('click', () => goBackInApp(state.detailReturnView || 'explore'));
   document.getElementById('owner-profile-back-btn')?.addEventListener('click', () => goBackInApp(state.ownerProfileReturnView || 'property-detail'));
   document.getElementById('settings-back-btn')?.addEventListener('click', () => goBackInApp(state.settingsReturnView || 'explore'));
@@ -9723,30 +5679,6 @@ function wireEvents() {
     });
   });
 
-  // Multi-page Closing (Confirm / Book / Sold) Step Controls
-  document.querySelectorAll('[data-closing-next]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const next = Number(btn.getAttribute('data-closing-next')) || state.closingStep + 1;
-      setClosingStep(next, true);
-    });
-  });
-  document.querySelectorAll('[data-closing-prev]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const prev = Number(btn.getAttribute('data-closing-prev')) || state.closingStep - 1;
-      if (window.history.state?.view === 'property-closing' && Number(window.history.state?.closingStep) > prev && state.historyDepth > 0) {
-        window.history.back();
-      } else {
-        setClosingStep(prev, false);
-      }
-    });
-  });
-  document.querySelectorAll('[data-closing-step-tab]').forEach((tab) => {
-    tab.addEventListener('click', () => {
-      const targetStep = Number(tab.getAttribute('data-closing-step-tab')) || 1;
-      setClosingStep(targetStep, true);
-    });
-  });
-
   // Settings Page Controls
   document.querySelectorAll('.theme-mode-btn').forEach((btn) => {
     btn.addEventListener('click', () => applyTheme({ mode: btn.getAttribute('data-theme-mode') }, true));
@@ -9757,17 +5689,12 @@ function wireEvents() {
   document.querySelectorAll('.font-scale-btn').forEach((btn) => {
     btn.addEventListener('click', () => applyTheme({ fontScale: btn.getAttribute('data-font-scale') }, true));
   });
+  document.getElementById('settings-data-saver-toggle')?.addEventListener('click', () => {
+    applyDataSaver(!state.dataSaver, true);
+  });
   document.getElementById('settings-shuffle-btn')?.addEventListener('click', () => {
     shuffleExploreFeed();
     switchView('explore');
-  });
-
-  // Requests Page Tabs (Incoming vs Outgoing)
-  document.querySelectorAll('.request-tab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.activeRequestTab = btn.getAttribute('data-request-tab') || 'incoming';
-      renderRequestsView();
-    });
   });
 
   // My Listings Tabs (All, Rent & PG Manager, Sale & Sold)
@@ -9778,33 +5705,7 @@ function wireEvents() {
     });
   });
 
-  // Official Receipt Modal Controls
-  document.getElementById('receipt-modal-close-btn')?.addEventListener('click', () => dismissOverlayModal('receipt-modal'));
-  document.getElementById('receipt-modal')?.addEventListener('click', (e) => {
-    if (e.target.id === 'receipt-modal') dismissOverlayModal('receipt-modal');
-  });
-  document.getElementById('receipt-download-btn')?.addEventListener('click', () => {
-    const canvas = document.getElementById('receipt-preview-canvas');
-    const receipt = state.activeReceiptContext?.receipt;
-    if (canvas && receipt) {
-      downloadReceiptPng(canvas, receipt);
-      showToast('Official receipt downloaded.');
-    }
-  });
-  document.getElementById('receipt-share-btn')?.addEventListener('click', shareCurrentReceipt);
-  document.getElementById('receipt-copy-btn')?.addEventListener('click', async () => {
-    const receipt = state.activeReceiptContext?.receipt;
-    if (!receipt) return;
-    const summary = buildReceiptTextSummary(receipt);
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(summary);
-        showToast('Receipt summary copied to clipboard.');
-        return;
-      }
-    } catch (_) {}
-    showToast('Copy is not supported on this browser.', 'error');
-  });
+  // Receipt modal removed for RERA Act 2016 listings-only compliance.
 
   // Dedicated Search Property Page Controls (AI Search + Activity Learning)
   let searchActivityTimer = null;
@@ -9850,7 +5751,16 @@ function wireEvents() {
     renderSearchView();
   });
 
-  // Explore AI Mode Toggle & Shuffle
+  // Explore Type Filter, Ranking Mode Toggle & Shuffle
+  document.querySelectorAll('.explore-type-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.exploreTypeFilter = btn.getAttribute('data-explore-type') || 'All';
+      state.visibleCount = EXPLORE_PAGE_STEP;
+      state.exploreExtraCycles = [];
+      state.hasUserScrolledExplore = false;
+      renderExploreView();
+    });
+  });
   document.querySelectorAll('.explore-mode-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.exploreMode = btn.getAttribute('data-explore-mode') === 'discovery' ? 'discovery' : 'ai';
@@ -9885,18 +5795,15 @@ function wireEvents() {
     e.target.value = '';
   });
 
-  // Notifications & Admin Messages Drawer
+  // Notifications Drawer
   document.getElementById('header-notifications-btn')?.addEventListener('click', () => openNotificationsDrawer());
   document.getElementById('notifications-close-btn')?.addEventListener('click', closeNotificationsDrawer);
   document.getElementById('notifications-mark-all-btn')?.addEventListener('click', markAllNotificationsRead);
-  document.querySelectorAll('.notif-drawer-tab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => setNotificationsDrawerTab(btn.getAttribute('data-notif-tab')));
-  });
   document.getElementById('notifications-modal')?.addEventListener('click', (e) => {
     if (e.target.id === 'notifications-modal') closeNotificationsDrawer();
   });
 
-  // Auth Modal & Email Verification Banner
+  // Auth Modal
   document.getElementById('auth-modal-close-btn')?.addEventListener('click', closeAuthModal);
   document.getElementById('auth-modal')?.addEventListener('click', (e) => {
     if (e.target.id === 'auth-modal') closeAuthModal();
@@ -9918,45 +5825,6 @@ function wireEvents() {
       }
     } catch (_) {}
     showToast(`Domain: ${host}`);
-  });
-
-  document.getElementById('resend-verify-email-btn')?.addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    const remainingSec = Math.ceil((state.authCooldowns.verifyEmailUntil - Date.now()) / 1000);
-    if (remainingSec > 0) {
-      showToast(`Verification email already sent. Please wait ${remainingSec}s and check your inbox/spam.`);
-      return;
-    }
-    if (btn) btn.disabled = true;
-    try {
-      await resendVerificationEmail();
-      state.authCooldowns.verifyEmailUntil = Date.now() + 60000;
-      showToast('Verification link sent! Check your inbox and spam folder.');
-    } catch (err) {
-      if (err?.code === 'auth/too-many-requests') {
-        state.authCooldowns.verifyEmailUntil = Date.now() + 120000;
-      }
-      showToast(getFriendlyAuthError(err), 'error');
-    } finally {
-      if (btn) btn.disabled = false;
-    }
-  });
-  document.getElementById('refresh-verify-email-btn')?.addEventListener('click', async () => {
-    try {
-      const updatedUser = await refreshCurrentUser();
-      if (updatedUser && updatedUser.emailVerified) {
-        state.user = updatedUser;
-        updateEmailVerifyBanner();
-        await ensureUserProfileDocument(updatedUser);
-        attachUserListeners(updatedUser);
-        renderAllViews();
-        showToast('Email verified! Full marketplace access unlocked.');
-      } else {
-        showToast('Not verified yet. Open the link in your inbox, then click Refresh again.');
-      }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not refresh verification status.', 'error');
-    }
   });
 
   // Photo Resize & Framing Studio
@@ -10008,73 +5876,8 @@ function wireEvents() {
     renderPhotoResizePreview();
   });
 
-  // Property Confirm / Book / Sold Two-Party Closing Page
-  document.getElementById('sold-docs-cancel-btn')?.addEventListener('click', closeSoldDocsModal);
-  document.getElementById('sold-buyer-select')?.addEventListener('change', (e) => {
-    const reqId = e.target.value;
-    const reqObj = state.incomingRequests.find((r) => r.id === reqId);
-    state.soldModalState.requestId = reqObj ? reqObj.id : '';
-    state.soldModalState.buyerId = reqObj ? reqObj.requesterId : '';
-    state.soldModalState.buyerName = reqObj ? reqObj.requesterName || '' : '';
-    renderSoldDocsModalUI();
-  });
-  document.getElementById('sold-buyer-name')?.addEventListener('input', (e) => {
-    state.soldModalState.buyerName = e.target.value;
-  });
-  document.getElementById('sold-amount-input')?.addEventListener('input', (e) => {
-    state.soldModalState.saleAmount = Number(e.target.value) || 0;
-  });
-  document.getElementById('sold-date-input')?.addEventListener('input', (e) => {
-    const val = e.target.value;
-    state.soldModalState.soldDate = val;
-    state.soldModalState.agreementStartDate = val;
-    if (
-      isRentalListingType(state.soldModalState.listingType) &&
-      state.soldModalState.agreementMonths > 0 &&
-      !state.soldModalState.agreementEndEdited
-    ) {
-      const nextEnd = addMonthsToIsoDate(val, state.soldModalState.agreementMonths);
-      state.soldModalState.agreementEndDate = nextEnd;
-      const endInput = document.getElementById('closing-agreement-end-date');
-      if (endInput) endInput.value = nextEnd;
-    }
-    updateClosingRentalPreviewLabel();
-  });
-  document.getElementById('closing-agreement-months')?.addEventListener('change', (e) => {
-    const months = Number(e.target.value) || 0;
-    state.soldModalState.agreementMonths = months;
-    if (months > 0) {
-      state.soldModalState.agreementEndEdited = false;
-      const baseStart = state.soldModalState.soldDate || getTodayIsoDate();
-      const nextEnd = addMonthsToIsoDate(baseStart, months);
-      state.soldModalState.agreementEndDate = nextEnd;
-      const endInput = document.getElementById('closing-agreement-end-date');
-      if (endInput) endInput.value = nextEnd;
-    }
-    updateClosingRentalPreviewLabel();
-  });
-  document.getElementById('closing-agreement-end-date')?.addEventListener('input', (e) => {
-    state.soldModalState.agreementEndDate = e.target.value;
-    state.soldModalState.agreementEndEdited = true;
-    const monthsSelect = document.getElementById('closing-agreement-months');
-    if (monthsSelect) monthsSelect.value = '0';
-    state.soldModalState.agreementMonths = 0;
-    updateClosingRentalPreviewLabel();
-  });
-  document.getElementById('closing-security-deposit')?.addEventListener('input', (e) => {
-    state.soldModalState.securityDeposit = Math.max(0, Number(e.target.value) || 0);
-  });
-  document.getElementById('sold-notes-input')?.addEventListener('input', (e) => {
-    state.soldModalState.sellerNotes = e.target.value;
-  });
-  document.getElementById('sold-buyer-notes-input')?.addEventListener('input', (e) => {
-    state.soldModalState.buyerNotes = e.target.value;
-  });
-  document.getElementById('sold-property-doc-input')?.addEventListener('change', (e) => handleSoldDocFileChange(e, 'sellerProperty'));
-  document.getElementById('sold-payment-doc-input')?.addEventListener('change', (e) => handleSoldDocFileChange(e, 'sellerPayment'));
-  document.getElementById('sold-buyer-doc-input')?.addEventListener('change', (e) => handleSoldDocFileChange(e, 'buyerDoc'));
-  document.getElementById('sold-buyer-payment-input')?.addEventListener('change', (e) => handleSoldDocFileChange(e, 'buyerPayment'));
-  document.getElementById('sold-docs-form')?.addEventListener('submit', handleSoldDocsSubmit);
+  // Property closing & receipt form handlers removed for RERA Act 2016 listings-only compliance.
+  // Property closing & receipt form handlers removed for RERA Act 2016 listings-only compliance.
 
   // Global delegated actions inside main-app
   document.getElementById('main-app')?.addEventListener('click', (e) => {
@@ -10097,66 +5900,39 @@ function wireEvents() {
     } else if (action === 'share-property' && id) {
       const prop = findPropertyById(id);
       if (prop) sharePropertyListing(prop);
-    } else if (action === 'open-receipt' && id) {
-      const prop = findPropertyById(id);
-      if (prop) {
-        openReceiptModal(prop);
-      } else {
-        getDoc(doc(db, 'properties', id))
-          .then((snap) => {
-            if (snap.exists()) {
-              openReceiptModal({ id: snap.id, ...snap.data() });
-            } else {
-              showToast('Property record not found for receipt.', 'error');
-            }
-          })
-          .catch(() => showToast('Could not load property for receipt.', 'error'));
-      }
-    } else if (action === 'renew-rental' && id) {
-      const listing = state.myListings.find((l) => l.id === id);
-      if (listing) openSoldDocsModal(listing, 'my-listings');
-    } else if (action === 'ask-release' && id) {
-      state.pendingReleaseId = id;
-      renderMyListingsView();
-    } else if (action === 'cancel-release') {
-      state.pendingReleaseId = null;
-      renderMyListingsView();
-    } else if (action === 'confirm-release' && id) {
-      const listing = state.myListings.find((l) => l.id === id);
-      if (listing) releaseRentalProperty(listing);
     } else if (action === 'edit-listing' && id) {
       const listing = state.myListings.find((l) => l.id === id);
       if (listing) openPropertyEditorPage(listing, 'my-listings');
-    } else if (action === 'open-sold-docs' && id) {
-      const listing = state.myListings.find((l) => l.id === id);
-      if (listing) openSoldDocsModal(listing, 'my-listings');
-    } else if (action === 'open-closing-for-request' && id) {
-      const propertyId = target.getAttribute('data-property-id') || '';
-      openClosingForRequest(id, propertyId);
+    } else if (action === 'ask-release' || action === 'cancel-release' || action === 'confirm-release' || action === 'open-receipt' || action === 'renew-rental' || action === 'open-sold-docs' || action === 'open-closing-for-request') {
+      showToast('Gharana is a property listings-only platform. Connect directly with the owner.', 'info');
+    } else if (action === 'ask-sold' && id) {
+      state.pendingSoldId = id;
+      state.pendingDeleteId = null;
+      if (state.activeView === 'property-detail' && state.currentDetailProperty?.id === id) {
+        renderPropertyDetailPage(state.currentDetailProperty, state.profile);
+      } else {
+        renderAllViews();
+      }
+    } else if (action === 'cancel-sold') {
+      state.pendingSoldId = null;
+      if (state.activeView === 'property-detail' && state.currentDetailProperty) {
+        renderPropertyDetailPage(state.currentDetailProperty, state.profile);
+      } else {
+        renderAllViews();
+      }
+    } else if (action === 'confirm-sold' && id) {
+      handleSetPropertySoldStatus(id, true);
+    } else if (action === 'mark-available' && id) {
+      handleSetPropertySoldStatus(id, false);
     } else if (action === 'ask-delete' && id) {
       state.pendingDeleteId = id;
+      state.pendingSoldId = null;
       renderMyListingsView();
     } else if (action === 'cancel-delete') {
       state.pendingDeleteId = null;
       renderMyListingsView();
     } else if (action === 'confirm-delete' && id) {
       handleDeleteListing(id);
-    } else if (action === 'accept-request' && id) {
-      const note = (document.getElementById(`req-note-${id}`)?.value || '').trim();
-      handleRequestStatusAction(id, 'Accepted', note);
-    } else if (action === 'decline-request' && id) {
-      const note = (document.getElementById(`req-note-${id}`)?.value || '').trim();
-      handleRequestStatusAction(id, 'Declined', note);
-    } else if (action === 'complete-request' && id) {
-      const note = (document.getElementById(`req-note-${id}`)?.value || '').trim();
-      handleRequestStatusAction(id, 'Completed', note);
-    } else if (action === 'cancel-request' && id) {
-      handleCancelOutgoingRequest(id);
-    } else if (action === 'admin-verify') {
-      if (!isUnlockedAdminSession()) return;
-      const uid = target.getAttribute('data-uid');
-      const status = target.getAttribute('data-status');
-      if (uid && status) handleAdminVerificationAction(uid, status);
     }
   });
 }
@@ -10336,6 +6112,7 @@ function initPWAInstallAndOffline() {
 
 async function initApp() {
   initSplashScreen();
+  applyDataSaver(state.dataSaver, false);
   applyTheme(state.theme, false);
   replaceAppHistory({ view: 'explore', detailId: '', editorStep: 1, closingStep: 1, modal: '' });
   wireEvents();
@@ -10343,13 +6120,14 @@ async function initApp() {
   initExploreSentinelObserver();
   renderAllViews();
 
-  await testConnection();
+  attachPublicListingsListener();
+  handleDeepLinkPropertyFromUrl();
+  void testConnection();
+
   await checkGoogleRedirectResult();
   if (typeof auth.authStateReady === 'function') {
     await auth.authStateReady();
   }
-  attachPublicListingsListener();
-  handleDeepLinkPropertyFromUrl();
 
   onAuthStateChanged(auth, async (user) => {
     state.user = user;
@@ -10360,40 +6138,9 @@ async function initApp() {
       attachPublicListingsListener();
     }
 
-    if (user && user.emailVerified) {
+    if (user) {
       await ensureUserProfileDocument(user);
       attachUserListeners(user);
-      const authCheck = await verifyAdminServerAuthorization(user).catch(() => ({
-        authorized: false,
-        authTimeSeconds: 0
-      }));
-      state.serverVerifiedAdmin = Boolean(authCheck.authorized);
-      const h = window.location.hash.toLowerCase();
-      const signedInFreshly =
-        authCheck.authTimeSeconds > 0 && Math.floor(Date.now() / 1000) - authCheck.authTimeSeconds <= 120;
-      if (state.adminPendingAfterSignIn && authCheck.authorized) {
-        state.adminPendingAfterSignIn = false;
-        if (signedInFreshly) {
-          await completeVerifiedAdminUnlock();
-        } else {
-          openAdminLockModal();
-        }
-      } else if ((h === '#admin' || h === '#secret-admin') && authCheck.authorized && state.activeView !== 'admin') {
-        openSecretAdminDashboard();
-      }
-    } else if (user) {
-      detachUserListeners();
-      state.profile = {
-        uid: user.uid,
-        displayName: (user.displayName || user.email?.split('@')[0] || 'Gharana Member').slice(0, 80),
-        email: (user.email || '').slice(0, 160),
-        phone: '',
-        city: '',
-        role: 'Seeker',
-        bio: '',
-        avatarBase64: '',
-        verificationStatus: 'unverified'
-      };
     } else {
       detachUserListeners();
     }

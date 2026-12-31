@@ -211,12 +211,12 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: './',
-          name: 'Gharana — Verified Housing & Property Listings',
+          name: 'Gharana — Direct Property Listings',
           short_name: 'Gharana',
           description:
-            'Real-time housing marketplace with verified trust documents, saved homes, and property listings.',
-          theme_color: '#1f5c48',
-          background_color: '#f8f7f4',
+            'Lightweight property listings directory for Rent, Sale, and PG homes with direct owner contact.',
+          theme_color: '#1f513f',
+          background_color: '#f6f3ed',
           display: 'standalone',
           orientation: 'portrait-primary',
           start_url: './',
@@ -244,7 +244,12 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
-          maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+          globIgnores: [
+            '**/hero_modern_residence_*.jpg',
+            '**/listing_garden_villa_*.jpg',
+            '**/listing_studio_loft_*.jpg',
+          ],
+          maximumFileSizeToCacheInBytes: 2 * 1024 * 1024,
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

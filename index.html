@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#f3f5f8" />
+    <meta name="theme-color" content="#f6f3ed" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -11,15 +11,15 @@
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg?v=3" />
     <link rel="icon" type="image/png" sizes="64x64" href="./favicon.png?v=3" />
-    <title>Gharana — Verified Housing & Property Listings</title>
+    <title>Gharana — Direct Property Listings Only</title>
     <meta
       name="description"
-      content="Real-time housing marketplace with Firebase authentication, verified trust documents, saved homes, my listings, up to 5 base64 property photos, and friendly theme settings."
+      content="Online property listings directory to discover and post Rent, Sale, and PG homes directly. No brokerage, no booking/payment handling, listings only."
     />
-    <meta property="og:title" content="Gharana — Verified Housing & Property Listings" />
+    <meta property="og:title" content="Gharana — Direct Property Listings Only" />
     <meta
       property="og:description"
-      content="Real-time housing marketplace with Firebase authentication, verified trust documents, saved homes, and friendly theme settings."
+      content="Discover and post Rent, Sale, and PG property listings directly with owners. Passive online listings directory — no brokerage or transaction facilitation."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -27,7 +27,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
     <link rel="stylesheet" href="./src/styles.css" />
@@ -271,27 +271,28 @@
     <!-- Flash / Splash Screen -->
     <div id="splash-screen" class="splash-screen" role="dialog" aria-label="Welcome to Gharana">
       <div class="max-w-md w-full px-8 text-center">
-        <div class="mx-auto mb-6 w-18 h-18 rounded-3xl overflow-hidden border border-hairline shadow-md">
+        <div class="mx-auto mb-5 w-16 h-16 rounded-2xl overflow-hidden border border-hairline shadow-sm">
           <img
             src="./src/assets/images/aangan_logo_1796661624610.jpg"
             alt="Gharana logo"
+            decoding="async"
             referrerPolicy="no-referrer"
             class="w-full h-full object-cover"
           />
         </div>
         <h1 class="font-display text-4xl sm:text-5xl font-semibold tracking-tight text-primary-theme mb-2">Gharana</h1>
-        <p class="text-sm text-secondary-theme mb-8">Verified homes, transparent documents, and direct owner closings.</p>
-        <div class="w-48 h-1 rounded-full overflow-hidden mx-auto surface-subtle mb-6">
+        <p class="text-sm text-secondary-theme mb-7">Simple, direct property listings — fast on any connection.</p>
+        <div class="w-40 h-1 rounded-full overflow-hidden mx-auto surface-subtle mb-5">
           <div class="h-full splash-progress-bar"></div>
         </div>
-        <button id="skip-splash-btn" type="button" class="text-xs font-semibold text-muted-theme hover:text-primary-theme transition-colors cursor-pointer px-4 py-2">
-          Enter Marketplace
+        <button id="skip-splash-btn" type="button" class="text-xs font-semibold text-muted-theme hover:text-primary-theme transition-colors cursor-pointer px-4 py-2 min-h-[44px]">
+          Continue to Homes
         </button>
       </div>
     </div>
 
-    <!-- Top Navigation Bar (Strict 3-Zone Contract) -->
-    <header class="android-safe-header sticky top-0 z-40 border-b border-hairline bg-[var(--bg-canvas)]/90 backdrop-blur-xl">
+    <!-- Top Navigation Bar (Strict 3-Zone Classic Contract) -->
+    <header class="android-safe-header sticky top-0 z-40 classic-header">
       <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-8">
         <!-- Zone 1: Brand Wordmark -->
         <a href="#explore" data-nav="explore" class="inline-flex items-center gap-2 sm:gap-2.5 whitespace-nowrap shrink-0 min-h-[44px]">
@@ -309,7 +310,7 @@
           <button type="button" data-nav="explore" class="nav-link active whitespace-nowrap shrink-0 cursor-pointer">Explore</button>
           <button type="button" data-nav="search" class="nav-link whitespace-nowrap shrink-0 cursor-pointer">Search</button>
           <button type="button" data-nav="property-editor" class="nav-link whitespace-nowrap shrink-0 cursor-pointer">Upload</button>
-          <button type="button" data-nav="requests" class="nav-link whitespace-nowrap shrink-0 cursor-pointer">Requests (<span id="nav-requests-count" class="tabular-nums">0</span>)</button>
+          <button type="button" data-nav="saved" class="nav-link whitespace-nowrap shrink-0 cursor-pointer">Saved</button>
           <button type="button" data-nav="profile" class="nav-link whitespace-nowrap shrink-0 cursor-pointer">Profile</button>
         </nav>
 
@@ -368,125 +369,75 @@
 
     <!-- Main Workspace -->
     <main id="main-app" class="flex-1 android-safe-main">
-      <!-- Email Verification Reminder Banner (Only shown for unverified email/password sign-ins) -->
-      <div id="email-verify-banner" class="hidden border-b border-hairline" style="background-color: var(--accent-soft);">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div class="min-w-0">
-            <p class="text-xs font-semibold text-primary-theme">Verify your email address to publish homes, save listings, or send requests</p>
-            <p id="email-verify-banner-address" class="text-[11px] text-secondary-theme truncate">Check your inbox for the verification link.</p>
-          </div>
-          <div class="flex items-center gap-2 shrink-0">
-            <button type="button" id="resend-verify-email-btn" class="btn-outline px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
-              Resend Link
-            </button>
-            <button type="button" id="refresh-verify-email-btn" class="btn-accent px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">
-              I've Verified
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- VIEW 1: ARCHITECTURAL EDITORIAL EXPLORE (WITH AI ACTIVITY RECOMMENDATIONS) -->
+      <!-- VIEW 1: CLEAN EXPLORE FEED -->
       <section id="view-explore" class="view-section">
-        <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-8 space-y-6 sm:space-y-8">
-          <!-- Asymmetric Framed Showcase Banner -->
-          <div class="hero-editorial-panel rounded-2xl p-2.5 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 lg:gap-7 items-stretch">
-            <!-- Left: Inset Architectural Photo Frame -->
-            <div class="lg:col-span-6 relative aspect-[16/9] sm:aspect-[16/10] lg:aspect-auto lg:min-h-[300px] rounded-xl overflow-hidden surface-subtle">
-              <img
-                src="./src/assets/images/hero_modern_residence_1796656294360.jpg"
-                alt="Sunlit stone and timber architectural residence surrounded by landscaped gardens"
-                referrerPolicy="no-referrer"
-                class="w-full h-full object-cover lg:absolute lg:inset-0"
-              />
-              <div class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent"></div>
-              <div class="absolute inset-x-0 bottom-0 p-3.5 sm:p-5 flex items-end justify-between gap-3 text-white">
-                <div class="min-w-0">
-                  <p class="text-[11px] font-medium text-white/80">Transparent Status Tracking</p>
-                  <p class="font-display text-sm sm:text-lg font-semibold leading-snug">Available, Booked &amp; Sold driven by documents</p>
-                </div>
-              </div>
+        <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-7 space-y-5 sm:space-y-6">
+          <!-- Clean Minimal Header -->
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+            <div class="min-w-0">
+              <h2 class="font-display text-2xl sm:text-3xl font-bold text-primary-theme tracking-tight leading-tight">
+                Explore Homes
+              </h2>
+              <p id="live-stats-summary" class="text-xs sm:text-sm text-muted-theme mt-0.5 tabular-nums">
+                Loading properties...
+              </p>
             </div>
 
-            <!-- Right: Clean Architectural Copy & Direct Actions -->
-            <div class="lg:col-span-6 px-1.5 sm:px-3 py-1 sm:py-4 flex flex-col justify-between gap-4 sm:gap-6">
-              <div class="space-y-2.5 sm:space-y-3.5">
-                <div class="flex flex-wrap items-center gap-2 text-xs font-semibold accent-text">
-                  <span>Gharana Marketplace</span>
-                  <span aria-hidden="true" class="text-muted-theme">&middot;</span>
-                  <span class="text-muted-theme font-medium">Rent, Sale &amp; PG</span>
-                </div>
-                <h2 class="font-display text-2xl sm:text-4xl font-bold text-primary-theme leading-[1.15] tracking-tight">
-                  Verified homes with transparent closing proofs.
-                </h2>
-                <p class="text-xs sm:text-sm text-secondary-theme leading-relaxed max-w-xl">
-                  Discover live owner properties, manage rental timelines with expiry alerts, exchange buyer &amp; seller proofs securely, and generate official receipts.
-                </p>
-              </div>
-
-              <div class="space-y-3.5 sm:space-y-4">
-                <div class="card-spec-strip text-left">
-                  <div class="px-2.5 sm:px-3 py-2 sm:py-2.5 text-left">
-                    <span class="block text-[10px] font-semibold uppercase tracking-wider text-muted-theme">Listings</span>
-                    <span class="block text-[11px] sm:text-sm font-semibold text-primary-theme mt-0.5 truncate">Rent, Sale &amp; PG</span>
-                  </div>
-                  <div class="px-2.5 sm:px-3 py-2 sm:py-2.5 text-left border-l border-hairline">
-                    <span class="block text-[10px] font-semibold uppercase tracking-wider text-muted-theme">Trust</span>
-                    <span class="block text-[11px] sm:text-sm font-semibold text-primary-theme mt-0.5 truncate">ID &amp; Deed Verified</span>
-                  </div>
-                  <div class="px-2.5 sm:px-3 py-2 sm:py-2.5 text-left border-l border-hairline">
-                    <span class="block text-[10px] font-semibold uppercase tracking-wider text-muted-theme">Closings</span>
-                    <span class="block text-[11px] sm:text-sm font-semibold text-primary-theme mt-0.5 truncate">Live Receipts</span>
-                  </div>
-                </div>
-
-                <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3">
-                  <button type="button" data-nav="search" class="btn-accent px-4 sm:px-5 py-3 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[46px]">
-                    AI Smart Search
-                  </button>
-                  <button type="button" data-nav="property-editor" class="btn-outline px-4 sm:px-5 py-3 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[46px]">
-                    + Upload Property
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Feed Controls Header -->
-          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-4 border-b border-hairline">
-            <div>
-              <h3 class="font-display text-2xl sm:text-3xl font-bold text-primary-theme">Curated Residences</h3>
-              <p id="live-stats-summary" class="text-xs text-muted-theme mt-1 tabular-nums">Loading homes...</p>
-            </div>
-
-            <div class="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto shrink-0">
-              <div class="grid grid-cols-2 sm:inline-flex flex-1 sm:flex-initial items-center p-1 rounded-xl surface-subtle" role="group" aria-label="Explore ranking mode">
-                <button type="button" data-explore-mode="ai" class="explore-mode-btn px-3 sm:px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[40px] btn-accent">
-                  For You (AI)
-                </button>
-                <button type="button" data-explore-mode="discovery" class="explore-mode-btn px-3 sm:px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[40px] text-secondary-theme">
-                  Discovery
-                </button>
-              </div>
-              <button type="button" id="shuffle-listings-btn" class="btn-outline px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px]" title="Shuffle order">
-                Shuffle
+            <div class="flex items-center gap-2 shrink-0">
+              <button type="button" data-nav="search" class="btn-outline px-3.5 sm:px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer min-h-[44px] sm:min-h-[40px]">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="m20 20-3.5-3.5" />
+                </svg>
+                <span>Search</span>
+              </button>
+              <button type="button" data-nav="property-editor" class="btn-accent px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer min-h-[44px] sm:min-h-[40px]">
+                <span>+ Upload</span>
               </button>
             </div>
           </div>
 
-          <!-- AI Recommended For You Strip -->
-          <div id="explore-ai-recommendations" class="hidden">
-            <!-- Populated dynamically by main.js -->
+          <!-- Single-Row Quick Filter & Sort Bar -->
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-4 border-b border-hairline">
+            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar" role="group" aria-label="Filter by listing type">
+              <button type="button" data-explore-type="All" class="explore-type-btn px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] btn-accent">All</button>
+              <button type="button" data-explore-type="Rent" class="explore-type-btn px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] surface-subtle text-secondary-theme hover:text-primary-theme">Rent</button>
+              <button type="button" data-explore-type="Sale" class="explore-type-btn px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] surface-subtle text-secondary-theme hover:text-primary-theme">Sale</button>
+              <button type="button" data-explore-type="PG" class="explore-type-btn px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] surface-subtle text-secondary-theme hover:text-primary-theme">PG</button>
+            </div>
+
+            <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+              <div class="inline-flex items-center p-1 rounded-xl surface-subtle flex-1 sm:flex-initial" role="group" aria-label="Explore ranking mode">
+                <button type="button" data-explore-mode="ai" class="explore-mode-btn flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[36px] btn-accent">
+                  For You
+                </button>
+                <button type="button" data-explore-mode="discovery" class="explore-mode-btn flex-1 sm:flex-initial px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[36px] text-secondary-theme">
+                  All Order
+                </button>
+              </div>
+              <button type="button" id="shuffle-listings-btn" class="btn-outline w-10 h-10 rounded-xl inline-flex items-center justify-center shrink-0 cursor-pointer" title="Shuffle listings" aria-label="Shuffle listings">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M16 3h5v5" />
+                  <path d="M4 20 21 3" />
+                  <path d="M21 16v5h-5" />
+                  <path d="M15 15l6 6" />
+                  <path d="M4 4l5 5" />
+                </svg>
+              </button>
+            </div>
           </div>
 
-          <!-- Clean 3-Column Architectural Feed Container -->
-          <div id="explore-listings-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
+          <!-- Hidden legacy mount kept empty so Explore stays uncluttered -->
+          <div id="explore-ai-recommendations" class="hidden"></div>
+
+          <!-- Clean Property Grid -->
+          <div id="explore-listings-container" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
             <!-- Populated dynamically by main.js -->
           </div>
 
           <!-- Infinite Scroll Sentinel -->
-          <div id="explore-load-sentinel" class="mt-6 sm:mt-8 py-5 text-center text-xs text-muted-theme">
-            <span id="explore-feed-progress" class="tabular-nums">Scroll down to discover more homes</span>
+          <div id="explore-load-sentinel" class="mt-4 py-4 text-center text-xs text-muted-theme">
+            <span id="explore-feed-progress" class="tabular-nums">Scroll down to see more</span>
           </div>
         </div>
       </section>
@@ -506,7 +457,7 @@
           </div>
 
           <!-- Search & Filter Card -->
-          <div class="mt-5 sm:mt-6 surface-card rounded-2xl sm:rounded-3xl p-4 sm:p-6 space-y-3.5 sm:space-y-4">
+          <div class="mt-5 sm:mt-6 surface-card rounded-2xl p-4 sm:p-6 space-y-3.5 sm:space-y-4">
             <div class="flex flex-col sm:flex-row gap-2.5 sm:gap-3">
               <div class="flex-1">
                 <label for="search-input" class="sr-only">AI search by city, locality, BHK, budget, or natural query</label>
@@ -608,7 +559,7 @@
                 </button>
                 <button type="button" data-mylist-tab="rent" class="mylist-tab-btn px-2.5 sm:px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[40px] text-secondary-theme inline-flex items-center justify-center gap-1">
                   <span>Rent/PG (<span id="mylist-count-rent" class="tabular-nums">0</span>)</span>
-                  <span id="mylist-rent-warn-badge" class="hidden px-1.5 py-0.5 rounded-full text-[10px] font-bold text-white tabular-nums" style="background-color: #c2410c;">0</span>
+                  <span id="mylist-rent-warn-badge" class="hidden" aria-hidden="true">0</span>
                 </button>
                 <button type="button" data-mylist-tab="sale" class="mylist-tab-btn px-2.5 sm:px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[40px] text-secondary-theme">
                   Sale (<span id="mylist-count-sale" class="tabular-nums">0</span>)
@@ -619,66 +570,65 @@
               </button>
             </div>
           </div>
-          <div id="my-listings-rent-alerts" class="hidden mt-5 space-y-3"></div>
+          <div id="my-listings-rent-alerts" class="hidden"></div>
           <div id="my-listings-container" class="mt-7">
             <!-- Populated dynamically -->
           </div>
         </div>
       </section>
 
-      <!-- VIEW 4: DEDICATED PROPERTY POST / EDIT PAGE (MAX 5 BASE64 PHOTOS) -->
+      <!-- VIEW 4: CLASSIC LISTING STUDIO (POST / EDIT PROPERTY) -->
       <section id="view-property-editor" class="view-section hidden">
-        <div class="max-w-5xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
-          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-5 sm:pb-6 border-b border-hairline">
-            <div>
-              <p class="text-xs font-semibold text-muted-theme mb-1">Listing Studio</p>
-              <h2 id="property-editor-heading" class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Post a Property</h2>
-              <p class="text-xs text-secondary-theme mt-1">Fill in property details and upload up to 5 compressed Base64 photos.</p>
+        <div class="max-w-3xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
+          <div class="flex items-center justify-between gap-3 pb-4 border-b border-hairline">
+            <div class="min-w-0">
+              <h2 id="property-editor-heading" class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme leading-tight">Post a Property</h2>
+              <p class="text-xs sm:text-sm text-muted-theme mt-0.5">Simple 4-step listing · Up to 5 photos, auto-compressed</p>
             </div>
-            <button type="button" id="editor-back-btn" class="btn-outline px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px] self-start sm:self-auto">
-              ← Back to My Listings
+            <button type="button" id="editor-back-btn" class="btn-outline px-3.5 sm:px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[42px] sm:min-h-[38px]">
+              ← Back
             </button>
           </div>
 
-          <div id="property-editor-auth-gate" class="hidden mt-8 surface-card rounded-2xl p-10 text-center max-w-xl mx-auto">
-            <h3 class="font-display text-2xl font-semibold text-primary-theme mb-2">Sign in to post or edit listings</h3>
-            <p class="text-sm text-secondary-theme mb-6">Connect your Google account to publish and edit property listings in real time.</p>
-            <button type="button" id="editor-signin-btn" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
-              Sign In with Google
-            </button>
+          <div id="property-editor-auth-gate" class="hidden mt-8 surface-card rounded-2xl overflow-hidden max-w-lg mx-auto">
+            <div class="profile-classic-band h-16"></div>
+            <div class="p-7 sm:p-9 text-center space-y-4">
+              <h3 class="font-display text-2xl font-semibold text-primary-theme">Sign in to post a listing</h3>
+              <p class="text-sm text-secondary-theme leading-relaxed">Sign in with Google or email to publish, edit, and manage your property listings.</p>
+              <button type="button" id="editor-signin-btn" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
+                Sign In to Continue
+              </button>
+            </div>
           </div>
 
-          <form id="property-form" class="mt-8 space-y-6">
+          <form id="property-form" class="mt-5 sm:mt-6 space-y-5 sm:space-y-6">
             <input type="hidden" id="prop-edit-id" value="" />
 
-            <!-- Multi-Page Step Indicator -->
-            <div id="editor-stepper" class="surface-card rounded-2xl p-3 sm:p-4 grid grid-cols-4 gap-2" role="tablist" aria-label="Property upload pages">
-              <button type="button" data-editor-step-tab="1" class="editor-step-tab flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 px-3 py-2.5 rounded-xl text-left text-xs font-semibold cursor-pointer min-h-[44px]">
-                <span class="tabular-nums opacity-80">01</span>
+            <!-- Classic Underline Stepper -->
+            <div id="editor-stepper" class="grid grid-cols-4 border-b border-hairline" role="tablist" aria-label="Property upload steps">
+              <button type="button" data-editor-step-tab="1" class="editor-step-tab is-active flex items-center justify-center gap-1.5 sm:gap-2 pb-3 pt-1 -mb-px text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px]">
+                <span class="editor-step-num tabular-nums">1</span>
                 <span class="truncate">Basics</span>
               </button>
-              <button type="button" data-editor-step-tab="2" class="editor-step-tab flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 px-3 py-2.5 rounded-xl text-left text-xs font-semibold cursor-pointer min-h-[44px]">
-                <span class="tabular-nums opacity-80">02</span>
-                <span class="truncate">Specs</span>
+              <button type="button" data-editor-step-tab="2" class="editor-step-tab flex items-center justify-center gap-1.5 sm:gap-2 pb-3 pt-1 -mb-px text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px]">
+                <span class="editor-step-num tabular-nums">2</span>
+                <span class="truncate">Details</span>
               </button>
-              <button type="button" data-editor-step-tab="3" class="editor-step-tab flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 px-3 py-2.5 rounded-xl text-left text-xs font-semibold cursor-pointer min-h-[44px]">
-                <span class="tabular-nums opacity-80">03</span>
+              <button type="button" data-editor-step-tab="3" class="editor-step-tab flex items-center justify-center gap-1.5 sm:gap-2 pb-3 pt-1 -mb-px text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px]">
+                <span class="editor-step-num tabular-nums">3</span>
                 <span class="truncate">Photos</span>
               </button>
-              <button type="button" data-editor-step-tab="4" class="editor-step-tab flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 px-3 py-2.5 rounded-xl text-left text-xs font-semibold cursor-pointer min-h-[44px]">
-                <span class="tabular-nums opacity-80">04</span>
+              <button type="button" data-editor-step-tab="4" class="editor-step-tab flex items-center justify-center gap-1.5 sm:gap-2 pb-3 pt-1 -mb-px text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px]">
+                <span class="editor-step-num tabular-nums">4</span>
                 <span class="truncate">Review</span>
               </button>
             </div>
 
             <!-- Page 1: Property Basics -->
-            <div data-editor-page="1" class="surface-card rounded-2xl p-4 sm:p-8 space-y-5">
-              <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
-                <div>
-                  <p class="text-xs font-semibold text-muted-theme">Page 1 of 4</p>
-                  <h3 class="font-display text-xl font-semibold text-primary-theme">Property Basics &amp; Location</h3>
-                </div>
-                <span class="text-xs font-medium text-secondary-theme">Title · Price · City</span>
+            <div data-editor-page="1" class="surface-card rounded-2xl p-5 sm:p-8 space-y-5">
+              <div class="pb-3.5 border-b border-hairline">
+                <p class="text-xs font-medium text-muted-theme">Step 1 of 4</p>
+                <h3 class="font-display text-xl sm:text-2xl font-semibold text-primary-theme mt-0.5">Basics &amp; Location</h3>
               </div>
 
               <div>
@@ -710,38 +660,35 @@
                 </div>
               </div>
 
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-hairline">
                 <div>
                   <label for="prop-city" class="block text-xs font-semibold text-secondary-theme mb-1.5">City</label>
-                  <input id="prop-city" type="text" required minlength="2" maxlength="60" placeholder="e.g., Bengaluru" class="input-field w-full rounded-xl px-4 py-2.5 text-sm" />
+                  <input id="prop-city" type="text" required minlength="2" maxlength="60" placeholder="e.g., Jaipur" class="input-field w-full rounded-xl px-4 py-2.5 text-sm" />
                 </div>
                 <div>
                   <label for="prop-locality" class="block text-xs font-semibold text-secondary-theme mb-1.5">Locality / Area</label>
-                  <input id="prop-locality" type="text" required minlength="2" maxlength="100" placeholder="e.g., 100 Feet Road, Indiranagar" class="input-field w-full rounded-xl px-4 py-2.5 text-sm" />
+                  <input id="prop-locality" type="text" required minlength="2" maxlength="100" placeholder="e.g., Vaishali Nagar" class="input-field w-full rounded-xl px-4 py-2.5 text-sm" />
                 </div>
               </div>
 
-              <div class="pt-4 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
+              <div class="pt-4 border-t border-hairline flex items-center justify-between gap-3">
                 <button type="button" id="cancel-property-form-btn" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer min-h-[44px]">
                   Cancel
                 </button>
                 <button type="button" data-editor-next="2" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
-                  Next: Specs &amp; Amenities →
+                  Next: Details →
                 </button>
               </div>
             </div>
 
-            <!-- Page 2: Specs, Description & Amenities -->
-            <div data-editor-page="2" class="hidden surface-card rounded-2xl p-4 sm:p-8 space-y-5">
-              <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
-                <div>
-                  <p class="text-xs font-semibold text-muted-theme">Page 2 of 4</p>
-                  <h3 class="font-display text-xl font-semibold text-primary-theme">Specifications &amp; Amenities</h3>
-                </div>
-                <span class="text-xs font-medium text-secondary-theme">Rooms · Area · Features</span>
+            <!-- Page 2: Details, Direct Contact & Amenities -->
+            <div data-editor-page="2" class="hidden surface-card rounded-2xl p-5 sm:p-8 space-y-6">
+              <div class="pb-3.5 border-b border-hairline">
+                <p class="text-xs font-medium text-muted-theme">Step 2 of 4</p>
+                <h3 class="font-display text-xl sm:text-2xl font-semibold text-primary-theme mt-0.5">Room Details &amp; Contact</h3>
               </div>
 
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div class="grid grid-cols-3 gap-3 sm:gap-4">
                 <div>
                   <label for="prop-beds" class="block text-xs font-semibold text-secondary-theme mb-1.5">Bedrooms</label>
                   <input id="prop-beds" type="number" required min="0" max="20" value="2" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums" />
@@ -758,84 +705,104 @@
 
               <div>
                 <label for="prop-description" class="block text-xs font-semibold text-secondary-theme mb-1.5">Description</label>
-                <textarea id="prop-description" rows="4" required minlength="10" maxlength="1500" placeholder="Describe natural light, neighborhood connectivity, furnishing, and lease terms..." class="input-field w-full rounded-xl px-4 py-2.5 text-sm"></textarea>
+                <textarea id="prop-description" rows="4" required minlength="10" maxlength="1500" placeholder="Share sunlight, nearby landmarks, furnishing, and preferred terms..." class="input-field w-full rounded-xl px-4 py-2.5 text-sm leading-relaxed"></textarea>
               </div>
 
-              <div>
-                <span class="block text-xs font-semibold text-secondary-theme mb-2">Amenities (Select up to 8)</span>
-                <div id="prop-amenities-grid" class="flex flex-wrap gap-2">
-                  <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg surface-subtle text-xs cursor-pointer"><input type="checkbox" value="Covered Parking" class="amenity-checkbox" /> Covered Parking</label>
-                  <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg surface-subtle text-xs cursor-pointer"><input type="checkbox" value="24/7 Security" class="amenity-checkbox" /> 24/7 Security</label>
-                  <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg surface-subtle text-xs cursor-pointer"><input type="checkbox" value="Power Backup" class="amenity-checkbox" /> Power Backup</label>
-                  <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg surface-subtle text-xs cursor-pointer"><input type="checkbox" value="Modular Kitchen" class="amenity-checkbox" /> Modular Kitchen</label>
-                  <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg surface-subtle text-xs cursor-pointer"><input type="checkbox" value="Balcony" class="amenity-checkbox" /> Balcony</label>
-                  <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg surface-subtle text-xs cursor-pointer"><input type="checkbox" value="Elevator" class="amenity-checkbox" /> Elevator</label>
-                  <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg surface-subtle text-xs cursor-pointer"><input type="checkbox" value="Pet Friendly" class="amenity-checkbox" /> Pet Friendly</label>
-                  <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg surface-subtle text-xs cursor-pointer"><input type="checkbox" value="Furnished" class="amenity-checkbox" /> Furnished</label>
+              <div class="pt-5 border-t border-hairline space-y-3.5">
+                <div>
+                  <h4 class="font-display text-lg font-semibold text-primary-theme">Direct Contact Details</h4>
+                  <p class="text-xs text-muted-theme mt-0.5">Shown on your listing so visitors can Call, WhatsApp, or Email you directly. Add at least one.</p>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                  <div>
+                    <label for="prop-contact-phone" class="block text-xs font-semibold text-secondary-theme mb-1.5">Phone (Call)</label>
+                    <input id="prop-contact-phone" type="tel" maxlength="24" inputmode="tel" placeholder="+91 98765 43210" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums" />
+                  </div>
+                  <div>
+                    <label for="prop-contact-whatsapp" class="block text-xs font-semibold text-secondary-theme mb-1.5">WhatsApp</label>
+                    <input id="prop-contact-whatsapp" type="tel" maxlength="24" inputmode="tel" placeholder="Same as phone if blank" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums" />
+                  </div>
+                  <div>
+                    <label for="prop-contact-email" class="block text-xs font-semibold text-secondary-theme mb-1.5">Email</label>
+                    <input id="prop-contact-email" type="email" maxlength="160" inputmode="email" placeholder="owner@example.com" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm" />
+                  </div>
                 </div>
               </div>
 
-              <div class="pt-4 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
+              <div class="pt-5 border-t border-hairline space-y-3">
+                <span class="block text-xs font-semibold text-secondary-theme">Amenities (select up to 8)</span>
+                <div id="prop-amenities-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <label class="amenity-option inline-flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs cursor-pointer min-h-[42px]"><input type="checkbox" value="Covered Parking" class="amenity-checkbox accent-[var(--accent-primary)]" /> <span class="truncate">Covered Parking</span></label>
+                  <label class="amenity-option inline-flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs cursor-pointer min-h-[42px]"><input type="checkbox" value="24/7 Security" class="amenity-checkbox accent-[var(--accent-primary)]" /> <span class="truncate">24/7 Security</span></label>
+                  <label class="amenity-option inline-flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs cursor-pointer min-h-[42px]"><input type="checkbox" value="Power Backup" class="amenity-checkbox accent-[var(--accent-primary)]" /> <span class="truncate">Power Backup</span></label>
+                  <label class="amenity-option inline-flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs cursor-pointer min-h-[42px]"><input type="checkbox" value="Modular Kitchen" class="amenity-checkbox accent-[var(--accent-primary)]" /> <span class="truncate">Modular Kitchen</span></label>
+                  <label class="amenity-option inline-flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs cursor-pointer min-h-[42px]"><input type="checkbox" value="Balcony" class="amenity-checkbox accent-[var(--accent-primary)]" /> <span class="truncate">Balcony</span></label>
+                  <label class="amenity-option inline-flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs cursor-pointer min-h-[42px]"><input type="checkbox" value="Elevator" class="amenity-checkbox accent-[var(--accent-primary)]" /> <span class="truncate">Elevator</span></label>
+                  <label class="amenity-option inline-flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs cursor-pointer min-h-[42px]"><input type="checkbox" value="Pet Friendly" class="amenity-checkbox accent-[var(--accent-primary)]" /> <span class="truncate">Pet Friendly</span></label>
+                  <label class="amenity-option inline-flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs cursor-pointer min-h-[42px]"><input type="checkbox" value="Furnished" class="amenity-checkbox accent-[var(--accent-primary)]" /> <span class="truncate">Furnished</span></label>
+                </div>
+              </div>
+
+              <div class="pt-4 border-t border-hairline flex items-center justify-between gap-3">
                 <button type="button" data-editor-prev="1" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer min-h-[44px]">
                   ← Previous
                 </button>
                 <button type="button" data-editor-next="3" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
-                  Next: Property Photos →
+                  Next: Photos →
                 </button>
               </div>
             </div>
 
             <!-- Page 3: Property Photos (Max 5) -->
-            <div data-editor-page="3" class="hidden surface-card rounded-2xl p-4 sm:p-8 space-y-5">
-              <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
+            <div data-editor-page="3" class="hidden surface-card rounded-2xl p-5 sm:p-8 space-y-5">
+              <div class="pb-3.5 border-b border-hairline flex items-end justify-between gap-3">
                 <div>
-                  <p class="text-xs font-semibold text-muted-theme">Page 3 of 4</p>
-                  <h3 class="font-display text-xl font-semibold text-primary-theme">Property Photos</h3>
-                  <p class="text-xs text-muted-theme mt-0.5">Upload 1 to 5 photos · Auto-compressed Base64 JPEG</p>
+                  <p class="text-xs font-medium text-muted-theme">Step 3 of 4</p>
+                  <h3 class="font-display text-xl sm:text-2xl font-semibold text-primary-theme mt-0.5">Property Photos</h3>
+                  <p class="text-xs text-muted-theme mt-0.5">Upload 1 to 5 photos · Auto-compressed for fast loading</p>
                 </div>
                 <span id="prop-photo-counter" class="text-xs font-semibold accent-text tabular-nums shrink-0">0 / 5 photos</span>
               </div>
 
-              <div id="prop-photo-dropzone" class="border border-dashed border-[var(--border-strong)] rounded-2xl p-8 text-center surface-subtle cursor-pointer">
+              <div id="prop-photo-dropzone" class="border border-dashed border-[var(--border-strong)] hover:border-[var(--accent-primary)] rounded-2xl px-6 py-10 text-center surface-subtle transition-colors cursor-pointer">
                 <input id="prop-photos-input" type="file" accept="image/*" multiple class="hidden" />
-                <p class="text-sm font-medium text-primary-theme">Click or drag photos here</p>
-                <p class="text-xs text-muted-theme mt-1">Select up to 5 images · First photo becomes the listing cover</p>
+                <div class="w-11 h-11 rounded-xl bg-[var(--bg-surface)] border border-hairline mx-auto mb-3 flex items-center justify-center accent-text">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                    <circle cx="12" cy="13" r="4" />
+                  </svg>
+                </div>
+                <p class="text-sm font-semibold text-primary-theme">Tap or drop photos here</p>
+                <p class="text-xs text-muted-theme mt-1">First photo becomes the cover shown in Explore</p>
               </div>
 
               <div id="prop-photo-previews" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3"></div>
 
-              <div class="pt-4 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
+              <div class="pt-4 border-t border-hairline flex items-center justify-between gap-3">
                 <button type="button" data-editor-prev="2" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer min-h-[44px]">
                   ← Previous
                 </button>
                 <button type="button" data-editor-next="4" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
-                  Next: Review &amp; Publish →
+                  Next: Review →
                 </button>
               </div>
             </div>
 
             <!-- Page 4: Review & Publish -->
-            <div data-editor-page="4" class="hidden surface-card rounded-2xl p-4 sm:p-8 space-y-6">
-              <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
+            <div data-editor-page="4" class="hidden surface-card rounded-2xl p-5 sm:p-8 space-y-6">
+              <div class="pb-3.5 border-b border-hairline flex items-end justify-between gap-3">
                 <div>
-                  <p class="text-xs font-semibold text-muted-theme">Page 4 of 4</p>
-                  <h3 class="font-display text-xl font-semibold text-primary-theme">Review &amp; Confirm Listing</h3>
+                  <p class="text-xs font-medium text-muted-theme">Step 4 of 4</p>
+                  <h3 class="font-display text-xl sm:text-2xl font-semibold text-primary-theme mt-0.5">Preview &amp; Publish</h3>
                 </div>
-                <span id="editor-auto-status-tag" class="text-xs font-semibold" style="color: var(--status-verified);">Auto Status: Available</span>
+                <span id="editor-auto-status-tag" class="text-xs font-semibold shrink-0" style="color: var(--status-verified);">Listing: Active</span>
               </div>
 
               <div id="editor-review-summary" class="space-y-4">
                 <!-- Populated dynamically before displaying page 4 -->
               </div>
 
-              <div class="surface-subtle rounded-xl p-4 text-xs text-secondary-theme space-y-1">
-                <p class="font-semibold text-primary-theme">Automatic Document-Driven Availability</p>
-                <p>
-                  Property status cannot be changed manually. New listings launch as <strong>Available</strong>, move automatically to <strong>Booked</strong> when the seller or buyer uploads their closing document &amp; payment proof, and become <strong>Sold</strong> once both parties upload their documents.
-                </p>
-              </div>
-
-              <div class="pt-4 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
+              <div class="pt-4 border-t border-hairline flex items-center justify-between gap-3">
                 <button type="button" data-editor-prev="3" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer min-h-[44px]">
                   ← Previous
                 </button>
@@ -848,287 +815,24 @@
         </div>
       </section>
 
-      <!-- VIEW 4A: MULTI-PAGE PROPERTY CONFIRM, BOOK & SOLD CLOSING WORKFLOW -->
-      <section id="view-property-closing" class="view-section hidden">
-        <div class="max-w-5xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
-          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-5 sm:pb-6 border-b border-hairline">
-            <div class="min-w-0">
-              <p class="text-xs font-semibold text-muted-theme mb-1">Two-Party Booking &amp; Sale Closure</p>
-              <h2 id="sold-docs-title" class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Confirm Property Booking / Sale</h2>
-              <p id="sold-docs-property-subtitle" class="text-xs text-secondary-theme mt-1 truncate">Status updates automatically from uploaded buyer &amp; seller documents.</p>
-            </div>
-            <button type="button" id="closing-back-btn" class="btn-outline px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[40px] self-start sm:self-auto">
-              ← Back
-            </button>
-          </div>
-
-          <!-- Progress & Auto-Status Strip -->
-          <div class="mt-6 surface-subtle rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div class="flex flex-wrap items-center gap-3">
-              <span id="sold-seller-step-badge" class="font-semibold">1. Seller Docs: Pending</span>
-              <span aria-hidden="true" class="text-muted-theme">·</span>
-              <span id="sold-buyer-step-badge" class="font-semibold">2. Buyer Docs: Pending</span>
-            </div>
-            <span id="sold-overall-badge" class="font-semibold accent-text">Auto Status: Available</span>
-          </div>
-
-          <!-- 3-Page Closing Stepper -->
-          <div id="closing-stepper" class="mt-4 surface-card rounded-2xl p-3 sm:p-4 grid grid-cols-3 gap-2" role="tablist" aria-label="Property booking and sale pages">
-            <button type="button" data-closing-step-tab="1" class="closing-step-tab flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 px-3 py-2.5 rounded-xl text-left text-xs font-semibold cursor-pointer min-h-[44px]">
-              <span class="tabular-nums opacity-80">01</span>
-              <span class="truncate">Confirm Deal</span>
-            </button>
-            <button type="button" data-closing-step-tab="2" class="closing-step-tab flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 px-3 py-2.5 rounded-xl text-left text-xs font-semibold cursor-pointer min-h-[44px]">
-              <span class="tabular-nums opacity-80">02</span>
-              <span class="truncate">Upload Docs</span>
-            </button>
-            <button type="button" data-closing-step-tab="3" class="closing-step-tab flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 px-3 py-2.5 rounded-xl text-left text-xs font-semibold cursor-pointer min-h-[44px]">
-              <span class="tabular-nums opacity-80">03</span>
-              <span class="truncate">Confirm Book / Sold</span>
-            </button>
-          </div>
-
-          <form id="sold-docs-form" class="mt-6 space-y-6">
-            <input type="hidden" id="sold-property-id" value="" />
-
-            <!-- Closing Page 1: Deal & Buyer Confirmation -->
-            <div data-closing-page="1" class="surface-card rounded-2xl p-4 sm:p-8 space-y-5">
-              <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
-                <div>
-                  <p class="text-xs font-semibold text-muted-theme">Page 1 of 3</p>
-                  <h3 class="font-display text-xl font-semibold text-primary-theme">Confirm Deal Details &amp; Buyer</h3>
-                </div>
-                <span id="closing-role-indicator" class="text-xs font-semibold accent-text">Seller</span>
-              </div>
-
-              <div class="surface-subtle rounded-xl p-4 text-xs text-secondary-theme space-y-1">
-                <p class="font-semibold text-primary-theme">How Status Updates Automatically</p>
-                <p id="closing-status-rule-note">No closing documents = <strong>Available</strong> · Seller OR Buyer uploads documents &amp; payment proof = <strong>Booked</strong> · Both Seller &amp; Buyer upload documents &amp; payment proofs = <strong>Sold</strong>.</p>
-              </div>
-
-              <div id="sold-buyer-select-wrap" class="hidden surface-subtle rounded-xl p-4 space-y-2">
-                <label id="sold-buyer-select-label" for="sold-buyer-select" class="block text-xs font-semibold text-primary-theme">Select Buyer from Property Requests</label>
-                <select id="sold-buyer-select" class="input-field w-full rounded-xl px-3.5 py-2.5 text-xs">
-                  <option value="">-- Choose buyer request --</option>
-                </select>
-                <p id="sold-buyer-select-hint" class="text-[11px] text-muted-theme">
-                  Selecting a buyer links them to this closing so they can upload their buyer document &amp; payment proof.
-                </p>
-              </div>
-
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label id="sold-buyer-name-label" for="sold-buyer-name" class="block text-xs font-semibold text-secondary-theme mb-1.5">Buyer Name</label>
-                  <input id="sold-buyer-name" type="text" maxlength="80" placeholder="Buyer full name" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm" />
-                </div>
-                <div>
-                  <label id="sold-amount-label" for="sold-amount-input" class="block text-xs font-semibold text-secondary-theme mb-1.5">Final Amount (₹)</label>
-                  <input id="sold-amount-input" type="number" required min="1" max="1000000000" placeholder="8500000" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums" />
-                </div>
-                <div>
-                  <label id="sold-date-label" for="sold-date-input" class="block text-xs font-semibold text-secondary-theme mb-1.5">Booking / Closing Date</label>
-                  <input id="sold-date-input" type="date" required class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm" />
-                </div>
-              </div>
-
-              <!-- Rental Agreement Time & Deposit Block (Visible for Rent / PG) -->
-              <div id="closing-rental-fields" class="hidden surface-subtle rounded-2xl p-4 sm:p-5 border border-hairline space-y-4">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p class="text-xs font-semibold text-primary-theme">Rental Agreement Period &amp; Timer</p>
-                    <p class="text-[11px] text-muted-theme">Tracks agreement duration and shows automatic warnings before completion.</p>
-                  </div>
-                  <span id="closing-agreement-duration-preview" class="text-xs font-semibold accent-text tabular-nums">11 Months</span>
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div>
-                    <label for="closing-agreement-months" class="block text-xs font-semibold text-secondary-theme mb-1.5">Agreement Duration</label>
-                    <select id="closing-agreement-months" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm">
-                      <option value="1">1 Month</option>
-                      <option value="3">3 Months</option>
-                      <option value="6">6 Months</option>
-                      <option value="11" selected>11 Months (Standard)</option>
-                      <option value="12">12 Months (1 Year)</option>
-                      <option value="24">24 Months (2 Years)</option>
-                      <option value="0">Custom End Date</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label for="closing-agreement-end-date" class="block text-xs font-semibold text-secondary-theme mb-1.5">Agreement End Date</label>
-                    <input id="closing-agreement-end-date" type="date" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm" />
-                  </div>
-                  <div>
-                    <label for="closing-security-deposit" class="block text-xs font-semibold text-secondary-theme mb-1.5">Security Deposit (₹, Optional)</label>
-                    <input id="closing-security-deposit" type="number" min="0" max="100000000" placeholder="50000" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums" />
-                  </div>
-                </div>
-              </div>
-
-              <div class="pt-4 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
-                <button type="button" id="sold-docs-cancel-btn" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer min-h-[44px]">
-                  Cancel
-                </button>
-                <button type="button" data-closing-next="2" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
-                  Next: Upload Documents →
-                </button>
-              </div>
-            </div>
-
-            <!-- Closing Page 2: Document & Payment Proof Upload -->
-            <div data-closing-page="2" class="hidden surface-card rounded-2xl p-4 sm:p-8 space-y-5">
-              <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
-                <div>
-                  <p class="text-xs font-semibold text-muted-theme">Page 2 of 3</p>
-                  <h3 class="font-display text-xl font-semibold text-primary-theme">Upload Closing Documents &amp; Payment Proof</h3>
-                </div>
-                <span class="text-xs text-muted-theme">Compressed Base64 JPEG</span>
-              </div>
-
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
-                <!-- Seller Upload Panel -->
-                <div id="sold-seller-section" class="surface-subtle rounded-2xl p-5 space-y-3.5 border border-hairline">
-                  <div class="flex items-center justify-between gap-2">
-                    <h4 class="font-display text-base font-semibold text-primary-theme">Seller Documents</h4>
-                    <span id="sold-seller-role-tag" class="text-[11px] font-semibold accent-text">Owner</span>
-                  </div>
-
-                  <div class="space-y-1.5">
-                    <label for="sold-property-doc-input" class="block text-xs font-semibold text-primary-theme">1. Property / Sale Deed Document</label>
-                    <input id="sold-property-doc-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-2 text-xs" />
-                    <div id="sold-property-doc-preview" class="text-[11px] text-muted-theme">Upload registry, sale deed, or allotment copy</div>
-                  </div>
-
-                  <div class="space-y-1.5">
-                    <label for="sold-payment-doc-input" class="block text-xs font-semibold text-primary-theme">2. Seller Payment Receipt</label>
-                    <input id="sold-payment-doc-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-2 text-xs" />
-                    <div id="sold-payment-doc-preview" class="text-[11px] text-muted-theme">Upload payment acknowledgment or bank credit proof</div>
-                  </div>
-
-                  <div>
-                    <label for="sold-notes-input" class="block text-xs font-semibold text-secondary-theme mb-1">Seller Notes (Optional)</label>
-                    <textarea id="sold-notes-input" rows="2" maxlength="300" placeholder="e.g., Booking advance / registry signed, payment received." class="input-field w-full rounded-xl px-3 py-2 text-xs"></textarea>
-                  </div>
-                </div>
-
-                <!-- Buyer Upload Panel -->
-                <div id="sold-buyer-section" class="surface-subtle rounded-2xl p-5 space-y-3.5 border border-hairline">
-                  <div class="flex items-center justify-between gap-2">
-                    <h4 class="font-display text-base font-semibold text-primary-theme">Buyer Documents</h4>
-                    <span id="sold-buyer-role-tag" class="text-[11px] font-semibold accent-text">Buyer</span>
-                  </div>
-
-                  <div class="space-y-1.5">
-                    <label for="sold-buyer-doc-input" class="block text-xs font-semibold text-primary-theme">1. Buyer Document (ID / Signed Agreement)</label>
-                    <input id="sold-buyer-doc-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-2 text-xs" />
-                    <div id="sold-buyer-doc-preview" class="text-[11px] text-muted-theme">Upload buyer Aadhaar/PAN or signed sale agreement</div>
-                  </div>
-
-                  <div class="space-y-1.5">
-                    <label for="sold-buyer-payment-input" class="block text-xs font-semibold text-primary-theme">2. Buyer Payment Proof (UTR / Receipt)</label>
-                    <input id="sold-buyer-payment-input" type="file" accept="image/*" class="input-field w-full rounded-lg px-2.5 py-2 text-xs" />
-                    <div id="sold-buyer-payment-preview" class="text-[11px] text-muted-theme">Upload RTGS/NEFT/UPI/cheque payment proof</div>
-                  </div>
-
-                  <div>
-                    <label for="sold-buyer-notes-input" class="block text-xs font-semibold text-secondary-theme mb-1">Buyer Notes (Optional)</label>
-                    <textarea id="sold-buyer-notes-input" rows="2" maxlength="300" placeholder="e.g., UTR ref verified, agreement signed." class="input-field w-full rounded-xl px-3 py-2 text-xs"></textarea>
-                  </div>
-                </div>
-              </div>
-
-              <div class="pt-4 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
-                <button type="button" data-closing-prev="1" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer min-h-[44px]">
-                  ← Previous
-                </button>
-                <button type="button" data-closing-next="3" class="btn-accent px-6 py-2.5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
-                  Next: Review &amp; Confirm →
-                </button>
-              </div>
-            </div>
-
-            <!-- Closing Page 3: Review & Confirm Book / Sold -->
-            <div data-closing-page="3" class="hidden surface-card rounded-2xl p-4 sm:p-8 space-y-5">
-              <div class="pb-3 border-b border-hairline flex items-center justify-between gap-2">
-                <div>
-                  <p class="text-xs font-semibold text-muted-theme">Page 3 of 3</p>
-                  <h3 class="font-display text-xl font-semibold text-primary-theme">Review &amp; Confirm Booking / Sale</h3>
-                </div>
-                <span id="closing-resulting-status-tag" class="text-xs font-semibold accent-text">Auto Status: Booked</span>
-              </div>
-
-              <div id="closing-review-summary" class="space-y-4">
-                <!-- Populated dynamically with deal info, 4 document statuses & resulting property status -->
-              </div>
-
-              <p id="sold-docs-info-note" class="text-xs text-muted-theme">
-                Both buyer and seller documents &amp; payment proofs are stored privately and shared only between the buyer, seller, and trust admin.
-              </p>
-
-              <div class="pt-4 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
-                <button type="button" data-closing-prev="2" class="btn-outline px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer min-h-[44px]">
-                  ← Previous
-                </button>
-                <button type="submit" id="sold-docs-submit-btn" class="btn-accent px-7 py-3 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]">
-                  Confirm &amp; Submit
-                </button>
-              </div>
-            </div>
-          </form>
-        </div>
-      </section>
-
-      <!-- VIEW 4B: CLEAN INCOMING & OUTGOING REQUESTS PAGE -->
-      <section id="view-requests" class="view-section hidden">
-        <div class="max-w-5xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
-          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-5 sm:pb-6 border-b border-hairline">
-            <div>
-              <p class="text-xs font-semibold text-muted-theme mb-1">Visit Activity</p>
-              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Requests</h2>
-              <p class="text-xs text-secondary-theme mt-1">Manage incoming inquiries and track your outgoing property visits.</p>
-            </div>
-            <div class="grid grid-cols-2 sm:inline-flex items-center p-1 rounded-xl surface-subtle w-full sm:w-auto shrink-0" role="group" aria-label="Request direction">
-              <button type="button" data-request-tab="incoming" class="request-tab-btn px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[40px] btn-accent">
-                Incoming (<span id="incoming-count-badge" class="tabular-nums">0</span>)
-              </button>
-              <button type="button" data-request-tab="outgoing" class="request-tab-btn px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[40px] text-secondary-theme">
-                Outgoing (<span id="outgoing-count-badge" class="tabular-nums">0</span>)
-              </button>
-            </div>
-          </div>
-
-          <div id="requests-content" class="mt-6 sm:mt-7">
-            <!-- Populated dynamically -->
-          </div>
-        </div>
-      </section>
-
-      <!-- VIEW 5: DEDICATED DOCUMENT VERIFICATION PAGE (Opened from Settings) -->
-      <section id="view-verify" class="view-section hidden">
-        <div class="max-w-5xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
-          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-5 sm:pb-6 border-b border-hairline">
-            <div>
-              <p class="text-xs font-semibold text-muted-theme mb-1">Trust & Safety</p>
-              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Document Verification</h2>
-            </div>
-            <button type="button" data-nav="settings" class="btn-outline px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px] self-start sm:self-auto">
-              ← Back to Settings
-            </button>
-          </div>
-          <div id="verify-content" class="mt-6 sm:mt-8">
-            <!-- Populated dynamically -->
-          </div>
-        </div>
-      </section>
-
-      <!-- VIEW 6: INSTAGRAM-STYLE PROFILE PAGE -->
+      <!-- VIEW 6: CLASSIC EDITORIAL PROFILE PAGE -->
       <section id="view-profile" class="view-section hidden">
-        <div class="max-w-4xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
-          <div class="pb-5 sm:pb-6 border-b border-hairline">
-            <p class="text-xs font-semibold text-muted-theme mb-1">Account &amp; Preferences</p>
-            <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">My Profile</h2>
+        <div class="max-w-5xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
+          <div class="flex items-center justify-between gap-3 pb-4 sm:pb-5 border-b border-hairline">
+            <div>
+              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">My Profile</h2>
+              <p class="text-xs sm:text-sm text-muted-theme mt-0.5">Your account, listings, and saved homes</p>
+            </div>
+            <button type="button" data-nav="settings" class="btn-outline px-3.5 sm:px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer min-h-[42px] sm:min-h-[38px]">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+              </svg>
+              <span>Settings</span>
+            </button>
           </div>
 
-          <div id="profile-content" class="mt-6 sm:mt-8">
+          <div id="profile-content" class="mt-5 sm:mt-7">
             <!-- Populated dynamically based on auth state -->
           </div>
         </div>
@@ -1154,13 +858,13 @@
         </div>
       </section>
 
-      <!-- VIEW 7: CLEAN GROUPED SETTINGS PAGE (Includes Trust Document Verification Entry) -->
+      <!-- VIEW 7: CLEAN GROUPED SETTINGS PAGE -->
       <section id="view-settings" class="view-section hidden">
         <div class="max-w-2xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
           <div class="flex items-center justify-between gap-3 sm:gap-4 pb-5 border-b border-hairline">
             <div>
               <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Settings</h2>
-              <p class="text-xs text-secondary-theme mt-1">Theme, trust verification, and account preferences</p>
+              <p class="text-xs text-secondary-theme mt-1">Theme, account preferences, and legal notices</p>
             </div>
             <button id="settings-back-btn" type="button" class="btn-outline px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px]">
               ← Back
@@ -1168,10 +872,10 @@
           </div>
 
           <div class="mt-6 space-y-6">
-            <!-- Group 1: Account & Verification -->
+            <!-- Group 1: Account -->
             <div>
-              <p class="text-[11px] font-semibold uppercase tracking-wider text-muted-theme px-1 mb-2">Account &amp; Trust</p>
-              <div class="surface-card rounded-3xl overflow-hidden divide-y divide-[var(--border-hairline)]">
+              <p class="text-xs font-semibold text-muted-theme px-1 mb-2">Account</p>
+              <div class="surface-card rounded-2xl overflow-hidden divide-y divide-[var(--border-hairline)]">
                 <!-- Account Row -->
                 <div id="settings-account-row" class="p-4 sm:px-5 flex items-center justify-between gap-3">
                   <!-- Populated dynamically by renderSettingsView() -->
@@ -1196,8 +900,8 @@
                   </svg>
                 </button>
 
-                <!-- Document Verification Row -->
-                <button type="button" data-nav="verify" class="w-full p-4 sm:px-5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer">
+                <!-- Listings-Only & RERA Disclaimer Row -->
+                <button type="button" data-nav="terms" class="w-full p-4 sm:px-5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer">
                   <div class="flex items-center gap-3.5 min-w-0">
                     <span class="w-9 h-9 rounded-xl accent-soft-bg flex items-center justify-center shrink-0">
                       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
@@ -1206,9 +910,9 @@
                       </svg>
                     </span>
                     <div class="min-w-0">
-                      <span class="block text-sm font-semibold text-primary-theme">Document Verification</span>
+                      <span class="block text-sm font-semibold text-primary-theme">Listings-Only &amp; RERA Disclaimer</span>
                       <span id="settings-verify-status-text" class="block text-xs text-muted-theme truncate">
-                        Verify ID or property deed for trust badge
+                        Property listings only · No brokerage or transaction handling
                       </span>
                     </div>
                   </div>
@@ -1221,23 +925,23 @@
 
             <!-- Group 2: Appearance -->
             <div>
-              <p class="text-[11px] font-semibold uppercase tracking-wider text-muted-theme px-1 mb-2">Appearance</p>
+              <p class="text-xs font-semibold text-muted-theme px-1 mb-2">Appearance</p>
               <div class="surface-card rounded-2xl overflow-hidden divide-y divide-[var(--border-hairline)]">
                 <!-- Display Mode -->
                 <div class="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <span class="block text-sm font-semibold text-primary-theme">Display Mode</span>
-                    <span class="block text-xs text-muted-theme">Switch between light and dark canvas</span>
+                    <span class="block text-xs text-muted-theme">Switch between light paper and dark mode</span>
                   </div>
                   <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl surface-subtle shrink-0" role="group" aria-label="Display mode">
-                    <button type="button" data-theme-mode="light" class="theme-mode-btn px-3.5 py-2 rounded-lg border border-transparent text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer">
+                    <button type="button" data-theme-mode="light" class="theme-mode-btn px-3.5 py-2 rounded-lg border border-transparent text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer min-h-[40px] sm:min-h-0">
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                         <circle cx="12" cy="12" r="4" />
                         <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
                       </svg>
                       Light
                     </button>
-                    <button type="button" data-theme-mode="dark" class="theme-mode-btn px-3.5 py-2 rounded-lg border border-transparent text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer">
+                    <button type="button" data-theme-mode="dark" class="theme-mode-btn px-3.5 py-2 rounded-lg border border-transparent text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer min-h-[40px] sm:min-h-0">
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                         <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
                       </svg>
@@ -1250,26 +954,26 @@
                 <div class="p-4 sm:px-5 space-y-3">
                   <div class="flex items-center justify-between gap-2">
                     <div>
-                      <span class="block text-sm font-semibold text-primary-theme">Color Theme</span>
-                      <span class="block text-xs text-muted-theme">Accent color for buttons and highlights</span>
+                      <span class="block text-sm font-semibold text-primary-theme">Classic Color</span>
+                      <span class="block text-xs text-muted-theme">Accent color for buttons and active links</span>
                     </div>
                   </div>
                   <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    <button type="button" data-theme-accent="sage" class="theme-accent-btn px-3 py-2.5 rounded-xl border border-hairline flex items-center gap-2.5 cursor-pointer">
-                      <span class="w-4 h-4 rounded-full bg-[#0f766e] shrink-0"></span>
-                      <span class="text-xs font-semibold text-primary-theme truncate">Teal</span>
+                    <button type="button" data-theme-accent="sage" class="theme-accent-btn px-3 py-2.5 rounded-xl border border-hairline flex items-center gap-2.5 cursor-pointer min-h-[44px]">
+                      <span class="w-4 h-4 rounded-full bg-[#1f513f] shrink-0"></span>
+                      <span class="text-xs font-semibold text-primary-theme truncate">Forest</span>
                     </button>
-                    <button type="button" data-theme-accent="ocean" class="theme-accent-btn px-3 py-2.5 rounded-xl border border-hairline flex items-center gap-2.5 cursor-pointer">
-                      <span class="w-4 h-4 rounded-full bg-[#1d4ed8] shrink-0"></span>
-                      <span class="text-xs font-semibold text-primary-theme truncate">Cobalt</span>
+                    <button type="button" data-theme-accent="ocean" class="theme-accent-btn px-3 py-2.5 rounded-xl border border-hairline flex items-center gap-2.5 cursor-pointer min-h-[44px]">
+                      <span class="w-4 h-4 rounded-full bg-[#1e3a5f] shrink-0"></span>
+                      <span class="text-xs font-semibold text-primary-theme truncate">Navy</span>
                     </button>
-                    <button type="button" data-theme-accent="amber" class="theme-accent-btn px-3 py-2.5 rounded-xl border border-hairline flex items-center gap-2.5 cursor-pointer">
-                      <span class="w-4 h-4 rounded-full bg-[#b45309] shrink-0"></span>
-                      <span class="text-xs font-semibold text-primary-theme truncate">Amber</span>
+                    <button type="button" data-theme-accent="amber" class="theme-accent-btn px-3 py-2.5 rounded-xl border border-hairline flex items-center gap-2.5 cursor-pointer min-h-[44px]">
+                      <span class="w-4 h-4 rounded-full bg-[#854d0e] shrink-0"></span>
+                      <span class="text-xs font-semibold text-primary-theme truncate">Bronze</span>
                     </button>
-                    <button type="button" data-theme-accent="plum" class="theme-accent-btn px-3 py-2.5 rounded-xl border border-hairline flex items-center gap-2.5 cursor-pointer">
-                      <span class="w-4 h-4 rounded-full bg-[#831843] shrink-0"></span>
-                      <span class="text-xs font-semibold text-primary-theme truncate">Berry</span>
+                    <button type="button" data-theme-accent="plum" class="theme-accent-btn px-3 py-2.5 rounded-xl border border-hairline flex items-center gap-2.5 cursor-pointer min-h-[44px]">
+                      <span class="w-4 h-4 rounded-full bg-[#6d213c] shrink-0"></span>
+                      <span class="text-xs font-semibold text-primary-theme truncate">Burgundy</span>
                     </button>
                   </div>
                 </div>
@@ -1281,10 +985,10 @@
                     <span class="block text-xs text-muted-theme">Adjust readability across all pages</span>
                   </div>
                   <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl surface-subtle shrink-0" role="group" aria-label="Text size">
-                    <button type="button" data-font-scale="standard" class="font-scale-btn px-3.5 py-2 rounded-lg border border-transparent text-xs font-semibold cursor-pointer">
+                    <button type="button" data-font-scale="standard" class="font-scale-btn px-3.5 py-2 rounded-lg border border-transparent text-xs font-semibold cursor-pointer min-h-[40px] sm:min-h-0">
                       Standard
                     </button>
-                    <button type="button" data-font-scale="large" class="font-scale-btn px-3.5 py-2 rounded-lg border border-transparent text-xs font-semibold cursor-pointer">
+                    <button type="button" data-font-scale="large" class="font-scale-btn px-3.5 py-2 rounded-lg border border-transparent text-xs font-semibold cursor-pointer min-h-[40px] sm:min-h-0">
                       Large
                     </button>
                   </div>
@@ -1292,26 +996,35 @@
               </div>
             </div>
 
+            <!-- Group 2B: Data & Speed (Low-Data Mode) -->
+            <div>
+              <p class="text-xs font-semibold text-muted-theme px-1 mb-2">Data &amp; Speed</p>
+              <div class="surface-card rounded-2xl overflow-hidden">
+                <div class="p-4 sm:px-5 flex items-center justify-between gap-4">
+                  <div class="min-w-0">
+                    <span class="block text-sm font-semibold text-primary-theme">Data Saver Mode</span>
+                    <span id="settings-data-saver-desc" class="block text-xs text-muted-theme mt-0.5">
+                      Loads smaller batches, compresses uploads tighter, and reduces animations for slow or limited mobile data
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    id="settings-data-saver-toggle"
+                    role="switch"
+                    aria-checked="false"
+                    aria-label="Toggle Data Saver mode"
+                    class="toggle-switch"
+                  >
+                    <span class="toggle-switch-thumb"></span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <!-- Group 3: Activity & Feed -->
             <div>
-              <p class="text-[11px] font-semibold uppercase tracking-wider text-muted-theme px-1 mb-2">Activity &amp; Feed</p>
+              <p class="text-xs font-semibold text-muted-theme px-1 mb-2">Activity &amp; Feed</p>
               <div class="surface-card rounded-2xl overflow-hidden divide-y divide-[var(--border-hairline)]">
-                <button type="button" data-nav="requests" class="w-full p-4 sm:px-5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer">
-                  <div class="flex items-center gap-3.5 min-w-0">
-                    <span class="w-9 h-9 rounded-xl surface-subtle flex items-center justify-center shrink-0 text-secondary-theme">
-                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
-                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                      </svg>
-                    </span>
-                    <div class="min-w-0">
-                      <span class="block text-sm font-semibold text-primary-theme">Visit Requests</span>
-                      <span id="settings-requests-summary" class="block text-xs text-muted-theme truncate">Incoming &amp; outgoing property visits</span>
-                    </div>
-                  </div>
-                  <svg class="w-4 h-4 text-muted-theme shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                    <path d="m9 18 6-6-6-6" />
-                  </svg>
-                </button>
 
                 <button type="button" data-nav="my-listings" class="w-full p-4 sm:px-5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer">
                   <div class="flex items-center gap-3.5 min-w-0">
@@ -1369,7 +1082,7 @@
 
             <!-- Group 4: Legal & Policies -->
             <div>
-              <p class="text-[11px] font-semibold uppercase tracking-wider text-muted-theme px-1 mb-2">Legal &amp; Policies</p>
+              <p class="text-xs font-semibold text-muted-theme px-1 mb-2">Legal &amp; Policies</p>
               <div class="surface-card rounded-2xl overflow-hidden divide-y divide-[var(--border-hairline)]">
                 <button type="button" data-nav="privacy-policy" class="w-full p-4 sm:px-5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer">
                   <div class="flex items-center gap-3.5 min-w-0">
@@ -1381,7 +1094,7 @@
                     </span>
                     <div class="min-w-0">
                       <span class="block text-sm font-semibold text-primary-theme">Privacy Policy</span>
-                      <span class="block text-xs text-muted-theme truncate">How your profile, ID documents, and data are protected</span>
+                      <span class="block text-xs text-muted-theme truncate">How your profile, contact info, and listing data are handled</span>
                     </div>
                   </div>
                   <svg class="w-4 h-4 text-muted-theme shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -1399,19 +1112,26 @@
                     </span>
                     <div class="min-w-0">
                       <span class="block text-sm font-semibold text-primary-theme">Terms &amp; Conditions</span>
-                      <span class="block text-xs text-muted-theme truncate">Listing guidelines, trust verification, and visit rules</span>
+                      <span class="block text-xs text-muted-theme truncate">Listing guidelines, direct contact, and RERA notice</span>
                     </div>
                   </div>
                   <svg class="w-4 h-4 text-muted-theme shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                     <path d="m9 18 6-6-6-6" />
                   </svg>
                 </button>
+
+                <div class="p-4 sm:px-5 surface-subtle text-[11px] leading-relaxed text-secondary-theme space-y-1">
+                  <p class="font-semibold text-primary-theme">Disclaimer</p>
+                  <p>
+                    Gharana is strictly an online property listings directory only — not a real estate agent, broker, or promoter under the RERA Act, 2016. We do not handle brokerage, bookings, payments, or agreements, and we do not verify property titles or RERA registration. Users must verify all details directly with owners and state RERA portals.
+                  </p>
+                </div>
               </div>
             </div>
 
             <!-- Group 5: App Installation (Android & Mobile Home Screen) -->
             <div id="settings-app-install-group">
-              <p class="text-[11px] font-semibold uppercase tracking-wider text-muted-theme px-1 mb-2">Mobile &amp; App</p>
+              <p class="text-xs font-semibold text-muted-theme px-1 mb-2">Mobile &amp; App</p>
               <div class="surface-card rounded-2xl overflow-hidden">
                 <div class="p-4 sm:px-5 flex items-center justify-between gap-3">
                   <div class="flex items-center gap-3.5 min-w-0">
@@ -1437,11 +1157,11 @@
         </div>
       </section>
 
-      <!-- VIEW 8: FULL-PAGE PROPERTY DETAIL VIEW -->
+      <!-- VIEW 8: CLASSIC RESIDENCE DETAIL VIEW -->
       <section id="view-property-detail" class="view-section hidden">
-        <div class="max-w-6xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
-          <div class="flex items-center justify-between gap-3 sm:gap-4 pb-4 sm:pb-5 border-b border-hairline">
-            <button type="button" id="detail-back-btn" class="btn-outline px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px]">
+        <div class="max-w-6xl mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-7">
+          <div class="flex items-center justify-between gap-3 pb-3.5 sm:pb-4 border-b border-hairline">
+            <button type="button" id="detail-back-btn" class="btn-outline px-3.5 sm:px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[42px] sm:min-h-[38px]">
               ← Back
             </button>
             <p id="detail-header-meta" class="text-xs font-medium text-muted-theme truncate">Property Details</p>
@@ -1487,35 +1207,35 @@
             <div>
               <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">1. Account &amp; Sign-In Information</h3>
               <p>
-                When you sign in with Google or email, Gharana stores your name, email address, and optional profile fields (phone number, city, role, bio, and profile photo) in your private account record. Your email address and phone number are isolated to your account and are never shown publicly on your host profile.
+                When you sign in with Google or email, Gharana stores your name, email address, and optional profile fields (phone number, city, role, bio, and profile photo) in your private account record. Your private account email and phone number are not shown publicly on your profile unless you explicitly add them to a property listing.
               </p>
             </div>
 
             <div class="pt-4 border-t border-hairline">
-              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">2. Public Host Profile &amp; Property Listings</h3>
+              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">2. Public Profile &amp; Property Listings</h3>
               <p>
-                Published property listings (title, location, pricing, specifications, amenities, and up to 5 compressed photos) are publicly visible to help home seekers discover properties. Only non-sensitive host details—display name, role, city, bio, avatar, and verification badge—are shared on public host profile pages.
+                Published property listings (title, location, pricing, specifications, amenities, up to 5 compressed photos, and any optional direct contact phone, WhatsApp, or email you enter for that listing) are publicly visible so visitors can contact you directly.
               </p>
             </div>
 
             <div class="pt-4 border-t border-hairline">
-              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">3. Trust Verification Documents</h3>
+              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">3. No Identity or Payment Document Storage</h3>
               <p>
-                Identity or property documents uploaded for verification (Aadhaar, PAN, Passport, Driving License, or Property Deed) are stored in a restricted verification collection accessible only to you and the Gharana Trust review desk. Once approved, only your verified status label is displayed publicly—never your document image or masked number.
+                Gharana is strictly a property listings directory. We do not collect identity verification documents, booking tokens, sale payments, bank UTR proofs, or execute rental/sale agreements on the platform.
               </p>
             </div>
 
             <div class="pt-4 border-t border-hairline">
-              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">4. Saved Homes &amp; Visit Requests</h3>
+              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">4. Saved Homes &amp; Direct Contact</h3>
               <p>
-                Your saved property shortlist is private to your account. When you send a property visit request, your preferred visit date, message, and optional contact details are shared strictly with the owner of that specific property.
+                Your saved property shortlist is private to your account. Clicking Call, WhatsApp, or Email on a listing opens your phone, WhatsApp, or email app directly with the owner's published contact details.
               </p>
             </div>
 
             <div class="pt-4 border-t border-hairline">
               <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">5. Theme &amp; Local Preferences</h3>
               <p>
-                Display mode, color theme, and text size choices are stored locally in your browser for fast startup and synced to your profile when signed in. You can update your profile, delete listings, or withdraw verification documents at any time.
+                Display mode, color theme, and text size choices are stored locally in your browser for fast startup and synced to your profile when signed in. You can update your profile or delete your listings at any time.
               </p>
             </div>
           </div>
@@ -1527,8 +1247,8 @@
         <div class="max-w-3xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 pb-5 border-b border-hairline">
             <div>
-              <p class="text-xs font-semibold text-muted-theme mb-1">Marketplace Guidelines</p>
-              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Terms &amp; Conditions</h2>
+              <p class="text-xs font-semibold text-muted-theme mb-1">Listings Directory Guidelines</p>
+              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Terms &amp; RERA Disclaimer</h2>
             </div>
             <button type="button" data-nav="settings" class="btn-outline px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[44px] sm:min-h-[38px] self-start sm:self-auto">
               ← Back to Settings
@@ -1537,70 +1257,43 @@
 
           <div class="mt-6 surface-card rounded-2xl p-5 sm:p-8 space-y-6 text-sm text-secondary-theme leading-relaxed">
             <div>
-              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">1. Accurate Property Listings</h3>
+              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">1. RERA Act, 2016 Exemption — Listings Only Intermediary</h3>
               <p>
-                Property owners and brokers must provide accurate pricing, location, room counts, area measurements, and genuine photos (up to 5 photos per listing). Misleading, duplicate, or fraudulent listings may be removed without notice.
+                Gharana operates strictly as a passive online classifieds and property listings board (an intermediary under the Information Technology Act, 2000). Gharana is <strong>not</strong> a real estate agent, broker, promoter, or developer under the Real Estate (Regulation and Development) Act, 2016 (RERA). We do not charge brokerage/commission, do not negotiate deals, do not collect deposits or payments, and do not facilitate property sales, bookings, or rental agreements.
               </p>
             </div>
 
             <div class="pt-4 border-t border-hairline">
-              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">2. Availability Status Responsibility</h3>
+              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">2. Independent Due Diligence Required</h3>
               <p>
-                Hosts are responsible for keeping property availability status up to date (Available, Booked, or Sold) inside My Listings so seekers receive reliable real-time information.
+                All property listings, prices, photographs, sizes, and descriptions are submitted directly by users. Gharana does <strong>not</strong> verify property ownership, legal title, encumbrances, approvals, or RERA registration status. Prospective buyers and tenants must independently verify all records, approvals, and RERA compliance (on their respective state RERA portal) before entering any agreement or making any payment offline.
               </p>
             </div>
 
             <div class="pt-4 border-t border-hairline">
-              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">3. Document Verification Standards</h3>
+              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">3. Accurate Property Listings</h3>
               <p>
-                Submitting forged or third-party identity documents for verification is strictly prohibited. The Document Verified badge confirms that submitted records were reviewed by Gharana, but seekers and hosts remain responsible for verifying final rental or sale agreements independently.
+                Property owners and listers must provide honest, accurate pricing, location, room counts, area measurements, and genuine photos (up to 5 photos per listing). Misleading, duplicate, or fraudulent listings may be removed without notice.
               </p>
             </div>
 
             <div class="pt-4 border-t border-hairline">
-              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">4. Respectful Visit Requests</h3>
+              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">4. Respectful Direct Contact</h3>
               <p>
-                Visit requests and host notes must be used solely for genuine housing inquiries. Harassment, spam, or off-platform solicitation is prohibited and may result in account restriction.
+                Phone, WhatsApp, and email contact details shown on listings must be used solely for genuine housing questions. Spam, harassment, or unlawful content is prohibited.
               </p>
             </div>
 
             <div class="pt-4 border-t border-hairline">
-              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">5. Platform Role</h3>
+              <h3 class="font-display text-lg font-semibold text-primary-theme mb-1.5">5. No Platform Liability</h3>
               <p>
-                Gharana serves as a real-time housing discovery and inquiry platform connecting seekers and hosts. Gharana is not a party to rental leases, deposits, or property sale contracts agreed upon between users.
+                Gharana is never a party to any rental lease, token deposit, payment, or property sale agreement between users. Any disputes, financial losses, or legal obligations arising from off-platform interactions are solely between the concerned parties.
               </p>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- VIEW 12: SECRET ADMIN DASHBOARD (Hidden from public navigation) -->
-      <section id="view-admin" class="view-section hidden">
-        <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8">
-          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-5 border-b border-hairline">
-            <div>
-              <p class="text-xs font-semibold accent-text mb-1">Restricted Operations Console</p>
-              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-primary-theme">Gharana Secret Admin Dashboard</h2>
-              <p class="text-xs text-secondary-theme mt-1">Verify user documents &amp; property sales, monitor live counts, and message users directly.</p>
-            </div>
-            <div class="flex flex-wrap items-center gap-2 shrink-0">
-              <button type="button" id="admin-refresh-btn" class="btn-outline px-3.5 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[44px] sm:min-h-[38px]">
-                ↻ Refresh Stats
-              </button>
-              <button type="button" id="admin-lock-now-btn" class="btn-outline px-3.5 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[44px] sm:min-h-[38px]">
-                Lock
-              </button>
-              <button type="button" id="admin-exit-btn" class="btn-outline px-3.5 py-2.5 sm:py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[44px] sm:min-h-[38px]">
-                ← Exit Console
-              </button>
-            </div>
-          </div>
-
-          <div id="admin-dashboard-content" class="mt-6">
-            <!-- Populated dynamically by renderAdminDashboardView() -->
-          </div>
-        </div>
-      </section>
     </main>
 
     <!-- Mobile Bottom Tab Bar (<= 15% viewport height) -->
@@ -1617,9 +1310,9 @@
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         <span class="mt-0.5 leading-none">Upload</span>
       </button>
-      <button type="button" data-nav="requests" class="mobile-nav-btn flex flex-col items-center justify-center min-h-[46px] text-[11px] font-medium text-muted-theme cursor-pointer transition-transform">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        <span class="mt-0.5 leading-none">Requests</span>
+      <button type="button" data-nav="saved" class="mobile-nav-btn flex flex-col items-center justify-center min-h-[46px] text-[11px] font-medium text-muted-theme cursor-pointer transition-transform">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+        <span class="mt-0.5 leading-none">Saved</span>
       </button>
       <button type="button" data-nav="profile" class="mobile-nav-btn flex flex-col items-center justify-center min-h-[46px] text-[11px] font-medium text-muted-theme cursor-pointer transition-transform">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 5-6 8-6s6.5 2 8 6"/></svg>
@@ -1629,7 +1322,7 @@
 
     <!-- Auth Modal (Google + Email & Password Sign In / Sign Up) -->
     <div id="auth-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
-      <div class="surface-card rounded-t-3xl sm:rounded-3xl w-full sm:max-w-md max-h-[92dvh] overflow-y-auto p-5 sm:p-7 shadow-2xl space-y-5 relative">
+      <div class="surface-card rounded-t-2xl sm:rounded-2xl w-full sm:max-w-md max-h-[92dvh] overflow-y-auto p-5 sm:p-7 shadow-xl space-y-5 relative">
         <div class="sm:hidden w-10 h-1.5 bg-[var(--border-strong)] rounded-full mx-auto -mt-1 mb-1"></div>
         <div class="flex items-start justify-between gap-3">
           <div>
@@ -1701,7 +1394,7 @@
 
     <!-- Photo Resize & Framing Modal -->
     <div id="photo-resize-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="photo-resize-title">
-      <div class="surface-card rounded-t-3xl sm:rounded-3xl w-full sm:max-w-2xl max-h-[92dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4">
+      <div class="surface-card rounded-t-2xl sm:rounded-2xl w-full sm:max-w-2xl max-h-[92dvh] overflow-y-auto p-5 sm:p-6 shadow-xl space-y-4">
         <div class="sm:hidden w-10 h-1.5 bg-[var(--border-strong)] rounded-full mx-auto -mt-1 mb-1"></div>
         <div class="flex items-start justify-between gap-3 pb-3 border-b border-hairline">
           <div>
@@ -1797,14 +1490,14 @@
 
 
 
-    <!-- In-App Notifications & Admin Messages Drawer -->
+    <!-- In-App Notifications Drawer -->
     <div id="notifications-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex justify-end" role="dialog" aria-modal="true" aria-labelledby="notifications-modal-title">
-      <div class="surface-card w-full max-w-md h-full flex flex-col shadow-2xl border-l border-hairline">
-        <div class="p-5 pb-3 border-b border-hairline space-y-3">
+      <div class="surface-card w-full max-w-md h-full flex flex-col shadow-xl border-l border-hairline">
+        <div class="p-5 pb-3 border-b border-hairline space-y-2">
           <div class="flex items-center justify-between gap-3">
             <div>
               <p class="text-xs font-semibold text-muted-theme">Live Activity</p>
-              <h3 id="notifications-modal-title" class="font-display text-xl font-semibold text-primary-theme">Notifications</h3>
+              <h3 id="notifications-modal-title" class="font-display text-xl font-semibold text-primary-theme">Notifications (<span id="notif-alerts-count" class="tabular-nums">0</span>)</h3>
             </div>
             <div class="flex items-center gap-2">
               <button type="button" id="notifications-mark-all-btn" class="btn-outline px-3 py-2 rounded-xl text-[11px] font-semibold cursor-pointer min-h-[40px]">
@@ -1813,15 +1506,6 @@
               <button type="button" id="notifications-close-btn" aria-label="Close notifications" class="btn-outline w-11 h-11 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-sm cursor-pointer">✕</button>
             </div>
           </div>
-
-          <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl surface-subtle" role="tablist">
-            <button type="button" data-notif-tab="alerts" class="notif-drawer-tab-btn py-2 rounded-lg text-xs font-semibold cursor-pointer min-h-[40px] btn-accent">
-              Alerts (<span id="notif-alerts-count" class="tabular-nums">0</span>)
-            </button>
-            <button type="button" data-notif-tab="messages" class="notif-drawer-tab-btn py-2 rounded-lg text-xs font-semibold cursor-pointer min-h-[40px] text-secondary-theme">
-              Admin Messages (<span id="notif-messages-count" class="tabular-nums">0</span>)
-            </button>
-          </div>
         </div>
         <div id="notifications-list-container" class="flex-1 overflow-y-auto p-4 space-y-2.5">
           <!-- Populated dynamically -->
@@ -1829,136 +1513,9 @@
       </div>
     </div>
 
-    <!-- Admin Direct Message Modal -->
-    <div id="admin-message-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="admin-msg-modal-title">
-      <div class="surface-card rounded-t-3xl sm:rounded-2xl w-full sm:max-w-lg max-h-[92dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4">
-        <div class="sm:hidden w-10 h-1.5 bg-[var(--border-strong)] rounded-full mx-auto -mt-1 mb-1"></div>
-        <div class="flex items-start justify-between gap-3 pb-3 border-b border-hairline">
-          <div class="min-w-0">
-            <p class="text-xs font-semibold accent-text">Admin Communication</p>
-            <h3 id="admin-msg-modal-title" class="font-display text-xl font-semibold text-primary-theme">Message User</h3>
-            <p id="admin-msg-recipient-subtitle" class="text-xs text-secondary-theme mt-0.5 truncate">Send an official direct message and live alert to any user.</p>
-          </div>
-          <button type="button" id="admin-msg-close-btn" aria-label="Close message composer" class="btn-outline w-11 h-11 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-sm shrink-0 cursor-pointer">✕</button>
-        </div>
-
-        <form id="admin-message-form" class="space-y-3.5">
-          <div>
-            <label for="admin-msg-user-select" class="block text-xs font-semibold text-secondary-theme mb-1">Recipient User</label>
-            <select id="admin-msg-user-select" required class="input-field w-full rounded-xl px-3.5 py-2.5 text-xs font-medium">
-              <option value="">-- Select user --</option>
-            </select>
-          </div>
-
-          <div>
-            <label for="admin-msg-property-select" class="block text-xs font-semibold text-secondary-theme mb-1">Related Property (Optional)</label>
-            <select id="admin-msg-property-select" class="input-field w-full rounded-xl px-3.5 py-2 text-xs">
-              <option value="">None (General Account Message)</option>
-            </select>
-          </div>
-
-          <div>
-            <label for="admin-msg-subject-input" class="block text-xs font-semibold text-secondary-theme mb-1">Subject</label>
-            <input id="admin-msg-subject-input" type="text" required minlength="2" maxlength="120" placeholder="e.g., Document verification update / Property review" class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm" />
-          </div>
-
-          <div>
-            <label for="admin-msg-body-input" class="block text-xs font-semibold text-secondary-theme mb-1">Message</label>
-            <textarea id="admin-msg-body-input" rows="4" required minlength="2" maxlength="1000" placeholder="Write clear instructions or updates for the user..." class="input-field w-full rounded-xl px-3.5 py-2.5 text-sm"></textarea>
-          </div>
-
-          <div class="pt-2 flex items-center justify-end gap-2.5">
-            <button type="button" id="admin-msg-cancel-btn" class="btn-outline px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">Cancel</button>
-            <button type="submit" id="admin-msg-submit-btn" class="btn-accent px-5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
-              Send Message &amp; Notify
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-
-    <!-- Admin Document Lightbox Modal -->
-    <div id="admin-doc-viewer-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="admin-doc-viewer-title">
-      <div class="surface-card rounded-t-3xl sm:rounded-2xl w-full sm:max-w-3xl max-h-[92dvh] overflow-y-auto p-5 shadow-2xl space-y-4">
-        <div class="sm:hidden w-10 h-1.5 bg-[var(--border-strong)] rounded-full mx-auto -mt-1 mb-1"></div>
-        <div class="flex items-start justify-between gap-3 pb-3 border-b border-hairline">
-          <div class="min-w-0">
-            <p id="admin-doc-viewer-subtitle" class="text-xs font-semibold text-muted-theme">Document Preview</p>
-            <h3 id="admin-doc-viewer-title" class="font-display text-xl font-semibold text-primary-theme truncate">Uploaded Document</h3>
-          </div>
-          <button type="button" id="admin-doc-viewer-close-btn" aria-label="Close document preview" class="btn-outline w-11 h-11 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-sm shrink-0 cursor-pointer">✕</button>
-        </div>
-        <div class="surface-subtle rounded-xl p-3 flex items-center justify-center min-h-[260px]">
-          <img id="admin-doc-viewer-img" src="" alt="Document preview" class="max-w-full max-h-[70vh] rounded-lg object-contain" />
-        </div>
-      </div>
-    </div>
-
-    <!-- Admin Session Verification Modal (Firebase Re-Authentication + Server Rules) -->
-    <div id="admin-lock-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="admin-lock-title">
-      <div class="surface-card rounded-t-3xl sm:rounded-3xl w-full sm:max-w-md max-h-[92dvh] overflow-y-auto p-5 sm:p-7 shadow-2xl space-y-5 relative">
-        <div class="sm:hidden w-10 h-1.5 bg-[var(--border-strong)] rounded-full mx-auto -mt-1 mb-1"></div>
-        <div class="flex items-start justify-between gap-3 pb-3 border-b border-hairline">
-          <div class="min-w-0">
-            <p id="admin-lock-eyebrow" class="text-xs font-semibold accent-text">Server-Verified Access</p>
-            <h3 id="admin-lock-title" class="font-display text-2xl font-semibold text-primary-theme">Verify Admin Session</h3>
-            <p id="admin-lock-subtitle" class="text-xs text-secondary-theme mt-0.5">Confirm your Firebase administrator credentials to unlock console access.</p>
-          </div>
-          <button type="button" id="admin-lock-close-btn" aria-label="Close security gate" class="btn-outline w-11 h-11 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-sm shrink-0 cursor-pointer">✕</button>
-        </div>
-
-        <div class="surface-subtle border border-hairline rounded-2xl p-4 space-y-1">
-          <p class="text-[11px] font-semibold text-muted-theme">Active Account</p>
-          <p id="admin-lock-account-info" class="text-xs font-semibold text-primary-theme truncate">Not signed in</p>
-          <p class="text-[11px] text-secondary-theme">Permissions are enforced server-side via Firebase Authentication and Firestore Security Rules.</p>
-        </div>
-
-        <p id="admin-password-error" class="hidden text-center text-xs font-semibold px-3 py-2 rounded-xl surface-subtle" style="color: var(--status-danger);"></p>
-
-        <div id="admin-lock-auth-actions" class="space-y-3">
-          <button type="button" id="admin-lock-signin-btn" class="hidden btn-accent w-full py-3 rounded-xl text-xs font-semibold cursor-pointer min-h-[46px]">
-            Sign In with Admin Account
-          </button>
-
-          <button type="button" id="admin-reauth-google-btn" class="hidden btn-accent w-full py-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2.5 cursor-pointer min-h-[46px]">
-            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
-              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"/>
-              <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"/>
-              <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"/>
-            </svg>
-            <span>Re-verify Google Account &amp; Unlock</span>
-          </button>
-
-          <form id="admin-password-form" class="hidden space-y-3">
-            <div class="relative">
-              <label for="admin-password-input" class="block text-xs font-semibold text-secondary-theme mb-1">Account Password</label>
-              <input
-                id="admin-password-input"
-                type="password"
-                autocomplete="current-password"
-                placeholder="Enter your Firebase account password"
-                class="input-field w-full rounded-xl px-3.5 py-2.5 pr-16 text-sm"
-              />
-              <button
-                type="button"
-                id="admin-password-toggle-btn"
-                class="absolute right-2.5 bottom-1.5 text-[11px] font-semibold accent-text px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
-              >
-                Show
-              </button>
-            </div>
-            <button type="submit" id="admin-password-submit-btn" class="btn-accent w-full py-3 rounded-xl text-xs font-semibold cursor-pointer min-h-[46px]">
-              Verify Password &amp; Unlock
-            </button>
-          </form>
-        </div>
-      </div>
-    </div>
-
     <!-- Install App Instructions Modal (for iOS Safari & Android OEM browsers/WebViews) -->
     <div id="install-guide-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="install-guide-title">
-      <div class="surface-card rounded-t-3xl sm:rounded-3xl w-full sm:max-w-md max-h-[90dvh] overflow-y-auto p-5 sm:p-7 shadow-2xl space-y-4">
+      <div class="surface-card rounded-t-2xl sm:rounded-2xl w-full sm:max-w-md max-h-[90dvh] overflow-y-auto p-5 sm:p-7 shadow-xl space-y-4">
         <div class="sm:hidden w-10 h-1.5 bg-[var(--border-strong)] rounded-full mx-auto -mt-1 mb-1"></div>
         <div class="flex items-start justify-between gap-3 pb-3 border-b border-hairline">
           <div>
@@ -1980,7 +1537,7 @@
 
     <!-- Property Comments & Questions Popup Modal -->
     <div id="comments-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="comments-modal-title">
-      <div class="surface-card rounded-t-3xl sm:rounded-3xl w-full sm:max-w-xl max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="surface-card rounded-t-2xl sm:rounded-2xl w-full sm:max-w-xl max-h-[88dvh] flex flex-col shadow-xl overflow-hidden">
         <div class="sm:hidden w-10 h-1.5 bg-[var(--border-strong)] rounded-full mx-auto mt-3 shrink-0"></div>
         <div class="px-5 py-4 border-b border-hairline flex items-start justify-between gap-3 shrink-0">
           <div class="min-w-0">
@@ -2015,44 +1572,10 @@
       </div>
     </div>
 
-    <!-- Official Booking / Rent / Sold Receipt Modal -->
-    <div id="receipt-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="receipt-modal-title">
-      <div class="surface-card rounded-t-3xl sm:rounded-3xl w-full sm:max-w-xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
-        <div class="sm:hidden w-10 h-1.5 bg-[var(--border-strong)] rounded-full mx-auto mt-3 shrink-0"></div>
-        <div class="px-5 py-4 border-b border-hairline flex items-start justify-between gap-3 shrink-0">
-          <div class="min-w-0">
-            <p id="receipt-modal-subtitle" class="text-xs font-medium text-muted-theme truncate">Official Gharana Receipt</p>
-            <h3 id="receipt-modal-title" class="font-display text-xl font-semibold text-primary-theme">Download &amp; Share Receipt</h3>
-          </div>
-          <button type="button" id="receipt-modal-close-btn" aria-label="Close receipt" class="btn-outline w-11 h-11 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center text-sm shrink-0 cursor-pointer">✕</button>
-        </div>
-
-        <div class="flex-1 overflow-y-auto p-4 sm:p-5 surface-subtle">
-          <div id="receipt-loading-state" class="hidden py-12 text-center text-xs text-secondary-theme">
-            Generating official receipt...
-          </div>
-          <canvas id="receipt-preview-canvas" class="w-full h-auto rounded-xl border border-hairline shadow-sm bg-white"></canvas>
-        </div>
-
-        <div class="p-4 sm:p-5 border-t border-hairline flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-          <button type="button" id="receipt-copy-btn" class="btn-outline px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px]">
-            Copy Summary
-          </button>
-          <div class="flex flex-wrap items-center gap-2.5 ml-auto">
-            <button type="button" id="receipt-share-btn" class="btn-outline px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px]">
-              Share Receipt
-            </button>
-            <button type="button" id="receipt-download-btn" class="btn-accent px-5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px]">
-              Download PNG
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+    <!-- Official Receipt Modal removed for RERA Act 2016 listings-only compliance -->
 
     <!-- Offline Status Indicator -->
     <div id="offline-status-banner" class="hidden fixed bottom-20 md:bottom-6 left-4 z-50 flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold shadow-lg" style="background-color: #9a5b13; color: #ffffff;">
-      <span class="w-2 h-2 rounded-full bg-white animate-pulse"></span>
       <span>Offline Mode — Showing cached data</span>
     </div>
 

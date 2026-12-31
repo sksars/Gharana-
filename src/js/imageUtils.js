@@ -258,9 +258,9 @@ export function drawResizedImageToCanvas(canvas, img, options = {}) {
 }
 
 export function exportResizedImageToBase64(img, options = {}) {
-  const maxChars = options.maxChars || 135000;
-  const initialQuality = options.quality || 0.76;
-  let maxLongSide = options.maxLongSide || 820;
+  const maxChars = options.maxChars || 90000;
+  const initialQuality = options.quality || 0.68;
+  let maxLongSide = options.maxLongSide || 760;
 
   const canvas = document.createElement('canvas');
   let quality = initialQuality;

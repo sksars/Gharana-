@@ -35,6 +35,7 @@ import {
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
+  memoryLocalCache,
   doc,
   getDoc,
   getDocFromCache,
@@ -87,9 +88,13 @@ const configuredDatabaseId =
     : undefined;
 
 function initFirestoreDb() {
+  const baseSettings = {
+    experimentalAutoDetectLongPolling: true,
+    ignoreUndefinedProperties: true
+  };
   try {
     const settings = {
-      experimentalForceLongPolling: true,
+      ...baseSettings,
       localCache: persistentLocalCache({
         tabManager: persistentMultipleTabManager()
       })
@@ -99,7 +104,10 @@ function initFirestoreDb() {
       : initializeFirestore(app, settings);
   } catch (err) {
     try {
-      const fallbackSettings = { experimentalForceLongPolling: true };
+      const fallbackSettings = {
+        ...baseSettings,
+        localCache: memoryLocalCache()
+      };
       return configuredDatabaseId
         ? initializeFirestore(app, fallbackSettings, configuredDatabaseId)
         : initializeFirestore(app, fallbackSettings);
@@ -237,6 +245,8 @@ export function isOfflineFirestoreError(error) {
     code === 'unavailable' ||
     msg.includes('the client is offline') ||
     msg.includes('client is offline') ||
+    msg.includes('could not reach cloud firestore backend') ||
+    msg.includes("backend didn't respond") ||
     msg.includes('failed to get document from cache')
   );
 }
@@ -269,21 +279,21 @@ export async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
+    if (isOfflineFirestoreError(error)) {
       const browserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
       if (browserOnline) {
-        await new Promise((resolve) => setTimeout(resolve, 1200));
+        await new Promise((resolve) => setTimeout(resolve, 1500));
         try {
           await getDocFromServer(doc(db, 'test', 'connection'));
           return;
         } catch (retryError) {
-          if (retryError instanceof Error && retryError.message.includes('the client is offline')) {
-            console.error('Please check your Firebase configuration: client is offline.');
+          if (isOfflineFirestoreError(retryError)) {
+            console.warn('Firestore backend unreachable right now; continuing in offline cache mode until connection recovers.');
           }
           return;
         }
       }
-      console.error('Please check your Firebase configuration: client is offline.');
+      console.warn('Browser is offline; Firestore will sync automatically once online.');
     }
   }
 }

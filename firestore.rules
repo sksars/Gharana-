@@ -31,28 +31,8 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedEmail() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
-    }
-
-    function isAdmin() {
-      return isVerifiedEmail() && (
-        request.auth.token.admin == true ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        request.auth.token.email == 'sumitatariya2580@gmail.com' ||
-        request.auth.token.email == 'niteshatariya2580@gmail.com'
-      );
-    }
-
-    function isNonEmptyBase64Image(val) {
-      return val is string &&
-        val.size() >= 20 &&
-        val.size() <= 180000 &&
-        val.matches('^data:image/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$');
     }
 
     function isSafeImageString(val, maxLen) {
@@ -66,10 +46,14 @@ service cloud.firestore {
         );
     }
 
-    function isDocumentVerifiedUser() {
-      return isVerifiedEmail() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.verificationStatus == 'verified';
+    function isOptionalContactEmail(val) {
+      return val is string &&
+        val.size() <= 160 &&
+        (val == '' || val.matches('^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$'));
+    }
+
+    function isOptionalContactPhone(val) {
+      return val is string && val.size() <= 24;
     }
 
     // Validation Blueprint: UserProfile
@@ -120,27 +104,6 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    // Validation Blueprint: VerificationRequest
-    function isValidVerificationRequest(data, uid) {
-      return data.keys().hasAll([
-          'userId', 'displayName', 'docType', 'docNumberMasked',
-          'docImageBase64', 'status', 'reviewNote', 'submittedAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'userId', 'displayName', 'docType', 'docNumberMasked',
-          'docImageBase64', 'status', 'reviewNote', 'submittedAt', 'updatedAt'
-        ]) &&
-        data.userId is string && data.userId == uid && isValidId(data.userId) &&
-        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
-        data.docType in ['Aadhaar Card', 'PAN Card', 'Passport', 'Driving License', 'Property Deed'] &&
-        data.docNumberMasked is string && data.docNumberMasked.size() >= 4 && data.docNumberMasked.size() <= 32 &&
-        isNonEmptyBase64Image(data.docImageBase64) &&
-        data.status in ['pending', 'verified', 'rejected'] &&
-        data.reviewNote is string && data.reviewNote.size() <= 250 &&
-        data.submittedAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
     // Validation Blueprint: PropertyListing
     function isValidPropertyListing(data) {
       return data.keys().hasAll([
@@ -153,6 +116,7 @@ service cloud.firestore {
           'ownerId', 'ownerName', 'ownerVerified', 'title', 'listingType',
           'category', 'price', 'city', 'locality', 'bedrooms', 'bathrooms',
           'areaSqFt', 'description', 'amenities', 'photos', 'status',
+          'contactPhone', 'contactWhatsapp', 'contactEmail',
           'saleVerified', 'rentalAgreementStart', 'rentalAgreementEnd',
           'rentalAgreementMonths', 'rentalTenantId', 'rentalTenantName',
           'rentalDeposit', 'createdAt', 'updatedAt'
@@ -186,6 +150,9 @@ service cloud.firestore {
         (data.photos.size() < 4 || (data.photos[3] is string && data.photos[3].size() >= 10 && isSafeImageString(data.photos[3], 180000))) &&
         (data.photos.size() < 5 || (data.photos[4] is string && data.photos[4].size() >= 10 && isSafeImageString(data.photos[4], 180000))) &&
         data.status in ['Available', 'Booked', 'Sold'] &&
+        (!('contactPhone' in data) || isOptionalContactPhone(data.contactPhone)) &&
+        (!('contactWhatsapp' in data) || isOptionalContactPhone(data.contactWhatsapp)) &&
+        (!('contactEmail' in data) || isOptionalContactEmail(data.contactEmail)) &&
         (!('saleVerified' in data) || data.saleVerified is bool) &&
         (!('rentalAgreementStart' in data) || (data.rentalAgreementStart is string && data.rentalAgreementStart.size() <= 32)) &&
         (!('rentalAgreementEnd' in data) || (data.rentalAgreementEnd is string && data.rentalAgreementEnd.size() <= 32)) &&
@@ -215,128 +182,7 @@ service cloud.firestore {
         data.savedAt is timestamp;
     }
 
-    // Validation Blueprint: PropertyRequest
-    function isValidPropertyRequest(data) {
-      return data.keys().hasAll([
-          'propertyId', 'propertyTitle', 'propertyCity', 'propertyPhoto',
-          'ownerId', 'ownerName', 'requesterId', 'requesterName',
-          'requesterContact', 'visitDate', 'message', 'status',
-          'ownerNote', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'propertyId', 'propertyTitle', 'propertyCity', 'propertyPhoto',
-          'ownerId', 'ownerName', 'requesterId', 'requesterName',
-          'requesterContact', 'visitDate', 'message', 'status',
-          'ownerNote', 'createdAt', 'updatedAt'
-        ]) &&
-        data.propertyId is string && isValidId(data.propertyId) &&
-        data.propertyTitle is string && data.propertyTitle.size() >= 1 && data.propertyTitle.size() <= 120 &&
-        data.propertyCity is string && data.propertyCity.size() >= 1 && data.propertyCity.size() <= 60 &&
-        isSafeImageString(data.propertyPhoto, 180000) &&
-        data.ownerId is string && isValidId(data.ownerId) &&
-        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
-        data.requesterId is string && isValidId(data.requesterId) &&
-        data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 80 &&
-        data.requesterContact is string && data.requesterContact.size() <= 60 &&
-        data.visitDate is string && data.visitDate.size() <= 32 &&
-        data.message is string && data.message.size() >= 3 && data.message.size() <= 500 &&
-        data.status in ['Pending', 'Accepted', 'Declined', 'Completed'] &&
-        data.ownerNote is string && data.ownerNote.size() <= 250 &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    // Validation Blueprint: SoldRecord (Two-Party Buyer + Seller Documents & Payment Proofs)
-    function isValidSoldRecord(data, propertyId) {
-      return data.keys().hasAll([
-          'propertyId', 'ownerId', 'buyerId', 'requestId', 'sellerName', 'buyerName',
-          'saleAmount', 'soldDate', 'sellerSubmitted', 'sellerPropertyDocBase64',
-          'sellerPropertyDocName', 'sellerPaymentDocBase64', 'sellerPaymentDocName',
-          'sellerNotes', 'buyerSubmitted', 'buyerDocBase64', 'buyerDocName',
-          'buyerPaymentDocBase64', 'buyerPaymentDocName', 'buyerNotes',
-          'closingStatus', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'propertyId', 'ownerId', 'buyerId', 'requestId', 'sellerName', 'buyerName',
-          'saleAmount', 'soldDate', 'sellerSubmitted', 'sellerPropertyDocBase64',
-          'sellerPropertyDocName', 'sellerPaymentDocBase64', 'sellerPaymentDocName',
-          'sellerNotes', 'buyerSubmitted', 'buyerDocBase64', 'buyerDocName',
-          'buyerPaymentDocBase64', 'buyerPaymentDocName', 'buyerNotes',
-          'closingStatus', 'adminVerificationStatus', 'adminReviewNote',
-          'listingType', 'agreementStartDate', 'agreementEndDate', 'agreementMonths', 'securityDeposit',
-          'createdAt', 'updatedAt'
-        ]) &&
-        data.propertyId is string && data.propertyId == propertyId && isValidId(data.propertyId) &&
-        data.ownerId is string && isValidId(data.ownerId) &&
-        data.buyerId is string && (data.buyerId == '' || isValidId(data.buyerId)) &&
-        data.requestId is string && (data.requestId == '' || isValidId(data.requestId)) &&
-        data.sellerName is string && data.sellerName.size() >= 2 && data.sellerName.size() <= 80 &&
-        data.buyerName is string && data.buyerName.size() <= 80 &&
-        (data.saleAmount is int || data.saleAmount is float) && data.saleAmount > 0 && data.saleAmount <= 1000000000 &&
-        data.soldDate is string && data.soldDate.size() >= 4 && data.soldDate.size() <= 32 &&
-        data.sellerSubmitted is bool &&
-        (data.sellerPropertyDocBase64 == '' || isNonEmptyBase64Image(data.sellerPropertyDocBase64)) &&
-        data.sellerPropertyDocBase64.size() <= 160000 &&
-        data.sellerPropertyDocName is string && data.sellerPropertyDocName.size() <= 100 &&
-        (data.sellerPaymentDocBase64 == '' || isNonEmptyBase64Image(data.sellerPaymentDocBase64)) &&
-        data.sellerPaymentDocBase64.size() <= 160000 &&
-        data.sellerPaymentDocName is string && data.sellerPaymentDocName.size() <= 100 &&
-        data.sellerNotes is string && data.sellerNotes.size() <= 300 &&
-        data.buyerSubmitted is bool &&
-        (data.buyerDocBase64 == '' || isNonEmptyBase64Image(data.buyerDocBase64)) &&
-        data.buyerDocBase64.size() <= 160000 &&
-        data.buyerDocName is string && data.buyerDocName.size() <= 100 &&
-        (data.buyerPaymentDocBase64 == '' || isNonEmptyBase64Image(data.buyerPaymentDocBase64)) &&
-        data.buyerPaymentDocBase64.size() <= 160000 &&
-        data.buyerPaymentDocName is string && data.buyerPaymentDocName.size() <= 100 &&
-        data.buyerNotes is string && data.buyerNotes.size() <= 300 &&
-        (data.sellerSubmitted == true || data.buyerSubmitted == true) &&
-        (
-          data.sellerSubmitted == false ||
-          (
-            isNonEmptyBase64Image(data.sellerPropertyDocBase64) &&
-            data.sellerPropertyDocName.size() >= 1 &&
-            isNonEmptyBase64Image(data.sellerPaymentDocBase64) &&
-            data.sellerPaymentDocName.size() >= 1
-          )
-        ) &&
-        (
-          data.buyerSubmitted == false ||
-          (
-            isValidId(data.buyerId) &&
-            data.buyerName.size() >= 2 &&
-            isNonEmptyBase64Image(data.buyerDocBase64) &&
-            data.buyerDocName.size() >= 1 &&
-            isNonEmptyBase64Image(data.buyerPaymentDocBase64) &&
-            data.buyerPaymentDocName.size() >= 1
-          )
-        ) &&
-        data.closingStatus in ['awaiting_buyer', 'awaiting_seller', 'completed'] &&
-        (!('adminVerificationStatus' in data) || data.adminVerificationStatus in ['pending', 'verified', 'rejected']) &&
-        (!('adminReviewNote' in data) || (data.adminReviewNote is string && data.adminReviewNote.size() <= 250)) &&
-        (!('listingType' in data) || data.listingType in ['Rent', 'Sale', 'PG']) &&
-        (!('agreementStartDate' in data) || (data.agreementStartDate is string && data.agreementStartDate.size() <= 32)) &&
-        (!('agreementEndDate' in data) || (data.agreementEndDate is string && data.agreementEndDate.size() <= 32)) &&
-        (!('agreementMonths' in data) || ((data.agreementMonths is int || data.agreementMonths is float) && data.agreementMonths >= 0 && data.agreementMonths <= 120)) &&
-        (!('securityDeposit' in data) || ((data.securityDeposit is int || data.securityDeposit is float) && data.securityDeposit >= 0 && data.securityDeposit <= 100000000)) &&
-        (
-          (data.sellerSubmitted == true && data.buyerSubmitted == true && data.closingStatus == 'completed') ||
-          (data.sellerSubmitted == true && data.buyerSubmitted == false && data.closingStatus == 'awaiting_buyer') ||
-          (data.sellerSubmitted == false && data.buyerSubmitted == true && data.closingStatus == 'awaiting_seller')
-        ) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    // Helper for accepted/completed buyer request linkage
-    function isAcceptedBuyerRequest(reqId, propertyId, buyerUid, ownerUid) {
-      return isValidId(reqId) &&
-        exists(/databases/$(database)/documents/requests/$(reqId)) &&
-        get(/databases/$(database)/documents/requests/$(reqId)).data.propertyId == propertyId &&
-        get(/databases/$(database)/documents/requests/$(reqId)).data.requesterId == buyerUid &&
-        get(/databases/$(database)/documents/requests/$(reqId)).data.ownerId == ownerUid &&
-        get(/databases/$(database)/documents/requests/$(reqId)).data.status in ['Accepted', 'Completed'];
-    }
+    // Removed blueprints (requests, soldRecords, verificationRequests, adminMessages) are denied below.
 
     // Validation Blueprint: PropertyComment
     function isValidPropertyComment(data, propertyId) {
@@ -359,7 +205,7 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    // Validation Blueprint: AppNotification
+    // Validation Blueprint: AppNotification (property comments only)
     function isValidAppNotification(data) {
       return data.keys().hasAll([
           'userId', 'actorId', 'actorName', 'type', 'title',
@@ -372,49 +218,26 @@ service cloud.firestore {
         data.userId is string && isValidId(data.userId) &&
         data.actorId is string && isValidId(data.actorId) &&
         data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
-        data.type in ['visit_request', 'request_update', 'property_sold', 'verification_update', 'property_comment', 'admin_message', 'rent_expiry'] &&
+        data.type == 'property_comment' &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
         data.body is string && data.body.size() >= 2 && data.body.size() <= 300 &&
         data.relatedId is string && data.relatedId.size() <= 128 &&
-        data.targetView in ['requests', 'my-listings', 'verify', 'property-detail', 'explore'] &&
+        data.targetView in ['my-listings', 'property-detail', 'explore'] &&
         data.isRead is bool &&
         data.createdAt is timestamp;
     }
 
-    // Validation Blueprint: AdminMessage
-    function isValidAdminMessage(data) {
-      return data.keys().hasAll([
-          'userId', 'userName', 'userEmail', 'adminId', 'adminName',
-          'subject', 'message', 'relatedPropertyId', 'isRead', 'createdAt'
-        ]) &&
-        data.keys().hasOnly([
-          'userId', 'userName', 'userEmail', 'adminId', 'adminName',
-          'subject', 'message', 'relatedPropertyId', 'isRead', 'createdAt'
-        ]) &&
-        data.userId is string && isValidId(data.userId) &&
-        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
-        data.userEmail is string && data.userEmail.size() <= 160 &&
-        data.adminId is string && isValidId(data.adminId) &&
-        data.adminName is string && data.adminName.size() >= 1 && data.adminName.size() <= 80 &&
-        data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 120 &&
-        data.message is string && data.message.size() >= 2 && data.message.size() <= 1000 &&
-        data.relatedPropertyId is string && data.relatedPropertyId.size() <= 128 &&
-        data.isRead is bool &&
-        data.createdAt is timestamp;
-    }
-
-    // Admins collection (verified email read own record only)
+    // Removed Admin Collection (disabled)
     match /admins/{adminId} {
-      allow get: if isVerifiedEmail() && isValidId(adminId) && request.auth.uid == adminId;
-      allow list, create, update, delete: if false;
+      allow read, write: if false;
     }
 
-    // Users Collection (PII isolated to owner & admin)
+    // Users Collection (PII isolated to owner)
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
 
-      allow create: if isVerifiedEmail() &&
+      allow create: if isSignedIn() &&
         isValidId(userId) &&
         isOwner(userId) &&
         isValidUserProfile(incoming(), userId) &&
@@ -422,27 +245,17 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedEmail() &&
+      allow update: if isSignedIn() &&
         isValidId(userId) &&
+        isOwner(userId) &&
         isValidUserProfile(incoming(), userId) &&
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        (
-          (isOwner(userId) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'phone', 'city', 'role', 'bio', 'avatarBase64',
-              'themeMode', 'themeAccent', 'fontScale', 'verificationStatus', 'updatedAt'
-            ]) &&
-            (
-              incoming().verificationStatus == existing().verificationStatus ||
-              (existing().verificationStatus in ['unverified', 'rejected'] && incoming().verificationStatus == 'pending')
-            )
-          ) ||
-          (isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'updatedAt'])
-          )
-        );
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'phone', 'city', 'role', 'bio', 'avatarBase64',
+          'themeMode', 'themeAccent', 'fontScale', 'updatedAt'
+        ]);
 
       allow delete: if false;
 
@@ -451,7 +264,7 @@ service cloud.firestore {
         allow get: if isValidId(userId) && isValidId(propertyId) && isOwner(userId);
         allow list: if isValidId(userId) && isOwner(userId);
 
-        allow create: if isVerifiedEmail() &&
+        allow create: if isSignedIn() &&
           isValidId(userId) &&
           isValidId(propertyId) &&
           isOwner(userId) &&
@@ -461,7 +274,7 @@ service cloud.firestore {
 
         allow update: if false;
 
-        allow delete: if isVerifiedEmail() &&
+        allow delete: if isSignedIn() &&
           isValidId(userId) &&
           isValidId(propertyId) &&
           isOwner(userId);
@@ -473,91 +286,41 @@ service cloud.firestore {
       allow get: if isValidId(userId);
       allow list: if false;
 
-      allow create: if isVerifiedEmail() &&
+      allow create: if isSignedIn() &&
         isValidId(userId) &&
         isOwner(userId) &&
         isValidPublicProfile(incoming(), userId) &&
-        incoming().updatedAt == request.time &&
-        (
-          incoming().verificationStatus == 'unverified' ||
-          (
-            exists(/databases/$(database)/documents/users/$(userId)) &&
-            get(/databases/$(database)/documents/users/$(userId)).data.verificationStatus == incoming().verificationStatus
-          )
-        );
+        incoming().verificationStatus == 'unverified' &&
+        incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedEmail() &&
+      allow update: if isSignedIn() &&
         isValidId(userId) &&
+        isOwner(userId) &&
         isValidPublicProfile(incoming(), userId) &&
         incoming().uid == existing().uid &&
         incoming().updatedAt == request.time &&
-        (
-          (isOwner(userId) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'city', 'role', 'bio', 'avatarBase64', 'verificationStatus', 'updatedAt'
-            ]) &&
-            (
-              incoming().verificationStatus == existing().verificationStatus ||
-              (existing().verificationStatus in ['unverified', 'rejected'] && incoming().verificationStatus == 'pending') ||
-              (
-                exists(/databases/$(database)/documents/users/$(userId)) &&
-                get(/databases/$(database)/documents/users/$(userId)).data.verificationStatus == incoming().verificationStatus
-              )
-            )
-          ) ||
-          (isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'updatedAt'])
-          )
-        );
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'city', 'role', 'bio', 'avatarBase64', 'updatedAt'
+        ]);
 
       allow delete: if false;
     }
 
-    // Trust Document Verification Requests (PII isolated to owner & admin)
+    // Removed Trust Document Verification Requests (disabled)
     match /verificationRequests/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
-
-      allow create: if isVerifiedEmail() &&
-        isValidId(userId) &&
-        isOwner(userId) &&
-        isValidVerificationRequest(incoming(), userId) &&
-        incoming().status == 'pending' &&
-        incoming().submittedAt == request.time &&
-        incoming().updatedAt == request.time;
-
-      allow update: if isVerifiedEmail() &&
-        isValidId(userId) &&
-        isValidVerificationRequest(incoming(), userId) &&
-        incoming().userId == existing().userId &&
-        incoming().submittedAt == existing().submittedAt &&
-        incoming().updatedAt == request.time &&
-        (
-          (isOwner(userId) &&
-            existing().status != 'verified' &&
-            incoming().status == 'pending' &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'docType', 'docNumberMasked', 'docImageBase64', 'status', 'reviewNote', 'updatedAt'
-            ])
-          ) ||
-          (isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewNote', 'updatedAt'])
-          )
-        );
-
-      allow delete: if isVerifiedEmail() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow read, write: if false;
     }
 
-    // Public Property Listings
+    // Public Property Listings (direct Call / WhatsApp / Email contact)
     match /properties/{propertyId} {
-      allow get: if isValidId(propertyId) && (existing().status in ['Available', 'Booked', 'Sold'] || isOwner(existing().ownerId) || isAdmin());
-      allow list: if existing().status in ['Available', 'Booked', 'Sold'] || (isSignedIn() && existing().ownerId == request.auth.uid) || isAdmin();
+      allow get: if isValidId(propertyId) && (existing().status in ['Available', 'Booked', 'Sold'] || isOwner(existing().ownerId));
+      allow list: if existing().status in ['Available', 'Booked', 'Sold'] || (isSignedIn() && existing().ownerId == request.auth.uid);
 
-      allow create: if isVerifiedEmail() &&
+      allow create: if isSignedIn() &&
         isValidId(propertyId) &&
         isValidPropertyListing(incoming()) &&
         incoming().ownerId == request.auth.uid &&
-        incoming().ownerVerified == true &&
+        incoming().ownerVerified == false &&
         incoming().status == 'Available' &&
         (!('saleVerified' in incoming()) || incoming().saleVerified == false) &&
         (!('rentalAgreementStart' in incoming()) || incoming().rentalAgreementStart == '') &&
@@ -567,289 +330,32 @@ service cloud.firestore {
         (!('rentalTenantName' in incoming()) || incoming().rentalTenantName == '') &&
         (!('rentalDeposit' in incoming()) || incoming().rentalDeposit == 0) &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        isDocumentVerifiedUser();
+        incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedEmail() &&
+      allow update: if isSignedIn() &&
         isValidId(propertyId) &&
+        isOwner(existing().ownerId) &&
         isValidPropertyListing(incoming()) &&
         incoming().ownerId == existing().ownerId &&
+        incoming().ownerVerified == existing().ownerVerified &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        (
-          (isOwner(existing().ownerId) &&
-            isDocumentVerifiedUser() &&
-            existing().status != 'Sold' &&
-            (existing().status == 'Available' || incoming().listingType == existing().listingType) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'ownerName', 'title', 'listingType', 'category', 'price',
-              'city', 'locality', 'bedrooms', 'bathrooms', 'areaSqFt',
-              'description', 'amenities', 'photos', 'status',
-              'rentalAgreementStart', 'rentalAgreementEnd', 'rentalAgreementMonths',
-              'rentalTenantId', 'rentalTenantName', 'rentalDeposit', 'updatedAt'
-            ]) &&
-            (
-              (
-                incoming().status == existing().status &&
-                (
-                  (
-                    !incoming().diff(existing()).affectedKeys().hasAny([
-                      'rentalAgreementStart', 'rentalAgreementEnd', 'rentalAgreementMonths',
-                      'rentalTenantId', 'rentalTenantName', 'rentalDeposit'
-                    ])
-                  ) ||
-                  (
-                    existing().status == 'Booked' &&
-                    existing().listingType in ['Rent', 'PG']
-                  )
-                )
-              ) ||
-              (
-                existing().status != 'Sold' &&
-                incoming().status == 'Booked' &&
-                existsAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing) &&
-                (
-                  getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.closingStatus in ['awaiting_buyer', 'awaiting_seller'] ||
-                  (
-                    existing().listingType in ['Rent', 'PG'] &&
-                    getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.closingStatus == 'completed'
-                  )
-                )
-              ) ||
-              (
-                existing().listingType == 'Sale' &&
-                incoming().status == 'Sold' &&
-                existsAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing) &&
-                getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.closingStatus == 'completed'
-              ) ||
-              (
-                existing().status == 'Booked' &&
-                existing().listingType in ['Rent', 'PG'] &&
-                incoming().status == 'Available' &&
-                (!('rentalAgreementStart' in incoming()) || incoming().rentalAgreementStart == '') &&
-                (!('rentalAgreementEnd' in incoming()) || incoming().rentalAgreementEnd == '') &&
-                (!('rentalAgreementMonths' in incoming()) || incoming().rentalAgreementMonths == 0) &&
-                (!('rentalTenantId' in incoming()) || incoming().rentalTenantId == '') &&
-                (!('rentalTenantName' in incoming()) || incoming().rentalTenantName == '') &&
-                (!('rentalDeposit' in incoming()) || incoming().rentalDeposit == 0)
-              )
-            )
-          ) ||
-          (
-            isDocumentVerifiedUser() &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'rentalAgreementStart', 'rentalAgreementEnd', 'rentalAgreementMonths',
-              'rentalTenantId', 'rentalTenantName', 'rentalDeposit', 'updatedAt'
-            ]) &&
-            existsAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing) &&
-            getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.buyerId == request.auth.uid &&
-            getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.buyerSubmitted == true &&
-            (
-              (
-                existing().status == 'Available' &&
-                incoming().status == 'Booked' &&
-                getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.closingStatus == 'awaiting_seller' &&
-                getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.sellerSubmitted == false
-              ) ||
-              (
-                existing().listingType in ['Rent', 'PG'] &&
-                existing().status in ['Available', 'Booked'] &&
-                incoming().status == 'Booked' &&
-                getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.closingStatus == 'completed' &&
-                getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.sellerSubmitted == true
-              ) ||
-              (
-                existing().listingType == 'Sale' &&
-                existing().status in ['Available', 'Booked'] &&
-                incoming().status == 'Sold' &&
-                getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.closingStatus == 'completed' &&
-                getAfter(/databases/$(database)/documents/properties/$(propertyId)/soldRecords/closing).data.sellerSubmitted == true
-              )
-            )
-          ) ||
-          (isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['ownerVerified', 'status', 'saleVerified', 'updatedAt'])
-          )
-        );
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerName', 'title', 'listingType', 'category', 'price',
+          'city', 'locality', 'bedrooms', 'bathrooms', 'areaSqFt',
+          'description', 'amenities', 'photos', 'status',
+          'contactPhone', 'contactWhatsapp', 'contactEmail', 'updatedAt'
+        ]) &&
+        incoming().status in ['Available', 'Sold', 'Booked'] &&
+        (incoming().status == existing().status || incoming().status in ['Available', 'Sold']);
 
-      allow delete: if isVerifiedEmail() &&
+      allow delete: if isSignedIn() &&
         isValidId(propertyId) &&
-        (isOwner(existing().ownerId) || isAdmin());
+        isOwner(existing().ownerId);
 
-      // Two-Party Closing Records (Seller + Buyer Documents & Payment Proofs)
+      // Removed Two-Party Closing Records (disabled)
       match /soldRecords/{recordId} {
-        allow get: if isSignedIn() &&
-          isValidId(propertyId) &&
-          isValidId(recordId) &&
-          recordId == 'closing' &&
-          (
-            isAdmin() ||
-            (
-              exists(/databases/$(database)/documents/properties/$(propertyId)) &&
-              get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
-            ) ||
-            (resource != null && existing().buyerId == request.auth.uid)
-          );
-
-        allow list: if isSignedIn() &&
-          isValidId(propertyId) &&
-          (isAdmin() || existing().ownerId == request.auth.uid || existing().buyerId == request.auth.uid);
-
-        allow create: if isVerifiedEmail() &&
-          isValidId(propertyId) &&
-          isValidId(recordId) &&
-          recordId == 'closing' &&
-          isValidSoldRecord(incoming(), propertyId) &&
-          (!('adminVerificationStatus' in incoming()) || incoming().adminVerificationStatus == 'pending') &&
-          (!('adminReviewNote' in incoming()) || incoming().adminReviewNote == '') &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
-          isDocumentVerifiedUser() &&
-          exists(/databases/$(database)/documents/properties/$(propertyId)) &&
-          get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == incoming().ownerId &&
-          (
-            (
-              incoming().ownerId == request.auth.uid &&
-              incoming().sellerSubmitted == true &&
-              incoming().buyerSubmitted == false &&
-              incoming().closingStatus == 'awaiting_buyer' &&
-              (
-                incoming().buyerId == '' ||
-                (
-                  isValidId(incoming().requestId) &&
-                  exists(/databases/$(database)/documents/requests/$(incoming().requestId)) &&
-                  get(/databases/$(database)/documents/requests/$(incoming().requestId)).data.propertyId == propertyId &&
-                  get(/databases/$(database)/documents/requests/$(incoming().requestId)).data.ownerId == request.auth.uid &&
-                  get(/databases/$(database)/documents/requests/$(incoming().requestId)).data.requesterId == incoming().buyerId
-                )
-              )
-            ) ||
-            (
-              incoming().buyerId == request.auth.uid &&
-              incoming().buyerSubmitted == true &&
-              incoming().sellerSubmitted == false &&
-              incoming().closingStatus == 'awaiting_seller' &&
-              get(/databases/$(database)/documents/properties/$(propertyId)).data.status in ['Available', 'Booked'] &&
-              isAcceptedBuyerRequest(incoming().requestId, propertyId, request.auth.uid, incoming().ownerId)
-            )
-          );
-
-        allow update: if isVerifiedEmail() &&
-          isValidId(propertyId) &&
-          isValidId(recordId) &&
-          recordId == 'closing' &&
-          isValidSoldRecord(incoming(), propertyId) &&
-          incoming().propertyId == existing().propertyId &&
-          incoming().ownerId == existing().ownerId &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          (
-            isAdmin() ||
-            (
-              (
-                existing().get('adminVerificationStatus', 'pending') != 'verified' ||
-                (
-                  isOwner(existing().ownerId) &&
-                  exists(/databases/$(database)/documents/properties/$(propertyId)) &&
-                  get(/databases/$(database)/documents/properties/$(propertyId)).data.listingType in ['Rent', 'PG']
-                )
-              ) &&
-              (
-                existing().closingStatus != 'completed' ||
-                existing().get('adminVerificationStatus', 'pending') == 'rejected' ||
-                (
-                  isOwner(existing().ownerId) &&
-                  exists(/databases/$(database)/documents/properties/$(propertyId)) &&
-                  get(/databases/$(database)/documents/properties/$(propertyId)).data.listingType in ['Rent', 'PG']
-                )
-              )
-            )
-          ) &&
-          (
-            (
-              isOwner(existing().ownerId) &&
-              isDocumentVerifiedUser() &&
-              exists(/databases/$(database)/documents/properties/$(propertyId)) &&
-              get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid &&
-              incoming().sellerSubmitted == true &&
-              incoming().buyerSubmitted == existing().buyerSubmitted &&
-              incoming().buyerDocBase64 == existing().buyerDocBase64 &&
-              incoming().buyerDocName == existing().buyerDocName &&
-              incoming().buyerPaymentDocBase64 == existing().buyerPaymentDocBase64 &&
-              incoming().buyerPaymentDocName == existing().buyerPaymentDocName &&
-              incoming().buyerNotes == existing().buyerNotes &&
-              (!('adminVerificationStatus' in incoming()) || incoming().adminVerificationStatus == 'pending') &&
-              (!('adminReviewNote' in incoming()) || incoming().adminReviewNote == '') &&
-              (
-                existing().buyerSubmitted == false ||
-                (incoming().buyerId == existing().buyerId && incoming().requestId == existing().requestId)
-              ) &&
-              (
-                incoming().buyerId == '' ||
-                incoming().buyerId == existing().buyerId ||
-                (
-                  isValidId(incoming().requestId) &&
-                  exists(/databases/$(database)/documents/requests/$(incoming().requestId)) &&
-                  get(/databases/$(database)/documents/requests/$(incoming().requestId)).data.propertyId == propertyId &&
-                  get(/databases/$(database)/documents/requests/$(incoming().requestId)).data.ownerId == request.auth.uid &&
-                  get(/databases/$(database)/documents/requests/$(incoming().requestId)).data.requesterId == incoming().buyerId
-                )
-              ) &&
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'buyerId', 'requestId', 'buyerName', 'sellerName', 'saleAmount', 'soldDate',
-                'sellerSubmitted', 'sellerPropertyDocBase64', 'sellerPropertyDocName',
-                'sellerPaymentDocBase64', 'sellerPaymentDocName', 'sellerNotes',
-                'listingType', 'agreementStartDate', 'agreementEndDate', 'agreementMonths', 'securityDeposit',
-                'closingStatus', 'adminVerificationStatus', 'adminReviewNote', 'updatedAt'
-              ])
-            ) ||
-            (
-              isDocumentVerifiedUser() &&
-              (
-                existing().buyerId == request.auth.uid ||
-                (
-                  existing().buyerId == '' &&
-                  incoming().buyerId == request.auth.uid &&
-                  isAcceptedBuyerRequest(incoming().requestId, propertyId, request.auth.uid, existing().ownerId)
-                )
-              ) &&
-              incoming().buyerSubmitted == true &&
-              incoming().sellerSubmitted == existing().sellerSubmitted &&
-              incoming().sellerName == existing().sellerName &&
-              incoming().saleAmount == existing().saleAmount &&
-              incoming().soldDate == existing().soldDate &&
-              incoming().sellerPropertyDocBase64 == existing().sellerPropertyDocBase64 &&
-              incoming().sellerPropertyDocName == existing().sellerPropertyDocName &&
-              incoming().sellerPaymentDocBase64 == existing().sellerPaymentDocBase64 &&
-              incoming().sellerPaymentDocName == existing().sellerPaymentDocName &&
-              incoming().sellerNotes == existing().sellerNotes &&
-              (!('adminVerificationStatus' in incoming()) || incoming().adminVerificationStatus == 'pending') &&
-              (!('adminReviewNote' in incoming()) || incoming().adminReviewNote == '') &&
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'buyerId', 'requestId', 'buyerName',
-                'buyerSubmitted', 'buyerDocBase64', 'buyerDocName',
-                'buyerPaymentDocBase64', 'buyerPaymentDocName', 'buyerNotes',
-                'listingType', 'agreementStartDate', 'agreementEndDate', 'agreementMonths', 'securityDeposit',
-                'closingStatus', 'adminVerificationStatus', 'adminReviewNote', 'updatedAt'
-              ])
-            ) ||
-            (
-              isAdmin() &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['adminVerificationStatus', 'adminReviewNote', 'updatedAt'])
-            )
-          );
-
-        allow delete: if isVerifiedEmail() &&
-          isValidId(propertyId) &&
-          isValidId(recordId) &&
-          (
-            isAdmin() ||
-            (
-              existing().ownerId == request.auth.uid &&
-              exists(/databases/$(database)/documents/properties/$(propertyId)) &&
-              get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
-            )
-          );
+        allow read, write: if false;
       }
 
       // Public Property Comments & Owner Replies
@@ -859,8 +365,7 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/properties/$(propertyId)) &&
           (
             get(/databases/$(database)/documents/properties/$(propertyId)).data.status in ['Available', 'Booked', 'Sold'] ||
-            isOwner(get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId) ||
-            isAdmin()
+            isOwner(get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId)
           );
 
         allow list: if isValidId(propertyId) &&
@@ -868,30 +373,24 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/properties/$(propertyId)) &&
           (
             get(/databases/$(database)/documents/properties/$(propertyId)).data.status in ['Available', 'Booked', 'Sold'] ||
-            (isSignedIn() && get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid) ||
-            isAdmin()
+            (isSignedIn() && get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid)
           );
 
-        allow create: if isVerifiedEmail() &&
+        allow create: if isSignedIn() &&
           isValidId(propertyId) &&
           isValidId(commentId) &&
           isValidPropertyComment(incoming(), propertyId) &&
           incoming().authorId == request.auth.uid &&
+          incoming().authorVerified == false &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           exists(/databases/$(database)/documents/properties/$(propertyId)) &&
-          incoming().isOwnerReply == (get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid) &&
-          (
-            incoming().authorVerified == false ||
-            (
-              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.verificationStatus == 'verified'
-            )
-          );
+          incoming().isOwnerReply == (get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid);
 
-        allow update: if isVerifiedEmail() &&
+        allow update: if isSignedIn() &&
           isValidId(propertyId) &&
           isValidId(commentId) &&
+          isOwner(existing().authorId) &&
           isValidPropertyComment(incoming(), propertyId) &&
           incoming().propertyId == existing().propertyId &&
           incoming().authorId == existing().authorId &&
@@ -899,14 +398,9 @@ service cloud.firestore {
           incoming().authorVerified == existing().authorVerified &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          (
-            (isOwner(existing().authorId) &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['text', 'authorName', 'authorAvatar', 'updatedAt'])
-            ) ||
-            isAdmin()
-          );
+          incoming().diff(existing()).affectedKeys().hasOnly(['text', 'authorName', 'authorAvatar', 'updatedAt']);
 
-        allow delete: if isVerifiedEmail() &&
+        allow delete: if isSignedIn() &&
           isValidId(propertyId) &&
           isValidId(commentId) &&
           (
@@ -914,174 +408,59 @@ service cloud.firestore {
             (
               exists(/databases/$(database)/documents/properties/$(propertyId)) &&
               get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid
-            ) ||
-            isAdmin()
+            )
           );
       }
     }
 
-    // Incoming & Outgoing Property Visit Requests
+    // Removed Property Visit Requests (disabled)
     match /requests/{requestId} {
-      allow get: if isSignedIn() && isValidId(requestId) && (
-        existing().requesterId == request.auth.uid ||
-        existing().ownerId == request.auth.uid ||
-        isAdmin()
-      );
-      allow list: if isSignedIn() && (
-        existing().requesterId == request.auth.uid ||
-        existing().ownerId == request.auth.uid ||
-        isAdmin()
-      );
-
-      allow create: if isVerifiedEmail() &&
-        isValidId(requestId) &&
-        isValidPropertyRequest(incoming()) &&
-        incoming().requesterId == request.auth.uid &&
-        incoming().status == 'Pending' &&
-        incoming().ownerNote == '' &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        isDocumentVerifiedUser() &&
-        exists(/databases/$(database)/documents/properties/$(incoming().propertyId)) &&
-        get(/databases/$(database)/documents/properties/$(incoming().propertyId)).data.ownerId == incoming().ownerId;
-
-      allow update: if isVerifiedEmail() &&
-        isValidId(requestId) &&
-        isValidPropertyRequest(incoming()) &&
-        incoming().propertyId == existing().propertyId &&
-        incoming().ownerId == existing().ownerId &&
-        incoming().requesterId == existing().requesterId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        (
-          (isOwner(existing().ownerId) &&
-            isDocumentVerifiedUser() &&
-            existing().status != 'Completed' &&
-            incoming().status in ['Accepted', 'Declined', 'Completed'] &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ownerNote', 'updatedAt'])
-          ) ||
-          (isOwner(existing().requesterId) &&
-            isDocumentVerifiedUser() &&
-            existing().status == 'Pending' &&
-            incoming().status == 'Pending' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['visitDate', 'message', 'requesterContact', 'updatedAt'])
-          ) ||
-          isAdmin()
-        );
-
-      allow delete: if isVerifiedEmail() &&
-        isValidId(requestId) &&
-        (isOwner(existing().requesterId) || isOwner(existing().ownerId) || isAdmin());
+      allow read, write: if false;
     }
 
-    // In-App Notifications (Scoped to recipient user)
+    // In-App Notifications (Scoped to recipient user; comment alerts only)
     match /notifications/{notificationId} {
       allow get: if isSignedIn() &&
         isValidId(notificationId) &&
-        (isOwner(existing().userId) || isAdmin());
+        isOwner(existing().userId);
 
       allow list: if isSignedIn() &&
-        (existing().userId == request.auth.uid || isAdmin());
+        existing().userId == request.auth.uid;
 
-      allow create: if isVerifiedEmail() &&
+      allow create: if isSignedIn() &&
         isValidId(notificationId) &&
         isValidAppNotification(incoming()) &&
         incoming().actorId == request.auth.uid &&
         incoming().isRead == false &&
         incoming().createdAt == request.time &&
-        (!(incoming().type in ['verification_update', 'admin_message']) || isAdmin()) &&
-        (
-          incoming().userId == request.auth.uid ||
-          isAdmin() ||
-          (
-            incoming().type == 'visit_request' &&
-            isValidId(incoming().relatedId) &&
-            exists(/databases/$(database)/documents/properties/$(incoming().relatedId)) &&
-            get(/databases/$(database)/documents/properties/$(incoming().relatedId)).data.ownerId == incoming().userId
-          ) ||
-          (
-            incoming().type == 'request_update' &&
-            isValidId(incoming().relatedId) &&
-            exists(/databases/$(database)/documents/requests/$(incoming().relatedId)) &&
-            get(/databases/$(database)/documents/requests/$(incoming().relatedId)).data.ownerId == request.auth.uid &&
-            get(/databases/$(database)/documents/requests/$(incoming().relatedId)).data.requesterId == incoming().userId
-          ) ||
-          (
-            incoming().type == 'property_sold' &&
-            isValidId(incoming().relatedId) &&
-            exists(/databases/$(database)/documents/properties/$(incoming().relatedId)/soldRecords/closing) &&
-            (
-              (
-                get(/databases/$(database)/documents/properties/$(incoming().relatedId)/soldRecords/closing).data.ownerId == request.auth.uid &&
-                get(/databases/$(database)/documents/properties/$(incoming().relatedId)/soldRecords/closing).data.buyerId == incoming().userId
-              ) ||
-              (
-                get(/databases/$(database)/documents/properties/$(incoming().relatedId)/soldRecords/closing).data.buyerId == request.auth.uid &&
-                get(/databases/$(database)/documents/properties/$(incoming().relatedId)/soldRecords/closing).data.ownerId == incoming().userId
-              )
-            )
-          ) ||
-          (
-            incoming().type == 'property_comment' &&
-            isValidId(incoming().relatedId) &&
-            exists(/databases/$(database)/documents/properties/$(incoming().relatedId)) &&
-            get(/databases/$(database)/documents/properties/$(incoming().relatedId)).data.ownerId == incoming().userId
-          )
-        );
+        incoming().type == 'property_comment' &&
+        isValidId(incoming().relatedId) &&
+        exists(/databases/$(database)/documents/properties/$(incoming().relatedId)) &&
+        get(/databases/$(database)/documents/properties/$(incoming().relatedId)).data.ownerId == incoming().userId;
 
       allow update: if isSignedIn() &&
         isValidId(notificationId) &&
+        isOwner(existing().userId) &&
         isValidAppNotification(incoming()) &&
         incoming().userId == existing().userId &&
         incoming().actorId == existing().actorId &&
         incoming().createdAt == existing().createdAt &&
-        isOwner(existing().userId) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['isRead']) &&
         incoming().isRead == true;
 
       allow delete: if isSignedIn() &&
         isValidId(notificationId) &&
-        (isOwner(existing().userId) || isAdmin());
+        isOwner(existing().userId);
     }
 
-    // Admin Direct Messages to Users
+    // Removed Admin Direct Messages (disabled)
     match /adminMessages/{messageId} {
-      allow get: if isSignedIn() &&
-        isValidId(messageId) &&
-        (isOwner(existing().userId) || isAdmin());
-
-      allow list: if isSignedIn() &&
-        (existing().userId == request.auth.uid || isAdmin());
-
-      allow create: if isAdmin() &&
-        isValidId(messageId) &&
-        isValidAdminMessage(incoming()) &&
-        incoming().adminId == request.auth.uid &&
-        incoming().isRead == false &&
-        incoming().createdAt == request.time &&
-        exists(/databases/$(database)/documents/users/$(incoming().userId));
-
-      allow update: if isSignedIn() &&
-        isValidId(messageId) &&
-        isValidAdminMessage(incoming()) &&
-        incoming().userId == existing().userId &&
-        incoming().adminId == existing().adminId &&
-        incoming().createdAt == existing().createdAt &&
-        (
-          (isOwner(existing().userId) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['isRead']) &&
-            incoming().isRead == true
-          ) ||
-          isAdmin()
-        );
-
-      allow delete: if isAdmin() && isValidId(messageId);
+      allow read, write: if false;
     }
 
-    // Collection Group Query for Admin Sale Closing Verification
+    // Removed Collection Group Query for soldRecords (disabled)
     match /{path=**}/soldRecords/{recordId} {
-      allow get: if isAdmin() && isValidId(recordId);
-      allow list: if isAdmin();
+      allow read, write: if false;
     }
   }
 }
